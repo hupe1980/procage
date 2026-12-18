@@ -2597,3 +2597,54 @@ fn the_program_allowance_is_per_spawn() {
     let _ = other.wait();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "zsh-refused\n");
 }
+
+/// Base V4 lets TLS clients reach certificate trust evaluation; V3 does
+/// not. The lookup of `com.apple.TrustEvaluationAgent` is refused by the
+/// sandbox under V3 (`BOOTSTRAP_NOT_PRIVILEGED`) and allowed under V4
+/// (where no per-user agent runs, launchd answers "unknown service"
+/// instead). Where the network reaches `example.com`, `/usr/bin/curl` over
+/// HTTPS through the run's proxy fails certificate verification under V3
+/// and succeeds under V4.
+#[test]
+fn v4_lets_tls_clients_evaluate_trust() {
+    const NOT_PRIVILEGED: &str = "kr=1100";
+    let lookup = |base: Base| {
+        let mut policy = self::base();
+        policy.base = base;
+        in_child("lookup:com.apple.TrustEvaluationAgent", policy)
+    };
+    assert_eq!(lookup(Base::V3), NOT_PRIVILEGED, "V3 refuses the lookup");
+    assert_ne!(lookup(Base::V4), NOT_PRIVILEGED, "V4 allows the lookup");
+
+    let reachable = Command::new("/usr/bin/curl")
+        .args(["-sS", "-o", "/dev/null", "-m", "10", "https://example.com"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !reachable {
+        println!("example.com is not reachable over HTTPS here; the end-to-end check is skipped");
+        return;
+    }
+    let (root, work) = violation_workspace("v4-tls");
+    let https = |base: Base| {
+        let mut policy = developer_policy(base, &work);
+        policy.net = procage::policy::Network::Proxy(
+            procage::policy::Allowlist::new(["example.com"]).unwrap(),
+        );
+        let cage = Cage::new(&policy).unwrap();
+        let mut cmd = Command::new("/usr/bin/curl");
+        cmd.args(["-sS", "-o", "/dev/null", "-m", "20", "-w", "%{http_code}"])
+            .arg("https://example.com");
+        let out = cage.output(&mut cmd).unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let (v3, _) = https(Base::V3);
+    assert_eq!(v3, Some(60), "V3: curl cannot verify the certificate");
+    let (v4, code) = https(Base::V4);
+    assert_eq!((v4, code.as_str()), (Some(0), "200"), "V4: HTTPS works");
+    let _ = std::fs::remove_dir_all(root);
+}

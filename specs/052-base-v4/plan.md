@@ -4,7 +4,8 @@
 
 ## Summary
 
-Base V4 is V3 plus three quiet deny rules, measured on macOS 27.2.1
+Base V4 is V3 plus three quiet deny rules and one Mach allow (D8, the
+trust-evaluation agent, added by the amendment), measured on macOS 27.2.1
 (26B131): `system-info` of the information type `vfs.disk-space` only, reads
 of the CoreDevice and CoreSimulator framework bundles, and three logging and
 analytics services. The policy IR gains one typed filter
@@ -30,7 +31,7 @@ entries; CI also runs weekly. No new crate, no new mechanism.
 
 | Principle | Check | Status |
 |---|---|---|
-| I. Fail closed | V4 adds only denies; strip-equals-V3 test for every reference policy; V1–V3 frozen by fixtures; `system-info` never quieted unfiltered | PASS |
+| I. Fail closed | V4 adds quiet denies and one exactly named Mach allow (D8, pinned by the strip test and SR-008's caged test); strip-equals-V3 test for every reference policy; V1–V3 frozen by fixtures; `system-info` never quieted unfiltered | PASS |
 | II. Types over strings | `Base::V4`, `Construct::BaseV4`, `Filter::InfoType`; preset version → base by an exhaustive match (no catch-all) | PASS |
 | III. Kernel is the oracle | KF-M31 (filter compiles, refuses, silences only its type); caged V4 tests (bound, LaunchServices still reported, grant wins, free-space query quiet) | PASS |
 | IV. Syscalls only between fork and exec; unsafe in `sys` | No child-side change; the probe's `statfs` lives in `procage-kernel-facts/src/sys/macos.rs` | PASS |
@@ -49,8 +50,8 @@ entries; CI also runs weekly. No new crate, no new mechanism.
    `mach-lookup` of `MACOS_V4_QUIET_SERVICES`; `file-read*` of the subpaths
    `MACOS_V4_QUIET_BUNDLES`; `system-info` of `MACOS_V4_QUIET_INFO_TYPES`.
    Each constant documents the release and build it was measured on.
-4. **macOS lowering**: `Base::V2 | V3 | V4` share V2's allows; V3 and V4
-   add their quiet block (the block is emitted directly after
+4. **macOS lowering**: `Base::V2 | V3 | V4` share V2's allows (V4 adds
+   the one allow of D8); V3 and V4 add their quiet block (the block is emitted directly after
    `(deny default)`, before every allow). **Linux**: V4 lowers as V2.
 5. **Presets**: `base(name, Base)` derives the version from the base by an
    exhaustive match (`Base::None` unreachable); `minimal::v4`,
@@ -97,9 +98,9 @@ entries; CI also runs weekly. No new crate, no new mechanism.
   SR-003 hold: the named type is quiet, a `system-info` denial of a type
   the rule does not name is reported.
 - **D3 — Escape suite base**: the reporting run moves from V3 to V4 rather
-  than adding a fourth run: V4's allows equal V3's and its quiet set is a
-  superset, so a canary reported under V4 is reported under V3; the lane
-  keeps its time budget.
+  than adding a fourth run: V4's allows equal V3's but one Mach service
+  (D8) and its quiet set is a superset, so a canary reported under V4 is
+  reported under V3; the lane keeps its time budget.
 - **D4 — Weekly schedule on the whole workflow**: one `schedule:` trigger,
   no new workflow or job; the Linux lanes running weekly too is cheap and
   catches image drift there as well.
@@ -110,6 +111,18 @@ entries; CI also runs weekly. No new crate, no new mechanism.
   recommended over V2; V3 stays available and frozen.
 - **D7 — No external crate**: rules, constants, one filter, fixtures and
   tests in existing crates.
+- **D8 — The trust-evaluation lookup (FR-013, research R8)**: one allow
+  rule, `(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))`,
+  emitted with V2's allows for V4 only (`base::macos_v4_allow`,
+  `MACOS_V4_SERVICES`); the strip test pins it next to the quiet lines.
+  Rejected: allowing `com.apple.SecurityServer`, `com.apple.ocspd` or
+  keychain reads (never requested in the measurement); a prefix rule; a
+  change to V1–V3 (frozen). The hermetic test compares the lookup's
+  result under V3 and V4 (the sandbox's `BOOTSTRAP_NOT_PRIVILEGED`
+  against anything else); the end-to-end curl check runs where the
+  network reaches `example.com` and says when it is skipped. A local TLS
+  server cannot stand in: a certificate the system does not trust fails
+  with or without the lookup, and `--cacert` bypasses it.
 
 ## Project Structure
 

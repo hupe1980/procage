@@ -4,7 +4,7 @@ Run outside any other sandbox (the kernel facts' header must say
 `sandboxed: no`).
 
 ```sh
-cargo test -p procage-policy                                  # V4 = V3 + 3 quiet lines; list rules; fixtures v1–v4; Linux = V2
+cargo test -p procage-policy                                  # V4 = V3 + 3 quiet lines + the trust lookup; list rules; fixtures v1–v4; Linux = V2
 just facts KF-M31                                             # info-type: compiles, quiet for its type only
 cargo test -p procage --test spawn_macos v4_ -- --nocapture   # bound, release and top ten printed
 cargo test -p procage --test spawn_macos v3_ -- --nocapture   # V3 unchanged; per-release bound
@@ -38,3 +38,14 @@ none of them a V3 or V4 quiet target.
   audit 8, receipts 14, pty 7, oracle 4, native 5, proxy 6, tokio 9: all
   pass.
 - `just python`: 32 tests OK; `just node`: 27 pass, 1 skipped.
+
+### After the amendment (HTTPS in a cage)
+
+- `v4_lets_tls_clients_evaluate_trust`: the lookup of
+  `com.apple.TrustEvaluationAgent` is refused under V3 and allowed under
+  V4; `/usr/bin/curl` over the run's proxy exits 60 under V3 and 0
+  (HTTP 200) under V4.
+- `just ci` 786 tests passed (3 ignored), `just escape` 183 (4 ignored),
+  `just test` 778 (3 ignored), `just linux` 362 and `just linux-t1` 375
+  (4 ignored each), `just python` 35, `just node` 30 (1 skipped): all
+  pass.

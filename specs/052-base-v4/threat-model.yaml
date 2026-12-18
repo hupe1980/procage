@@ -162,7 +162,7 @@ threatspec:
   - entity: The V4 quiet list
     reason: folded into component.base, whose rules it is; its risks are threat.quiet-hides-attack and threat.info-type-misread
   extends: null
-  generated: '2026-12-18T18:38:49Z'
+  generated: '2026-12-18T21:52:28Z'
   profiles:
   - stride
   - llm
@@ -171,34 +171,35 @@ threatspec:
   - path: plan.md
     sections:
       Complexity Tracking: 903ea500e7ccf842
-      Constitution Check: 227ca4076071c4c1
-      Decisions (implementation): 6f90992ff6f05f53
-      Design: 2741a667ef2f6a89
+      Constitution Check: a3eb51a59c5c285b
+      Decisions (implementation): c2130aa785e2ec4c
+      Design: f29ec25efa01db52
       'Implementation Plan: Base V4 — quiet records on macOS 27.2 and later': 6ee66b6b6d7904d4
       Project Structure: e3b0c44298fc1c14
       Project Structure › Documentation (this feature): e8fe68ef2c24c245
       Project Structure › Source Code (repository root): e7246e4af44c4784
-      Summary: 4c1c1c6a22853cc2
+      Summary: 11d10775abd8e524
       Technical Context: 81c8526443135456
-    sha256: e89faab7540d17bc2d39a5472c2650c7aa80e697db863c08308a6dfb8bdc8892
+    sha256: c2406ffe42772b68faa866ad2a3662bc7c3bfec65961bb29a290e7cfb2235aa5
   - path: spec.md
     sections:
       Assumptions: 2d7fa17021d48358
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 6eed9ef8ddcc3360
+      Clarifications › Session 2026-12-18: 89898b88f84c7743
+      'Clarifications › Session 2026-12-18 (amendment: HTTPS in a cage)': c21908762cc00889
       Context: 6b9775851eedd943
-      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': f5d586f1f2fab7a1
+      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 96c4abb51de1cfc3
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 68614f85654abad8
-      Requirements › Key Entities: b1ed4a2373866337
-      Success Criteria: dad49da1bf35f38f
+      Requirements › Functional Requirements: c5550d66c4b12b76
+      Requirements › Key Entities: a885c11840b945e2
+      Success Criteria: 267a61da92b26604
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: f715620d603b7fc4
+      User Scenarios & Testing › Edge Cases: d7458e61c0a360be
       'User Scenarios & Testing › User Story 1 - Developer-tool records stay short on macOS 27.2 and later (Priority: P1)': 85d2a0ad15e99779
-      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': 3cf0b6c55b88637e
-      'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': c1dcc63b71d5c9e7
+      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows only the trust lookup (Priority: P1)': d32bacbce19cd200
+      'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': e043bca7ca85d66b
       'User Scenarios & Testing › User Story 4 - A new macOS point release is caught before users notice (Priority: P2)': 3f7ddbcb3e05b5d9
-    sha256: 674f981a38cbd79e7ac1fd59f5ae37cca0dfc7b9bf45dda2614ae4141b80f2f5
+    sha256: 1153d783d2ba8737b2314043471d9f63685473c33393ac8a2326fe7bb4142957
   surfaces:
   - external-input
   - authorization
@@ -286,6 +287,13 @@ components:
     trustZone: tz.harness
   attributes:
     source: spec.md#FR-007
+- id: component.trust-agent
+  name: Apple's per-user TrustEvaluationAgent, outside the sandbox, which answers trust-settings queries for Security.framework
+  type: service
+  parent:
+    trustZone: tz.os
+  attributes:
+    source: spec.md#FR-013
 dataflows:
 - id: flow.compile
   name: The profile is compiled and applied by libsandbox
@@ -318,6 +326,16 @@ dataflows:
     crosses:
     - tz.os
     - tz.harness
+- id: flow.trust-lookup
+  name: Caged code looks up com.apple.TrustEvaluationAgent and sends it trust queries (V4 only)
+  source: tz.cage
+  destination: component.trust-agent
+  assets:
+  - asset.host
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.os
 threats:
 - id: threat.bound-masks-regression
   name: The split bound counts a denial as hard-deny tier by its target text rather than by the rule that refused
@@ -438,6 +456,28 @@ threats:
     profile: stride
     severity: low
     technique: broken-access-control
+- id: threat.trust-agent-reach
+  name: The V4 allow of com.apple.TrustEvaluationAgent lets caged code send messages to an unsandboxed per-user
+    agent, so a flaw in the agent or a broader allow (a prefix, a further service, keychain reads) would reach the
+    user's trust settings or keychains
+  categories:
+  - Elevation of Privilege
+  risk:
+    impact: 60
+    likelihood: 15
+  attributes:
+    source: spec.md#FR-013
+    assets:
+    - asset.host
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.base
+    - component.trust-agent
+    - flow.trust-lookup
+    profile: stride
+    severity: low
+    technique: broken-access-control
 - id: threat.v4-loosens
   name: V4 allows something V3 refuses (a quiet rule written as allow, a changed V2 rule), or V1-V3 or presets v1-v3
     change silently, so caged code reaches more of the host
@@ -495,6 +535,24 @@ mitigations:
     - crates/procage-policy/src/sbpl.rs
     - crates/procage-kernel-facts/src/bin/kf-probe/macos.rs
     - crates/procage-kernel-facts/tests/kernel_facts.rs
+- id: mitigation.one-exact-trust-service
+  name: V4 allows exactly one global name, com.apple.TrustEvaluationAgent, with no prefix and no file allow; the
+    strip test pins it as the only allow V4 adds; the caged test shows the lookup refused under V3 and allowed under
+    V4 and curl over HTTPS failing under V3 and working under V4; keychains stay hard-denied secrets; App Sandbox
+    allows the same lookup to every application
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.trust-agent-reach
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-008
+    touchpoints:
+    - crates/procage-policy/src/base.rs
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage-policy/tests/base.rs
+    - crates/procage/tests/spawn_macos.rs
 - id: mitigation.quiet-first
   name: V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer
     and reads the CoreDevice bundle
@@ -574,16 +632,16 @@ mitigations:
     - crates/procage/tests/spawn_macos.rs
 requirements:
 - id: SR-001
-  statement: 'V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report
-    rules MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny
-    list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite
-    MUST pass on base V4 with reporting.'
+  statement: 'V4 MUST allow nothing V3 does not except the one lookup of SR-008: for every reference policy, the
+    V4 profile minus its added no-report rules and that allow MUST equal the V3 profile; V4 MUST leave the V1, V2
+    and V3 rules and presets v1-v3 byte-identical (a hard-deny list version tightens every policy and is not a base
+    change); on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.'
   priority: P1
   mitigations:
   - mitigation.strip-equals-v3
   acceptance:
   - given: every reference policy on V4
-    then: removing V4's added no-report lines gives its V3 profile
+    then: removing V4's added no-report lines and its one trust-evaluation allow gives its V3 profile
     when: its profile is rendered
   - given: the frozen fixtures
     then: V1-V3 and presets v1-v3 match, their only differences from before V4 being hard-deny list versions
@@ -671,6 +729,23 @@ requirements:
       a LaunchServices file or service
     then: the first counts inside the hard-deny tier and the second outside it
     when: the test counts them
+  tasks: []
+- id: SR-008
+  statement: Base V4 MUST allow on macOS exactly one Mach service beyond V3, the global name com.apple.TrustEvaluationAgent
+    (no prefix), and no keychain or trust-settings file; under V3 the lookup MUST stay refused.
+  priority: P2
+  mitigations:
+  - mitigation.one-exact-trust-service
+  acceptance:
+  - given: a caged child on base V3 and on base V4
+    then: the sandbox refuses it under V3 (BOOTSTRAP_NOT_PRIVILEGED) and not under V4
+    when: it looks up com.apple.TrustEvaluationAgent
+  - given: a network that reaches example.com and a cage on V3 and on V4 with the proxy allowing it
+    then: it fails certificate verification under V3 and returns HTTP 200 under V4
+    when: /usr/bin/curl fetches https://example.com
+  - given: every reference policy on V4
+    then: the only added allow is the mach-lookup of that one global name
+    when: its profile is compared with V3's
   tasks: []
 verification:
 - id: verification.sr-001.2026-12-18
@@ -952,4 +1027,19 @@ verification:
   commit: 30e5f2a
   evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
   worktree: clean
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_lets_tls_clients_evaluate_trust
+  result: pass
+  verdict: verified
+  justification: 'The lookup of com.apple.TrustEvaluationAgent is refused under V3 and allowed under V4; /usr/bin/curl
+    over the run''s proxy exits 60 under V3 and 0 (HTTP 200) under V4 on macOS 27.2.1. The allow is the only one
+    V4 adds and is pinned: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies, crates/procage-policy/tests/explain.rs::preset_versions_differ_only_in_their_base.
+    No keychain path is allowed (the secrets class stays exact).'
+  verified_at: '2026-12-18T22:15:40Z'
+  commit: f89dc2c
+  evidence_sha256: 84261b3584d14237a7a45efe57a40662bfb32861f5fb22e5203bfd59fbfca160
+  worktree: modified
+  worktree_digest: sha256:1d48be8d0506726e347deb6a2789ec3f998b034c54aad9b872e7c58b28184184
 decisions: []

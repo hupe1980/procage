@@ -57,9 +57,17 @@
 //!   the sandbox), the user's preferences and caches under `~/Library`, and
 //!   the terminal unless `Tty::Inherit`.
 //!
-//! **macOS V3 and V4** add no allow: they deny benign probes quietly
-//! (`(with no-report)`, before every allow, so a policy that grants one of
-//! these targets still gets it), so violation records show what matters.
+//! **macOS V3 and V4** deny benign probes quietly (`(with no-report)`,
+//! before every allow, so a policy that grants one of these targets still
+//! gets it), so violation records show what matters. V3 adds no allow;
+//! V4 adds one, the lookup of [`MACOS_V4_SERVICES`]
+//! (`com.apple.TrustEvaluationAgent`): `/usr/bin/curl` loads the system's
+//! trust anchors through it, and without it fails every HTTPS request with
+//! "unable to get local issuer certificate" (measured on macOS 27.2.1,
+//! 26B131; `git` over HTTPS and `security verify-cert` need no more than
+//! V1's `trustd`). The agent runs outside the sandbox and reads the trust
+//! settings itself: the child reads no keychain. Apple's App Sandbox
+//! allows the same lookup to every application.
 //!
 //! | Version | Denied quietly | Measured on |
 //! |---|---|---|
@@ -377,6 +385,22 @@ pub const MACOS_V4_QUIET_SERVICES: &[&str] = &[
     "com.apple.analyticsd.messagetracer",
     "com.apple.system.logger",
 ];
+
+/// The Mach services base V4 allows beyond V2's: certificate trust
+/// evaluation. Security.framework asks `TrustEvaluationAgent` for the
+/// user's and the administrator's trust settings while it evaluates a
+/// server certificate, and without it every TLS client of the system
+/// (`curl`, `git` over HTTPS) rejects valid certificates.
+pub const MACOS_V4_SERVICES: &[&str] = &["com.apple.TrustEvaluationAgent"];
+
+/// The SBPL allow rules base V4 adds to V2's (see [`MACOS_V4_SERVICES`]).
+pub fn macos_v4_allow() -> Vec<Rule> {
+    alloc::vec![Rule::new(
+        Effect::Allow,
+        &["mach-lookup"],
+        strings(MACOS_V4_SERVICES, Filter::GlobalName),
+    )]
+}
 
 /// Apple's private device and simulator frameworks, which `xcrun` and
 /// `xcodebuild` probe on macOS 27.2 (measured on macOS 27.2.1, 26B131):

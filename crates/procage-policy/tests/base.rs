@@ -406,8 +406,14 @@ const MACOS_V4_ADDED: &[&str] = &[
     r#"(deny system-info (info-type "vfs.disk-space") (with no-report))"#,
 ];
 
-/// V4 allows nothing V3 does not: removing its added quiet lines gives the
-/// V3 profile of the same policy, for every reference policy.
+/// The one allow base V4 adds to V3's rules, pinned: certificate trust
+/// evaluation for TLS clients.
+const MACOS_V4_ALLOWED: &[&str] =
+    &[r#"(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))"#];
+
+/// V4 allows one service V3 does not: removing its added quiet lines and
+/// that allow gives the V3 profile of the same policy, for every reference
+/// policy.
 #[test]
 fn v4_is_v3_plus_quiet_denies() {
     for (name, mut policy) in reference_policies() {
@@ -421,10 +427,15 @@ fn v4_is_v3_plus_quiet_denies() {
             .collect();
         // Under `Exec::Never`/`Program` the base keeps no exec; quiet
         // denies carry none, so the lines are the same.
-        assert_eq!(added, MACOS_V4_ADDED, "{name}");
+        let expected: Vec<&str> = MACOS_V4_ADDED
+            .iter()
+            .chain(MACOS_V4_ALLOWED)
+            .copied()
+            .collect();
+        assert_eq!(added, expected, "{name}");
         let stripped: String = v4
             .lines()
-            .filter(|l| !MACOS_V4_ADDED.contains(l))
+            .filter(|l| !expected.contains(l))
             .map(|l| format!("{l}\n"))
             .collect();
         assert_eq!(stripped, v3, "{name}");

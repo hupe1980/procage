@@ -19,6 +19,7 @@
 (allow file-read-metadata (require-any (literal "/Library") (literal "/etc") (literal "/private") (literal "/private/var") (literal "/tmp") (literal "/usr") (literal "/var")))
 (allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
 (allow mach-lookup (require-any (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.oahd") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent")))
+(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))
 (allow process-info-pidinfo (target same-sandbox))
 (allow sysctl-read)
 (deny appleevent-send)

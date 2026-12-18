@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-18); the release gate (T023: the CI lanes and macOS 27.3) is open
+**Status**: Implemented (2026-12-18); amended 2026-12-18 (FR-013, the trust-evaluation lookup); the release gate (T023: the CI lanes and macOS 27.3) is open
 
 **Input**: Base V3 no longer keeps developer-tool records short on macOS 27.2. Measured on macOS 27.2.1 (26B131) with Xcode installed, the caged test that bounds V3's effect fails: V3 cuts the reports of the developer-tool set by about 52 % against V2, where it must cut at least 75 %. V3 is frozen, so the fix is a new base version, V4, measured on every supported macOS release, with a guard that catches the next point release early.
 
@@ -82,7 +82,7 @@ release.
   the free-space query or Apple's private device frameworks would widen
   what caged code reaches for no gain; an allow could also lead a tool
   further into code paths that make new requests. V4 allows nothing V3
-  does not.
+  does not (amended below: but the trust-evaluation lookup, FR-013).
 - Q: Is `com.apple.lsd.modifydb` silenced in V4? → A: No. It stays a
   reported hard-deny target, as in V3: a quiet rule never covers a target
   of the hard-deny tier or a data class. The record keeps it as one merged
@@ -142,6 +142,35 @@ release.
 - Q: Does any of this need an external crate? → A: No. It is rules,
   constants, one typed filter, fixtures and tests in the existing crates.
 
+### Session 2026-12-18 (amendment: HTTPS in a cage)
+
+Found after implementation: on macOS 27.2.1, `/usr/bin/curl` in a cage on
+V3 or V4 fails every HTTPS request ("unable to get local issuer
+certificate"), through the run's proxy or loopback alike; the one denial
+is the Mach lookup of `com.apple.TrustEvaluationAgent`. V4 is not
+released, so it may still change (V1–V3 may not).
+
+- Q: Does V4 gain an allow? → A: Yes, exactly one: `mach-lookup` of the
+  global name `com.apple.TrustEvaluationAgent` (FR-013). It meets the bar
+  the quiet-deny clarification set for an allow: a tool fails without it
+  (measured, research R8). With it, curl succeeds and no other denial
+  appears: `com.apple.SecurityServer`, `com.apple.ocspd` and keychain
+  files are never requested; `com.apple.trustd` and `trustd.agent` are
+  allowed since V1. Apple's App Sandbox allows the same lookup to every
+  application (`application.sb`).
+- Q: Does trust evaluation need the keychains or trust settings read in
+  the child? → A: No. The agent runs outside the sandbox, as the user,
+  and reads the trust settings itself; the child reads no keychain file.
+  The user's keychains stay hard-denied secrets. The limit, documented:
+  the answer reflects the user's and the administrator's trust settings
+  (a certificate the user marked trusted is trusted in the cage too),
+  which is what the same program does outside the cage.
+- Q: What else is affected? → A: Nothing else measured: `git` over HTTPS
+  (Xcode's, through `git-remote-http`) and `security verify-cert` work on
+  V3 and V4 without it; `curl --cacert` with a CA file in the workspace
+  works without it. The statements "V4 allows nothing V3 does not"
+  (FR-001, FR-012, SR-001, SC-003, US2) become "nothing but this lookup".
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Developer-tool records stay short on macOS 27.2 and later (Priority: P1)
@@ -177,24 +206,25 @@ any record.
 
 ---
 
-### User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)
+### User Story 2 - V4 hides nothing that matters and allows only the trust lookup (Priority: P1)
 
-A security reviewer compares V4 with V3: the only difference is quiet deny
-rules, every one named exactly, none on a hard-deny or data-class target,
+A security reviewer compares V4 with V3: the only differences are quiet
+deny rules and the one allow of FR-013, every one named exactly, none on a hard-deny or data-class target,
 none on user files. V4 changes no V1–V3 rule and no preset v1–v3 line.
 
 **Why this priority**: a base that loosened, or a quiet rule that hid an
 attack, would trade the record's value for silence.
 
 **Independent Test**: for every reference policy, the V4 profile minus its
-no-report rules equals its V2 profile, and minus V4's new quiet rules
-equals its V3 profile; fixtures of V1–V3 and presets v1–v3 match
+no-report rules and the FR-013 allow equals its V2 profile, and minus V4's
+added quiet rules and that allow equals its V3 profile; fixtures of V1–V3 and presets v1–v3 match
 unchanged; the escape suite passes on base V4 with reporting.
 
 **Acceptance Scenarios**:
 
 1. **Given** every reference policy on V4, **When** rendered, **Then**
-   removing V4's added quiet lines gives the V3 profile.
+   removing V4's added quiet lines and its one allow (FR-013) gives the V3
+   profile.
 2. **Given** the V4 quiet list, **When** compared with every hard-deny and
    data-class rule, **Then** no target is shared.
 3. **Given** a quiet `system-info` rule of an information type other than
@@ -210,7 +240,7 @@ unchanged; the escape suite passes on base V4 with reporting.
 A preset user changes `build::v3` to `build::v4` (or version 4 in Python or
 Node) and gets the shorter record; nothing else changes. The docs say what
 V4 silences, on which releases it was measured, and that it allows nothing
-more than V3.
+more than V3 but the trust-evaluation lookup (FR-013).
 
 **Independent Test**: presets v4 equal presets v3 apart from the base, are
 pinned as fixtures, and are reachable from both bindings.
@@ -243,6 +273,9 @@ the macOS version, the build and the ten largest remaining entries.
   is recorded with the build; a sandbox denial precedes any consent check,
   which is to be confirmed by measurement.
 - The record's cap: V4 changes no cap; fewer entries means fewer drops.
+- A host where no per-user trust agent runs (a session without a GUI
+  login): launchd answers the V4 lookup "unknown service" rather than the
+  sandbox refusing it; curl then behaves as it does outside the cage.
 
 ## Requirements *(mandatory)*
 
@@ -251,7 +284,7 @@ the macOS version, the build and the ten largest remaining entries.
 - **FR-001**: `Base::V4` MUST lower on macOS to V3's rules plus quiet
   denies of a fixed list of benign probes measured on macOS 27.2.1 and
   27.3, emitted with V3's quiet denies directly after `(deny default)`. It
-  MUST allow nothing V3 does not.
+  MUST allow nothing V3 does not, except the one lookup of FR-013.
 - **FR-002**: The V4 quiet list MUST hold: `system-info` of information
   type `vfs.disk-space` (if the filter is accepted, FR-003); `file-read*`
   of the subpaths `/Library/Developer/PrivateFrameworks/CoreDevice.framework`
@@ -299,13 +332,21 @@ the macOS version, the build and the ten largest remaining entries.
   27.3 (local, since the CI image may lag); the research MUST hold the full
   V3 and V4 records per release and the 27.3 consent finding.
 - **FR-012**: Docs (crate, site, README) MUST list what V4 silences, the
-  releases it was measured on, that it allows nothing more than V3, and
-  recommend V4 for developer tools.
+  releases it was measured on, that it allows nothing more than V3 but
+  the lookup of FR-013 (and why), and recommend V4 for developer tools.
+- **FR-013**: `Base::V4` MUST allow on macOS exactly one Mach service
+  beyond V3: `mach-lookup` of the global name
+  `com.apple.TrustEvaluationAgent`, named exactly (no prefix). A caged
+  test MUST show the lookup refused by the sandbox under V3 and allowed
+  under V4, and, where the network reaches a public HTTPS host,
+  `/usr/bin/curl` through the run's proxy failing certificate
+  verification under V3 and succeeding under V4. V1–V3 stay unchanged;
+  no keychain or trust-settings file is allowed.
 
 ### Key Entities
 
-- **Base V4**: V3 plus a fixed list of quiet denies; frozen at its first
-  release.
+- **Base V4**: V3 plus a fixed list of quiet denies and one Mach allow
+  (FR-013); frozen at its first release.
 - **The V4 quiet list**: entries named exactly (an information type, a
   bundle subpath, a service name, a literal path), each with the release
   and build it was measured on.
@@ -316,9 +357,9 @@ the macOS version, the build and the ten largest remaining entries.
 <!-- threatspec:begin -->
 ### Security Requirements *(managed by ThreatSpec — edit threat-model.yaml)*
 
-- **SR-001** (P1): V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
+- **SR-001** (P1): V4 MUST allow nothing V3 does not except the one lookup of SR-008: for every reference policy, the V4 profile minus its added no-report rules and that allow MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
   - Mitigates: `threat.v4-loosens` via `mitigation.strip-equals-v3`
-  - Given every reference policy on V4, when its profile is rendered, then removing V4's added no-report lines gives its V3 profile
+  - Given every reference policy on V4, when its profile is rendered, then removing V4's added no-report lines and its one trust-evaluation allow gives its V3 profile
   - Given the frozen fixtures, when the tests run, then V1-V3 and presets v1-v3 match, their only differences from before V4 being hard-deny list versions
   - Given base V4 with violation reporting on a macOS lane, when the escape suite runs, then every canary is refused
 - **SR-002** (P2): Every V4 quiet entry MUST be named exactly (one information type, one bundle subpath, one service name or one literal) and MUST NOT be a target of a hard-deny rule or data class, or lie under a home directory, /Volumes or a temporary directory; com.apple.lsd.modifydb MUST stay reported.
@@ -342,6 +383,11 @@ the macOS version, the build and the ten largest remaining entries.
 - **SR-007** (P3): The V4 bound MUST classify a denial as hard-deny tier by the rule that refused it, never by its target text, and MUST print both counts.
   - Mitigates: `threat.bound-masks-regression` via `mitigation.tier-by-rule`
   - Given a record holding one entry refused by a hard-deny rule and one refused by the default deny, both naming a LaunchServices file or service, when the test counts them, then the first counts inside the hard-deny tier and the second outside it
+- **SR-008** (P2): Base V4 MUST allow on macOS exactly one Mach service beyond V3, the global name com.apple.TrustEvaluationAgent (no prefix), and no keychain or trust-settings file; under V3 the lookup MUST stay refused.
+  - Mitigates: `threat.trust-agent-reach` via `mitigation.one-exact-trust-service`
+  - Given a caged child on base V3 and on base V4, when it looks up com.apple.TrustEvaluationAgent, then the sandbox refuses it under V3 (BOOTSTRAP_NOT_PRIVILEGED) and not under V4
+  - Given a network that reaches example.com and a cage on V3 and on V4 with the proxy allowing it, when /usr/bin/curl fetches https://example.com, then it fails certificate verification under V3 and returns HTTP 200 under V4
+  - Given every reference policy on V4, when its profile is compared with V3's, then the only added allow is the mach-lookup of that one global name
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*
@@ -353,7 +399,7 @@ the macOS version, the build and the ten largest remaining entries.
 - **SC-002**: Every command of the set succeeds under V4 on every measured
   release.
 - **SC-003**: For every reference policy, V4 minus its added quiet rules
-  equals V3; the V1–V3 and presets v1–v3 fixtures are not changed by V4
+  and the trust-evaluation allow equals V3; the V1–V3 and presets v1–v3 fixtures are not changed by V4
   (only by hard-deny list versions).
 - **SC-004**: The escape suite passes on base V4 with reporting on both
   macOS CI lanes and on the local 27.2.1 and 27.3 hosts; `just ci` and the

@@ -86,7 +86,11 @@ All notable changes to procage are listed here. The format follows
   `vfs.disk-space` only (the free-space query), reads of Apple's private
   `CoreDevice.framework` and `CoreSimulator.framework` bundles, and the
   `analyticsd`, `analyticsd.messagetracer` and `system.logger` services.
-  It allows nothing V3 does not; on Linux it is V2. On macOS 27.2.1 it
+  It allows one service V3 does not, `com.apple.TrustEvaluationAgent`:
+  without it `/usr/bin/curl` fails every HTTPS request in a cage on
+  macOS 27.2 ("unable to get local issuer certificate"); the agent runs
+  outside the sandbox and reads the trust settings itself, so the child
+  reads no keychain. On Linux it is V2. On macOS 27.2.1 it
   cuts developer tools' reports outside the hard-deny tier by about 95 %
   against V2, where V3 cuts about 64 %. `explain` names it `base-v4`.
 - Presets `minimal::v4`, `agent_readonly::v4`, `agent_workspace::v4`,

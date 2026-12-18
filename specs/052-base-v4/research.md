@@ -133,3 +133,32 @@ V3 is not changed. Its test asserts 90 % (all reports) on macOS 26, 75 % on
 27.0, and on other releases (27.2 and later; 27.1 was never measured) asserts only that every command
 succeeds and that no V3 quiet probe is reported, and prints its cut
 (27.2.1: 52 % of all reports, 64 % outside the hard-deny tier).
+
+## R8 — HTTPS in a cage (27.2.1, amendment)
+
+`/usr/bin/curl` (Apple's build: LibreSSL, with the system's trust
+anchors loaded through Security.framework) in a cage on
+`agent_readonly` with `Network::Proxy(["example.com"])`, violations on:
+
+| Base | `curl https://example.com` | Denials besides the user's preferences |
+|---|---|---|
+| V3 | exit 60, "unable to get local issuer certificate" | `mach-lookup com.apple.TrustEvaluationAgent` |
+| V4 without the allow | exit 60, same | the same lookup |
+| V4 with `com.apple.TrustEvaluationAgent` | exit 0, HTTP 200 | none |
+
+The same on loopback (`Network::Loopback`) against a local `openssl
+s_server` with a self-signed certificate: V3 reports the lookup, V4 does
+not; both fail verification, as outside the cage (the certificate is not
+trusted). `curl --cacert <file in the workspace>` succeeds under V3 and
+V4 without the lookup (LibreSSL only). `git ls-remote https://github.com/…`
+(Xcode's git) succeeds under V3 and V4. `security verify-cert -L` of a
+public chain and of an Apple root succeeds under V3 and V4.
+`com.apple.SecurityServer`, `com.apple.ocspd`, `/Library/Keychains`,
+`/System/Library/Keychains` and `~/Library/Keychains` are not requested
+by any of these runs. `/System/Library/Sandbox/Profiles/application.sb`
+lists `com.apple.TrustEvaluationAgent` among the services every App
+Sandbox application may look up.
+
+Test: `spawn_macos.rs::v4_lets_tls_clients_evaluate_trust` (the lookup
+returns 1100, `BOOTSTRAP_NOT_PRIVILEGED`, under V3, and anything else
+under V4; curl end to end where the network allows).

@@ -31,9 +31,9 @@ for every enforcement claim, and every SR has acceptance scenarios.
 
 **Checkpoint**: V4 lowers, KF-M31 passes, the V4 caged tests pass on 27.2.1.
 
-## Phase 4: User Story 2 — V4 hides nothing that matters and allows nothing more (P1)
+## Phase 4: User Story 2 — V4 hides nothing that matters and allows only the trust lookup (P1)
 
-**Goal**: V4 = V3 + three quiet lines; V4 changes no V1–V3 rule and no preset v1–v3 line; escape suite on V4.
+**Goal**: V4 = V3 + three quiet lines (+ the FR-013 allow, Phase 8); V4 changes no V1–V3 rule and no preset v1–v3 line; escape suite on V4.
 **Independent test**: `cargo test -p procage-policy`; `just escape`.
 
 - [X] T013 [SR-001] [SR-004] [US2] `v4_is_v3_plus_quiet_denies` (every reference policy: the added lines are exactly the three pinned ones, before every allow; stripping them gives V3) and `v4_lowers_like_v2_on_linux`; `Exec::Never`/`Program` base test includes V4 — crates/procage-policy/tests/base.rs
@@ -62,6 +62,15 @@ for every enforcement claim, and every SR has acceptance scenarios.
 - [X] T021 [P] Docs: site policies, presets, violations, macOS, getting-started and examples recommend V4 / presets v4 and list what V4 silences, where it was measured and that it allows nothing more; README; crate docs (`lib.rs`, `macos/mod.rs`, `seatbelt.rs`); THREAT_MODEL statement on releases; CHANGELOG under Unreleased — site/content/docs/, README.md, crates/procage/src/lib.rs, crates/procage/src/macos/mod.rs, crates/procage-policy/src/seatbelt.rs, crates/procage/THREAT_MODEL.md, CHANGELOG.md
 - [X] T022 Gates: `just ci`; `just escape`; `just facts`; `just linux`; `just linux-t1`; `just python`; `just node`; record results in specs/052-base-v4/quickstart.md
 - [ ] T023 [SR-006] Release gate (before V4's first release, not this change): V4 test, KF-M31 and the escape suite green on the `macos-26` and `xcode-27` lanes; local measurement on macOS 27.3 with the consent finding; record builds in specs/052-base-v4/research.md (R6)
+
+## Phase 8: Amendment — HTTPS in a cage (FR-013)
+
+- [X] T024 [SR-001] [SR-008] Measure what TLS clients need on 27.2.1 (curl, git, `security verify-cert`; services and keychain files); record in research R8 — specs/052-base-v4/research.md
+- [X] T025 [SR-008] `MACOS_V4_SERVICES` and `macos_v4_allow` (one exact global name), emitted for V4 only; module docs — crates/procage-policy/src/base.rs, crates/procage-policy/src/lower/macos.rs
+- [X] T026 [SR-001] [SR-008] Pin the allow in the strip test (`MACOS_V4_ALLOWED`) and in the preset-diff test (the only loosening entry from v3 to v4); re-bless the presets v4 fixtures (one added line each) — crates/procage-policy/tests/base.rs, crates/procage-policy/tests/explain.rs, crates/procage-policy/tests/fixtures/presets/
+- [X] T027 [SR-008] Caged test `v4_lets_tls_clients_evaluate_trust`: lookup refused under V3, allowed under V4; curl over HTTPS through the run's proxy fails under V3 and succeeds under V4 where the network allows — crates/procage/tests/spawn_macos.rs
+- [X] T028 [P] Docs: base table and `Base::V4` rustdoc, lowering table, site policies page, README (what V4 adds), CHANGELOG under Unreleased — crates/procage-policy/src/base.rs, crates/procage-policy/src/policy.rs, crates/procage-policy/src/lowering.md, site/content/docs/policies.md, README.md, CHANGELOG.md
+- [X] T029 Gates after the amendment: `just ci`, `just escape`, `just test`, `just linux`, `just linux-t1`, `just python`, `just node`; record in specs/052-base-v4/quickstart.md
 
 ## Dependencies
 

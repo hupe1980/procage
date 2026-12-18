@@ -601,6 +601,9 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
             ledger.outcome(construct, Outcome::Exact, None, "");
             quiet.extend(base(rules));
             allow.extend(base(crate::base::macos_v2(policy.tty)));
+            if policy.base == Base::V4 {
+                allow.extend(base(crate::base::macos_v4_allow()));
+            }
             let paths = policy
                 .fs
                 .iter()

@@ -598,10 +598,25 @@ fn preset_versions_differ_only_in_their_base() {
                 let d = diff(&pair[0], &pair[1], &[t], &opts).unwrap();
                 assert!(d.settings.contains(&(t, "base")), "{t}");
                 assert!(d.settings.contains(&(t, "preset")), "{t}");
-                // v3 and v4 only add quiet denies to the version before.
+                // v3 and v4 add quiet denies to the version before; v4
+                // also allows the trust evaluation agent on macOS.
                 if matches!(pair[1].base, Base::V3 | Base::V4) {
+                    let trust = |e: &&procage_policy::explain::DiffEntry| {
+                        pair[1].base == Base::V4
+                            && t == Target::MacOs
+                            && format!("{:?}", e.paths).contains("com.apple.TrustEvaluationAgent")
+                    };
                     assert!(
-                        d.entries.iter().all(|e| e.direction == Direction::Tightens),
+                        d.entries
+                            .iter()
+                            .filter(|e| !trust(e))
+                            .all(|e| e.direction == Direction::Tightens),
+                        "{t}: {:?}",
+                        d.entries
+                    );
+                    assert_eq!(
+                        d.entries.iter().filter(trust).count(),
+                        usize::from(pair[1].base == Base::V4 && t == Target::MacOs),
                         "{t}: {:?}",
                         d.entries
                     );
