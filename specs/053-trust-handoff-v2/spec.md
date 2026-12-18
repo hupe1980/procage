@@ -301,6 +301,13 @@ interpreters, project build files).
   found by the existing pre-spawn link check, which examines the class's
   existing files (R-08); no hard link to them can be made during the run.
 - **Case.** The new names are case-folded on macOS like every list entry.
+- **Submodule refs named like control files.** A branch or tag of a
+  submodule named `config`, `hooks`, `commondir` or `config.worktree`
+  matches the control-file patterns and cannot be updated in a cage: a
+  deny, not an escape; the policy docs say so.
+- **A submodule name with a slash** (`.git/modules/a/b`): `a` is an entry
+  of the class, `b` is not; swapping `b` is reported by the handoff audit,
+  and the threat model states it.
 
 ## Requirements *(mandatory)*
 
@@ -317,9 +324,13 @@ interpreters, project build files).
   `.git/config.worktree`, and under `.git/modules/` (at any depth) and
   `.git/worktrees/<name>/` the entries `config`, `config.worktree`,
   `commondir` and `hooks`; and the directories `.git/modules` and
-  `.git/worktrees` and the git directories below them MUST NOT be created,
-  removed or renamed (a rename carries the names inside it unchecked, so
-  the control files alone could be swapped in with their directory).
+  `.git/worktrees` and the git directories directly below them (and below
+  nested `modules` directories) MUST NOT be created, removed or renamed (a
+  rename carries the names inside it unchecked, so the control files alone
+  could be swapped in with their directory). A submodule whose name holds a
+  slash (`.git/modules/a/b`) is protected at its first component; a swap
+  below it changes the git directory's `config`, which the handoff audit
+  reports (FR-011).
   Objects, refs, the index, logs and `HEAD` there MUST stay writable.
 - **FR-003**: `trust-handoff` MUST deny writing, in any directory, the hook
   manager locations `.husky`, `.githooks`, `.pre-commit-config.yaml`,
@@ -483,10 +494,10 @@ interpreters, project build files).
 - **SC-003**: Every git operation in an existing repository that passes in
   the 0.8.0 spawn and escape suites still passes.
 - **SC-004**: The cached spawn latency in the published benchmarks changes
-  by no more than 5% (to be measured), and every preset's profile stays
-  within the profile limits.
+  by no more than 5% (measured on macOS 27.2.1: unchanged, research.md R7),
+  and every preset's profile stays within the profile limits.
 - **SC-005**: The handoff audit's walk time on the benchmark tree grows by
-  no more than 10% (to be measured).
+  no more than 10% (measured on macOS 27.2.1: unchanged, research.md R7).
 - **SC-006**: `just ci` stays green, the preset fixture diff holds only new
   denies, and `tests/threat_model.rs` passes with R-39 and R-40.
 

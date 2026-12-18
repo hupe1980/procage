@@ -22,7 +22,7 @@ crate, no receipt field.
 **Primary Dependencies**: none added
 **Storage**: N/A
 **Testing**: `cargo test -p procage-policy` (lists, fixtures, docs table), escape suites (`escape_macos`, `escape_linux` on T1 and T2 in Docker), `audit` tests, `tests/threat_model.rs`
-**Target Platform**: macOS 27.2 (arm64), Linux ≥ 5.13 (T1, T2)
+**Target Platform**: macOS 26.6 and 27.x (arm64; measured on 27.2.1), Linux ≥ 5.13 (T1, T2)
 **Project Type**: library (+ Python and Node.js bindings; no binding API change)
 **Performance Goals**: SC-004 cached spawn ±5 %; SC-005 audit walk ≤ +10 %
 **Constraints**: constitution I (fail closed), III (kernel is the oracle), VII (presets frozen: a tightening only)

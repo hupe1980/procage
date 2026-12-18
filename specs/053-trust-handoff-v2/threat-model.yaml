@@ -164,9 +164,9 @@ threatspec:
       'Implementation Plan: Trust-handoff lists version 2': 0271ec471a06e7ca
       Project Structure: 749e17e01a0b2c78
       Summary: 866724a8519880c2
-      Technical Context: 7123d62bbaa4cae2
+      Technical Context: a6321fa375bb4000
       Verification: e8b4bed5faecdb0e
-    sha256: ebebc2cb3edfc167469785fb607355819413550b2905c248bf6a8c652e2e2830
+    sha256: 633e0e934493f17ea3130e8f9f55024a4555b7a5d48b0f5a494441b2ed940ccf
   - path: spec.md
     sections:
       Assumptions: e8cf3b888eee2b18
@@ -178,17 +178,17 @@ threatspec:
       : bc9b7143f928278f
       Out of Scope: 5b58dccff034fd34
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 5043dc454e770699
+      Requirements › Functional Requirements: 22181338c1e53f99
       Requirements › Key Entities: 665779df22a73cfa
       Success Criteria: e3b0c44298fc1c14
-      Success Criteria › Measurable Outcomes: d292bc26f073049e
+      Success Criteria › Measurable Outcomes: 93c44e8fe362db70
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: c720926af609131e
+      User Scenarios & Testing › Edge Cases: 5979075ccc8e1fa2
       'User Scenarios & Testing › User Story 1 - Git metadata cannot be redirected (Priority: P1)': f6223f09c48d4d70
       'User Scenarios & Testing › User Story 2 - Hook managers and code-running tool configuration are refused (Priority: P1)': b70a8180819567ea
       'User Scenarios & Testing › User Story 3 - The audit shows repository-shaped directories (Priority: P2)': 7d90b2ce713ac712
       'User Scenarios & Testing › User Story 4 - The docs say what is denied and what is the harness''s (Priority: P2)': 261f31a8e7b8f205
-    sha256: e87ee18be1a9f87777ca2886c496a39c0f474a530c18d0a9cf212a23000d7342
+    sha256: 6d010dbe0a8ad342939b9afe8c6044c78e1b12ffa2f4154057765b8af47ef211
   surfaces:
   - external-input
   - authorization
