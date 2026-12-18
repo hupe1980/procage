@@ -7,7 +7,7 @@
 //
 //   node shell-tool.js /abs/workspace "ls -la"
 
-import { Cage, Policy, ProcageError, TimeoutError, run } from "procage";
+import { Cage, Policy, ProcageError, TimeoutError, run, suggest } from "procage";
 
 const cages = new Map();
 
@@ -40,6 +40,20 @@ export async function shell(command, workspace, { timeout = 60_000, signal } = {
     if (e instanceof ProcageError) return `not run: ${e.message}${e.hint ? `\nhint: ${e.hint}` : ""}`;
     throw e;
   }
+}
+
+/**
+ * The policy changes that would allow what a run was refused, for the host's
+ * approval prompt. Show them to the user, never in the tool's result: the
+ * child chose what it attempted. Apply one with `suggest(...).apply(policy)`
+ * only after the user approves.
+ */
+export function forTheUser(workspace, violations) {
+  const policy = Policy.preset("agent_workspace", 4, { workspace });
+  return violations
+    .map((v) => suggest(policy, v))
+    .filter(Boolean)
+    .map((s) => (s.weakens ? `${s} (lifts a protection)` : String(s)));
 }
 
 if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {

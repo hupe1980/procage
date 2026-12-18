@@ -4,25 +4,27 @@
 //! the versioned serialised format, every error becomes a typed exception,
 //! the interpreter lock is released while procage spawns, waits or reads,
 //! and dropping a run ends it. No Python code runs in the child: spawning is
-//! procage's own child sequence.
+//! procage's own child sequence. Values are converted to plain data by the
+//! bindings' shared crate, so Python and Node.js give the same answers.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use procage::policy::path::AbsPath;
-use procage::policy::{
-    self as pp, Construct, HardDenyClass, LowerError, LowerOptions, Relax, Relaxation,
-};
-use procage::{CageError, CageOptions, Child, SpawnArgs};
+use procage::policy::{self as pp, LowerError};
+use procage::{CageError, CageOptions, Child, SpawnArgs, Violation};
+use procage_bindings::{self as common, Next, Spelling};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::PyBytes;
 
 create_exception!(_native, Error, PyException, "Every procage error.");
 create_exception!(
@@ -62,71 +64,9 @@ create_exception!(
     "The spawn failed (a path, a descriptor, the child sequence, I/O)."
 );
 
-/// The `Cage` options that would accept a gap of `construct`, if any: the
-/// spawn snapshot, or the named relaxation that answers it. Nothing is
-/// accepted unless the caller passes it.
-fn accept(construct: Construct) -> Vec<String> {
-    let mut out = Vec::new();
-    if Construct::SPAWN_SNAPSHOT.contains(&construct) {
-        out.push("accept_spawn_snapshot=True".to_string());
-    }
-    let named = [
-        (Relaxation::LeaveOutProtect, "leave-out-protect".to_string()),
-        (Relaxation::LeaveOutHide, "leave-out-hide".to_string()),
-        (Relaxation::NoUnixSockets, "no-unix-sockets".to_string()),
-        (Relaxation::SignalsSameUser, "signals-same-user".to_string()),
-        (Relaxation::NoLoopback, "no-loopback".to_string()),
-    ]
-    .into_iter()
-    .chain(
-        HardDenyClass::ALL
-            .iter()
-            .filter(|c| **c != HardDenyClass::Secrets)
-            .map(|c| (Relaxation::Waive(*c), format!("waive:{c}"))),
-    );
-    for (relaxation, name) in named {
-        if relaxation.answers(construct) {
-            out.push(format!("relax=[\"{name}\"]"));
-        }
-    }
-    // Accepted only by name: the exec settings' approximations on Linux.
-    if matches!(
-        construct,
-        Construct::ExecNever | Construct::ExecProgram | Construct::GrantTmpdir
-    ) {
-        out.push(format!("allow=[\"{}\"]", construct.as_str()));
-    }
-    out
-}
-
-/// The constructs named in `allow`, accepted as approximated.
-fn allowed(names: &[String]) -> PyResult<Vec<Construct>> {
-    names
-        .iter()
-        .map(|name| {
-            Construct::ALL
-                .iter()
-                .copied()
-                .find(|c| c.as_str() == name)
-                .ok_or_else(|| PolicyError::new_err(format!("no construct {name}")))
-        })
-        .collect()
-}
-
-/// The gaps as dicts: `construct`, `target`, `kind`, `subject` and
-/// `accept`, the options that would accept it.
-fn gaps<'py>(py: Python<'py>, gaps: &[pp::CapabilityGap]) -> PyResult<Bound<'py, PyList>> {
-    let list = PyList::empty(py);
-    for g in gaps {
-        let d = PyDict::new(py);
-        d.set_item("construct", g.construct.as_str())?;
-        d.set_item("target", g.target.to_string())?;
-        d.set_item("kind", format!("{:?}", g.kind).to_lowercase())?;
-        d.set_item("subject", g.subject.clone())?;
-        d.set_item("accept", accept(g.construct))?;
-        list.append(d)?;
-    }
-    Ok(list)
+/// `text` (JSON this module wrote) as Python data.
+fn from_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    py.import("json")?.call_method1("loads", (text,))
 }
 
 /// The Rust message, then one line per gap that an option would accept.
@@ -134,7 +74,7 @@ fn gap_message(e: &LowerError, found: &[pp::CapabilityGap]) -> String {
     let mut message = e.to_string();
     let mut seen = Vec::new();
     for g in found {
-        let options = accept(g.construct);
+        let options = common::gap_accepts(g, Spelling::Python);
         if !options.is_empty() && !seen.contains(&g.construct) {
             seen.push(g.construct);
             message.push_str(&format!(
@@ -149,10 +89,12 @@ fn gap_message(e: &LowerError, found: &[pp::CapabilityGap]) -> String {
 
 fn lower_error(py: Python<'_>, e: &LowerError) -> PyErr {
     match e {
-        LowerError::Gaps(found) => match gaps(py, found) {
-            Ok(list) => CapabilityGapError::new_err((gap_message(e, found), list.unbind())),
-            Err(err) => err,
-        },
+        LowerError::Gaps(found) => {
+            match from_json(py, &common::gaps(found, Spelling::Python).to_string()) {
+                Ok(list) => CapabilityGapError::new_err((gap_message(e, found), list.unbind())),
+                Err(err) => err,
+            }
+        }
         _ => PolicyError::new_err(e.to_string()),
     }
 }
@@ -288,6 +230,51 @@ impl Policy {
             .collect()
     }
 
+    /// Whether the policy's runs get a terminal of their own.
+    #[getter]
+    fn new_pty(&self) -> bool {
+        common::has_new_pty(&self.inner)
+    }
+
+    /// This policy with its network through the run's proxy to `hosts`
+    /// only; only a policy whose network is off takes an allowlist.
+    fn with_proxy(&self, hosts: Vec<String>) -> PyResult<Policy> {
+        common::with_proxy(&self.inner, &hosts)
+            .map(|inner| Policy { inner })
+            .map_err(PolicyError::new_err)
+    }
+
+    /// This policy with a terminal of the run's own; only a policy without
+    /// a terminal takes it.
+    fn with_new_pty(&self) -> PyResult<Policy> {
+        common::with_new_pty(&self.inner)
+            .map(|inner| Policy { inner })
+            .map_err(PolicyError::new_err)
+    }
+
+    /// What `other`'s plans allow or deny that this policy's do not, on
+    /// `targets` (`"macos"`, `"linux-t1"`, `"linux-t2"`; this host's by
+    /// default): `{"entries": [...], "settings": [...]}`. The plans are
+    /// lowered as a cage with `accept_spawn_snapshot` and `allow` would
+    /// lower them.
+    #[pyo3(signature = (other, targets=None, *, accept_spawn_snapshot=false, allow=Vec::new()))]
+    fn diff<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Policy,
+        targets: Option<Vec<String>>,
+        accept_spawn_snapshot: bool,
+        allow: Vec<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let targets = common::targets(targets.as_deref()).map_err(PyValueError::new_err)?;
+        let lower =
+            common::lower_options(accept_spawn_snapshot, &allow).map_err(PolicyError::new_err)?;
+        let value = py
+            .detach(|| common::policy_diff(&self.inner, &other.inner, &targets, &lower))
+            .map_err(|e| lower_error(py, &e))?;
+        from_json(py, &value.to_string())
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Policy(base={:?}, rules={})",
@@ -297,37 +284,27 @@ impl Policy {
     }
 }
 
-/// The named relaxations `Cage::fit` accepts.
-fn relax(names: &[String]) -> PyResult<Relax> {
-    let mut out = Relax::new();
-    for name in names {
-        out =
-            match name.as_str() {
-                "leave-out-protect" => out.leave_out_protect(),
-                "leave-out-hide" => out.leave_out_hide(),
-                "no-unix-sockets" => out.no_unix_sockets(),
-                "signals-same-user" => out.signals_same_user(),
-                "no-loopback" => out.no_loopback(),
-                other => match other.strip_prefix("waive:") {
-                    Some(class) => out.waive(class.parse::<HardDenyClass>().map_err(|_| {
-                        PolicyError::new_err(format!("no hard-deny class {class}"))
-                    })?),
-                    None => return Err(PolicyError::new_err(format!("no relaxation {other}"))),
-                },
-            };
-    }
-    Ok(out)
-}
-
-fn stdio(mode: &str, which: &str) -> PyResult<Stdio> {
+/// One stdio setting: `"pipe"`, `"null"` or `"inherit"`; `None` is
+/// `default`.
+fn stdio(mode: Option<&str>, which: &str, default: fn() -> Stdio) -> PyResult<Stdio> {
     match mode {
-        "pipe" => Ok(Stdio::piped()),
-        "null" => Ok(Stdio::null()),
-        "inherit" => Ok(Stdio::inherit()),
-        _ => Err(PyValueError::new_err(format!(
-            "{which} must be \"pipe\", \"null\" or \"inherit\", not {mode:?}"
+        None => Ok(default()),
+        Some("pipe") => Ok(Stdio::piped()),
+        Some("null") => Ok(Stdio::null()),
+        Some("inherit") => Ok(Stdio::inherit()),
+        Some(other) => Err(PyValueError::new_err(format!(
+            "{which} must be \"pipe\", \"null\" or \"inherit\", not {other:?}"
         ))),
     }
+}
+
+/// The spawn arguments that bind `grants`.
+fn bound(grants: Option<BTreeMap<String, PathBuf>>) -> SpawnArgs<'static> {
+    let mut args = SpawnArgs::new();
+    for (name, path) in grants.unwrap_or_default() {
+        args = args.grant(&name, path);
+    }
+    args
 }
 
 /// A prepared policy: spawn any number of runs from it, from any thread.
@@ -335,12 +312,13 @@ fn stdio(mode: &str, which: &str) -> PyResult<Stdio> {
 struct Cage {
     inner: procage::Cage,
     relaxed: Vec<String>,
+    new_pty: bool,
 }
 
 #[pymethods]
 impl Cage {
     #[new]
-    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new()))]
+    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false))]
     fn new(
         py: Python<'_>,
         policy: &Policy,
@@ -348,19 +326,18 @@ impl Cage {
         relax: Vec<String>,
         accept_spawn_snapshot: bool,
         allow: Vec<String>,
+        policy_in_receipt: bool,
     ) -> PyResult<Cage> {
-        let mut lower = if accept_spawn_snapshot {
-            LowerOptions::default().accept_spawn_snapshot()
-        } else {
-            LowerOptions::default()
-        };
-        for construct in allowed(&allow)? {
-            lower = lower.allow(construct);
-        }
+        let lower =
+            common::lower_options(accept_spawn_snapshot, &allow).map_err(PolicyError::new_err)?;
         let mut options = CageOptions::default().with_lower(lower);
         if violations {
             options = options.with_violations();
         }
+        if policy_in_receipt {
+            options = options.with_policy_in_receipt();
+        }
+        let new_pty = common::has_new_pty(&policy.inner);
         let policy = &policy.inner;
         if relax.is_empty() {
             let inner = py
@@ -369,15 +346,17 @@ impl Cage {
             return Ok(Cage {
                 inner,
                 relaxed: Vec::new(),
+                new_pty,
             });
         }
-        let named = self::relax(&relax)?;
+        let named = common::relax(&relax).map_err(PolicyError::new_err)?;
         let (inner, taken) = py
             .detach(|| procage::Cage::fit(policy, &options, &named))
             .map_err(|e| cage_error(py, e))?;
         Ok(Cage {
             inner,
             relaxed: taken.iter().map(ToString::to_string).collect(),
+            new_pty,
         })
     }
 
@@ -387,10 +366,34 @@ impl Cage {
         self.relaxed.clone()
     }
 
+    /// Whether this cage's runs get a terminal of their own.
+    #[getter]
+    fn new_pty(&self) -> bool {
+        self.new_pty
+    }
+
+    /// Why a child of this cage may or may not perform `op` (`read`,
+    /// `write`, `exec`) on `path` as the file is now, with `grants` bound,
+    /// as JSON.
+    #[pyo3(signature = (op, path, grants=None))]
+    fn explain_json(
+        &self,
+        py: Python<'_>,
+        op: &str,
+        path: PathBuf,
+        grants: Option<BTreeMap<String, PathBuf>>,
+    ) -> PyResult<String> {
+        let op = common::op(op).map_err(PyValueError::new_err)?;
+        let args = bound(grants);
+        py.detach(|| self.inner.explain_with(op, &path, &args))
+            .map(|a| common::answer(&a).to_string())
+            .map_err(|e| cage_error(py, e))
+    }
+
     /// Spawns `args` in this cage, in `cwd` or else the policy's `workdir`.
     /// Only the variables in `env` are set explicitly; the policy decides
     /// which of the caller's reach the child.
-    #[pyo3(signature = (args, *, cwd=None, env=None, grants=None, stdin="null", stdout="pipe", stderr="pipe"))]
+    #[pyo3(signature = (args, *, cwd=None, env=None, grants=None, stdin=None, stdout=None, stderr=None))]
     #[allow(clippy::too_many_arguments)]
     fn spawn(
         &self,
@@ -399,18 +402,30 @@ impl Cage {
         cwd: Option<PathBuf>,
         env: Option<BTreeMap<String, String>>,
         grants: Option<BTreeMap<String, PathBuf>>,
-        stdin: &str,
-        stdout: &str,
-        stderr: &str,
+        stdin: Option<&str>,
+        stdout: Option<&str>,
+        stderr: Option<&str>,
     ) -> PyResult<Run> {
         let (program, rest) = args
             .split_first()
             .ok_or_else(|| PyValueError::new_err("args is empty"))?;
         let mut cmd = Command::new(program);
-        cmd.args(rest)
-            .stdin(stdio(stdin, "stdin")?)
-            .stdout(stdio(stdout, "stdout")?)
-            .stderr(stdio(stderr, "stderr")?);
+        cmd.args(rest);
+        if self.new_pty {
+            // The run's standard streams are its terminal.
+            if let Some((which, _)) = [("stdin", stdin), ("stdout", stdout), ("stderr", stderr)]
+                .into_iter()
+                .find(|(_, mode)| mode.is_some())
+            {
+                return Err(PyValueError::new_err(format!(
+                    "{which} cannot be set: the policy gives the run a terminal of its own, which is its standard streams (Run.pty)"
+                )));
+            }
+        } else {
+            cmd.stdin(stdio(stdin, "stdin", Stdio::null)?)
+                .stdout(stdio(stdout, "stdout", Stdio::piped)?)
+                .stderr(stdio(stderr, "stderr", Stdio::piped)?);
+        }
         // Without `cwd` the run starts in the policy's `workdir`.
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
@@ -418,16 +433,18 @@ impl Cage {
         for (k, v) in env.unwrap_or_default() {
             cmd.env(k, v);
         }
-        let mut bound = SpawnArgs::new();
-        for (name, path) in grants.unwrap_or_default() {
-            bound = bound.grant(&name, path);
-        }
+        let args = bound(grants);
+        // Linux ends a child with the thread that spawned it: spawn on the
+        // process's long-lived spawner, so a run outlives a short-lived
+        // Python thread that started it.
+        let cage = self.inner.clone();
         let child = py
-            .detach(|| self.inner.spawn_with(&mut cmd, &bound))
+            .detach(move || common::on_spawner(move || cage.spawn_with(&mut cmd, &args)))
             .map_err(|e| spawn_error(py, e))?;
         Ok(Run {
             pid: child.id(),
             child: Mutex::new(Some(child)),
+            stream_taken: Mutex::new(false),
         })
     }
 }
@@ -438,6 +455,7 @@ impl Cage {
 struct Run {
     pid: u32,
     child: Mutex<Option<Child>>,
+    stream_taken: Mutex<bool>,
 }
 
 impl Run {
@@ -560,26 +578,67 @@ impl Run {
         }
     }
 
-    /// The run's violations as dicts: `pid`, `process`, `operation`,
-    /// `kind` (`read`, `write`, `exec`, `connect`, `signal` or `other`; an
-    /// open set), `target`, `denied_by`, `repeats` and `message`. Empty unless the cage
-    /// reports violations.
-    fn violations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
-        let record = py.detach(|| self.with(|c| c.violations()))?;
-        let list = PyList::empty(py);
-        for v in record.iter() {
-            let d = PyDict::new(py);
-            d.set_item("pid", v.pid)?;
-            d.set_item("process", &v.process)?;
-            d.set_item("operation", &v.operation)?;
-            d.set_item("kind", v.kind.as_str())?;
-            d.set_item("target", v.target.clone())?;
-            d.set_item("denied_by", v.denied_by.to_string())?;
-            d.set_item("repeats", v.repeats)?;
-            d.set_item("message", v.to_string())?;
-            list.append(d)?;
+    /// The descriptor of a piped standard stream (`stdin`, `stdout`,
+    /// `stderr`), handed over once: the caller owns and closes it. `None`
+    /// when the stream is not a pipe or was taken.
+    fn take_fd(&self, which: &str) -> PyResult<Option<i32>> {
+        let fd: Option<OwnedFd> = match which {
+            "stdin" => self.with(|c| c.take_stdin().map(OwnedFd::from))?,
+            "stdout" => self.with(|c| c.take_stdout().map(OwnedFd::from))?,
+            "stderr" => self.with(|c| c.take_stderr().map(OwnedFd::from))?,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "no standard stream {other:?}"
+                )));
+            }
+        };
+        Ok(fd.map(IntoRawFd::into_raw_fd))
+    }
+
+    /// The controller of the run's terminal, once; `None` unless the
+    /// policy gives the run one.
+    fn take_pty(&self) -> PyResult<Option<Pty>> {
+        Ok(self.with(|c| c.take_pty())?.map(|pty| Pty {
+            device: pty.device().to_path_buf(),
+            fd: pty.as_raw_fd(),
+            inner: Mutex::new(Some(pty)),
+        }))
+    }
+
+    /// The run's violations as they arrive, once.
+    fn violation_stream(slf: Bound<'_, Self>) -> PyResult<ViolationStream> {
+        let run = slf.get();
+        {
+            let mut taken = run.stream_taken.lock().unwrap_or_else(|e| e.into_inner());
+            if *taken {
+                return Err(Error::new_err(
+                    "the run's violation stream was already taken; violations() lists every violation",
+                ));
+            }
+            *taken = true;
         }
-        Ok(list)
+        let receiver = run.with(|c| c.violation_receiver())?.ok_or_else(|| {
+            UnsupportedError::new_err(
+                "the cage does not record violations here (Cage(..., violations=True); \
+                 reporting may be unavailable on this host)",
+            )
+        })?;
+        Ok(ViolationStream {
+            run: slf.unbind(),
+            receiver: Mutex::new(Some(receiver)),
+            exited: Mutex::new(false),
+        })
+    }
+
+    /// The run's violations as JSON: a list of objects with `pid`,
+    /// `process`, `operation`, `kind`, `target`, `denied_by`, `repeats` and
+    /// `message`. Empty unless the cage reports violations.
+    fn violations_json(&self, py: Python<'_>) -> PyResult<String> {
+        let record = py.detach(|| self.with(|c| c.violations()))?;
+        Ok(
+            serde_json::Value::Array(record.iter().map(common::violation_json).collect())
+                .to_string(),
+        )
     }
 
     /// The run's receipt in its JSON form once the child has exited (this
@@ -597,12 +656,174 @@ impl Run {
     }
 }
 
-#[pymodule]
+/// A run's violations as they arrive (procage's live receiver). It ends
+/// once the child has exited and the run's record is complete.
+#[pyclass(frozen, module = "procage._native")]
+struct ViolationStream {
+    run: Py<Run>,
+    receiver: Mutex<Option<Receiver<Violation>>>,
+    exited: Mutex<bool>,
+}
+
+impl ViolationStream {
+    fn next_within(&self, limit: Duration) -> Next {
+        let guard = self.receiver.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(rx) = guard.as_ref() else {
+            return Next::End;
+        };
+        let mut completed = self.exited.lock().unwrap_or_else(|e| e.into_inner());
+        let run = self.run.get();
+        common::next_violation(rx, &mut completed, limit, || {
+            run.with(|c| {
+                let exited = matches!(c.try_wait(), Ok(Some(_)));
+                if exited {
+                    let _ = c.violations();
+                }
+                exited
+            })
+            .ok()
+        })
+    }
+}
+
+#[pymethods]
+impl ViolationStream {
+    /// The next violation as JSON, waiting at most `timeout` seconds:
+    /// `(json, False)`, `(None, False)` when none came in time, or
+    /// `(None, True)` at the end.
+    fn next(&self, py: Python<'_>, timeout: f64) -> (Option<String>, bool) {
+        let limit = Duration::from_secs_f64(timeout.max(0.0));
+        match py.detach(|| self.next_within(limit)) {
+            Next::Item(v) => (Some(common::violation_json(&v).to_string()), false),
+            Next::Wait => (None, false),
+            Next::End => {
+                self.receiver
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                (None, true)
+            }
+        }
+    }
+
+    /// Stops the stream; later calls end at once.
+    fn close(&self) {
+        self.receiver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+}
+
+/// The controller of a run's terminal (procage's `Pty`).
+#[pyclass(frozen, module = "procage._native")]
+struct Pty {
+    device: PathBuf,
+    fd: i32,
+    inner: Mutex<Option<procage::Pty>>,
+}
+
+#[pymethods]
+impl Pty {
+    /// The descriptor, owned by this object until `close`.
+    fn fileno(&self) -> PyResult<i32> {
+        match self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(_) => Ok(self.fd),
+            None => Err(PyValueError::new_err("the terminal is closed")),
+        }
+    }
+
+    /// The child's terminal device (`/dev/ttys…`, `/dev/pts/…`).
+    #[getter]
+    fn device(&self) -> PathBuf {
+        self.device.clone()
+    }
+
+    /// Sets the terminal's size; the child's foreground group gets
+    /// `SIGWINCH`.
+    fn resize(&self, py: Python<'_>, rows: u16, cols: u16) -> PyResult<()> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let pty = guard
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err("the terminal is closed"))?;
+        pty.set_size(rows, cols).map_err(|e| io_error(py, e))
+    }
+
+    /// Closes the controller; the child's session gets `SIGHUP`.
+    fn close(&self) {
+        drop(self.inner.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
+}
+
+/// A policy change that would allow one denied operation on the next
+/// spawn (procage's `Suggestion`).
+#[pyclass(frozen, module = "procage._native")]
+struct Suggestion {
+    inner: pp::Suggestion,
+}
+
+#[pymethods]
+impl Suggestion {
+    /// Whether the change lifts a protection rather than granting a path.
+    #[getter]
+    fn weakens(&self) -> bool {
+        self.inner.weakens()
+    }
+
+    /// A new policy: `policy` with exactly this change. Neither `policy`
+    /// nor any running child changes.
+    fn apply(&self, policy: &Policy) -> Policy {
+        Policy {
+            inner: self.inner.apply(&policy.inner),
+        }
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Suggestion({:?}, weakens={})",
+            self.inner.to_string(),
+            self.inner.weakens()
+        )
+    }
+}
+
+/// The narrowest change to `policy` that would allow the operation a
+/// violation reports, from its fields.
+#[pyfunction]
+#[pyo3(signature = (policy, kind, target, denied_by, pid=None, process=None, operation=None))]
+fn suggest(
+    policy: &Policy,
+    kind: &str,
+    target: Option<String>,
+    denied_by: &str,
+    pid: Option<u32>,
+    process: Option<String>,
+    operation: Option<String>,
+) -> PyResult<Option<Suggestion>> {
+    let violation = common::violation_from(kind, target, denied_by, pid, process, operation)
+        .map_err(PyValueError::new_err)?;
+    Ok(procage::suggest(&policy.inner, &violation).map(|inner| Suggestion { inner }))
+}
+
+#[pymodule(gil_used = false)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add_class::<Policy>()?;
     m.add_class::<Cage>()?;
     m.add_class::<Run>()?;
+    m.add_class::<ViolationStream>()?;
+    m.add_class::<Pty>()?;
+    m.add_class::<Suggestion>()?;
+    m.add_function(wrap_pyfunction!(suggest, m)?)?;
     m.add("Error", py.get_type::<Error>())?;
     m.add("PolicyError", py.get_type::<PolicyError>())?;
     m.add("CapabilityGapError", py.get_type::<CapabilityGapError>())?;

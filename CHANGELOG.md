@@ -128,6 +128,26 @@ All notable changes to procage are listed here. The format follows
   (R-40).
 - `presets::{HANDOFF_GIT_ENTRIES, HANDOFF_GIT_CONTROL, GIT_CONTROL_NAMES,
   git_entries}`.
+- **Binding parity** (spec 057): Python and Node.js reach the Rust API's
+  run surface.
+  - `Policy.with_proxy` / `withProxy` (the egress proxy; only a policy
+    whose network is off takes it), `Policy.with_new_pty` / `withNewPty`
+    and `run.pty` (a terminal of the run's own: a file object in Python,
+    a `Duplex` in Node.js, with `resize` and `device`).
+  - Streams: Python `run.stdin`, `stdout`, `stderr` (file objects) and
+    `stdout_async()`, `stderr_async()`; Node.js `run.stdin` (`Writable`),
+    `stdout`, `stderr` (`Readable`), read only as fast as consumed.
+    Collecting a stream already taken is refused.
+  - `run.violation_stream()` / `violationStream({ signal })`: each
+    violation as it happens, once per run.
+  - `procage.suggest` and `Suggestion` (`weakens`, `apply`, the sentence),
+    `Cage.explain` and `Policy.diff` as plain data, and the cage option
+    `policy_in_receipt` / `policyInReceipt`; typed `Violation`, `Receipt`,
+    `Answer` and `Diff` in both packages.
+  - Python wheels for free-threaded CPython 3.15t and later (`abi3t`)
+    beside the `abi3` wheel; CI tests Python 3.11, 3.15 and 3.15t and
+    Node.js 22.12 and 26 on every lane.
+  - `Violation::new`: a violation the caller states, for `suggest`.
 
 ### Changed
 
@@ -205,6 +225,11 @@ All notable changes to procage are listed here. The format follows
   link counts in batches (`getattrlistbulk`); it finds exactly what the
   entry-by-entry walk finds, and still runs in full before every spawn.
 - `presets::git_dir` is replaced by `presets::git_entries`.
+- **Breaking (bindings):** a violation's `denied_by` / `deniedBy` is the
+  rule kind's code (`not-granted`, `hard-deny:<class>`, `protect`, `hide`,
+  `layer`, `lifetime`, `older-kernel`, `exec`, `allowlist`,
+  `unknown:<code>`) instead of the Rust debug text. Node.js throws
+  `TypeError` for an unknown option instead of ignoring it.
 
 ### Removed
 
@@ -238,6 +263,17 @@ All notable changes to procage are listed here. The format follows
   32 profiles (least recently used out, keyed by SHA-256); each cage keeps
   the profiles of its own run-marker and proxy slots and frees a retired
   slot's.
+- Node.js: a pending `wait()`, `output()` or stream read held a libuv
+  thread-pool thread, so four of them stalled `fs`, `dns` and `crypto`
+  calls and further runs. The addon's blocking calls run on threads of
+  their own.
+- Python and Node.js: a capability gap's `accept` named `allow` only for
+  the exec settings and `grant-tmpdir`; it now names it for every
+  approximation, as the message says (for example `fs-literal` on Linux,
+  `linux-layer` on macOS).
+- Python on Linux: a run started from a thread that then exited was
+  killed with the thread (the parent-death signal is per thread). Both
+  bindings now spawn on one process-wide thread that never exits.
 - macOS: a detached proxied run's ports went back to the system when its
   listeners closed, so a later bind could hand them to a run the survivor
   could then reach. They now stay bound, unserved, until the process

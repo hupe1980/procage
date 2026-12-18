@@ -13,8 +13,8 @@ npm install procage
 
 macOS on Apple silicon and Linux x64 and arm64 (glibc 2.28 or later),
 Node.js 22.12 or later. TypeScript declarations included; no build step,
-no dependencies. Every platform runs the binding's escape tests in CI from
-the packed package.
+no dependencies. Every platform runs the binding's tests in CI from the
+packed package, on Node.js 22.12 and 26.
 
 ```ts
 import { Policy, run } from "procage";
@@ -32,6 +32,12 @@ loopback). Any policy can also be loaded from procage's
 policy format (version 2; a proxy policy's `net.proxy` is its allowlist,
 for example `{ proxy: ["registry.npmjs.org"] }`) with `Policy.fromJSON`.
 
+`policy.withProxy(["registry.npmjs.org"])` gives a policy whose network
+goes through the run's own proxy to those hosts only (the child finds it
+in `HTTP_PROXY` and `HTTPS_PROXY`); only a policy whose network is off
+takes it. `policy.withNewPty()` gives each run a terminal of its own.
+Unknown options throw `TypeError`.
+
 ## `run`
 
 ```ts
@@ -48,8 +54,9 @@ const done = await run(policyOrCage, ["git", "status"], {
 ```
 
 A string command needs `shell: true` (`/bin/sh -c`). Paths may be strings
-or `file:` URLs. Spawning, waiting and reading happen on the thread pool,
-so many runs proceed at once and the event loop stays free.
+or `file:` URLs. Spawning, waiting and reading happen on threads of their
+own, so many runs proceed at once, the event loop stays free, and pending
+runs never hold the thread pool `fs` and `crypto` use.
 
 ## Cages and runs
 
@@ -60,12 +67,43 @@ const { exitCode, stdout } = await run.output();
 ```
 
 `Run` has `pid`, `wait()`, `output({ input, timeout })`, `kill()`,
-`violations()` and `receipt()`. Each violation has `pid`, `process`,
+`violations()` and `receipt()`, and streams:
+
+```ts
+const r = await cage.spawn(["make", "test"], { stdin: true });
+r.stdin.end("y\n");                                  // a Writable
+for await (const chunk of r.stdout) process.stdout.write(chunk); // a Readable, as written
+for await (const v of r.violationStream({ signal })) console.log(v.message);
+```
+
+The output is read only as fast as it is consumed: a child that writes
+faster blocks. `output()` rejects a stream already taken.
+`violationStream()` yields each violation as it happens and ends once the
+child has exited and the record is complete; once per run. Aborting its
+signal stops the iteration, not the run. Each violation has `pid`, `process`,
 `operation`, `kind` (`"read"`, `"write"`, `"exec"`, `"connect"`,
 `"signal"` or `"other"`; an open set: handle the kinds you know),
 `target`, `deniedBy`, `repeats` and `message`. A run ends, and every process it started is
 killed, on `kill()`, `close()`, disposal, an aborted signal, a timeout,
 garbage collection, or the exit of the Node process.
+
+## Suggest, explain, diff, a terminal
+
+```ts
+for (const v of await r.violations()) {
+  const s = suggest(policy, v);           // null for the secrets class
+  if (s && (await askUser(String(s), s.weakens))) policy = s.apply(policy);
+}
+cage.explain("write", path);              // { decision, by, caveat, remedy }
+a.diff(b, { targets: ["macos", "linux-t1", "linux-t2"] }); // { entries, settings }
+
+const tty = await new Cage(policy.withNewPty()).spawn(["/bin/sh", "-i"]);
+tty.pty.write("echo hi\n");               // a Duplex on the terminal
+tty.pty.resize({ rows: 40, cols: 120 });
+```
+
+Show suggestions and answers to the user; do not relay them into the
+cage. A run with a terminal has no pipes, and `run()` refuses its cage.
 
 ## Running Node inside the cage
 

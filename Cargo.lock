@@ -575,6 +575,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "procage-bindings"
+version = "0.8.0"
+dependencies = [
+ "procage",
+ "procage-policy",
+ "serde_json",
+]
+
+[[package]]
 name = "procage-cli"
 version = "0.8.0"
 dependencies = [
@@ -602,6 +611,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "procage",
+ "procage-bindings",
  "procage-policy",
  "serde_json",
 ]
@@ -626,6 +636,7 @@ name = "procage-py"
 version = "0.8.0"
 dependencies = [
  "procage",
+ "procage-bindings",
  "procage-policy",
  "pyo3",
  "serde_json",

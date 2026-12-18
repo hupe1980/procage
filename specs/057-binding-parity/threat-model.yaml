@@ -56,10 +56,6 @@ threatspec:
   - disposition: not-applicable
     reason: 'no shared-tenant surface: one process owns its runs'
     technique: cross-tenant-leak
-  - disposition: no-threat-detected
-    reason: 'checked the resolver and upstream of flow.proxy-egress: a failed or slow resolver or upstream fails
-      that connection closed in the Rust proxy; other runs and the host are unaffected'
-    technique: operational-degradation
   - disposition: not-applicable
     reason: no persistent-store surface; network configuration conflicts are modelled under broken-access-control
       as threat.proxy-network-override
@@ -150,33 +146,53 @@ threatspec:
     technique: rogue-agent
   exclusions: []
   extends: null
-  generated: '2026-12-18T18:14:03Z'
+  generated: '2026-12-18T23:10:24Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Child call sequence (principle IV): aa4dfa47fdc9fd3c
+      Constitution Check: 7a286486bfd3d9d4
+      Decisions (implementation): a35d9a3c28917d06
+      Design: e3b0c44298fc1c14
+      Design › 1. Shared conversion — `bindings/common` (new crate `procage-bindings`): 20e137748349f75c
+      Design › 2. Rust — `crates/procage/src/violation.rs`: aac6d50effeff881
+      Design › 3. Python — `bindings/python`: 7cdc38f1d213b952
+      Design › 4. Node.js — `bindings/nodejs`: a9427e9f099bf39b
+      Design › 5. CI — `.github/workflows/ci.yml`, `release.yml`: 21cbd09c7ecc280f
+      Design › 6. Docs: febc9867f59a8af4
+      'Implementation Plan: Binding parity': af2d907833507a78
+      Project Structure: e3b0c44298fc1c14
+      Project Structure › Documentation (this feature): b676b32136c16620
+      Project Structure › Source Code: 86c8da625d620c58
+      Summary: 0158a19544eb1202
+      Technical Context: 589ffce354d62985
+    sha256: 7c572af01ad36c7db2c4174b2035faa1cbdc71827eaf6dcde3083384e188703d
   - path: spec.md
     sections:
       Assumptions: dd640f18600d2003
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 45d3a12f14a85e05
+      Clarifications › Session 2026-12-18: f9aaaad0f5276b71
+      Clarifications › Session 2026-12-18 (plan): ef03533e20fcb8cc
       Context: f7f09dee629e2db0
-      'Feature Specification: Binding parity — what agent hosts need, in Python and Node.js': 93bba0b6b6363089
+      'Feature Specification: Binding parity — what agent hosts need, in Python and Node.js': e01b3f945c059b48
       Out of Scope: f6e89cda1f553479
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 2b055991f6907a77
+      Requirements › Functional Requirements: 8c0769a618040862
       Success Criteria: e3b0c44298fc1c14
       Success Criteria › Measurable Outcomes: 3cb4a33378ac9b10
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: 2006209f7cb9bc0b
-      'User Scenarios & Testing › User Story 1 - Allowlisted network from Python and Node.js (Priority: P1)': 5c74cafe3d23aebb
+      User Scenarios & Testing › Edge Cases: b384246c699b17d6
+      'User Scenarios & Testing › User Story 1 - Allowlisted network from Python and Node.js (Priority: P1)': f42b5e987de8ab8c
       'User Scenarios & Testing › User Story 2 - Output and violations as they happen (Priority: P2)': 0464ad800e335be1
       'User Scenarios & Testing › User Story 3 - Grant on denial (Priority: P3)': 3b6830b123252fb7
       'User Scenarios & Testing › User Story 4 - Why denied, and what a change widens (Priority: P4)': ce3aa3ba0b01c00f
-      'User Scenarios & Testing › User Story 5 - A terminal of the run''s own (Priority: P5)': da5ec489ed5ddf3a
+      'User Scenarios & Testing › User Story 5 - A terminal of the run''s own (Priority: P5)': d41b7cf31ed5f4e4
       'User Scenarios & Testing › User Story 6 - Current runtimes (Priority: P2)': eaa33188a6ba0d75
-    sha256: abaa25f42d5627ec01bd18cd1f18972ef77d38dfdd7f359cd574ab90b5e5ac2d
+    sha256: 85d6e43487399457fea3fec19ee49574ccef0254aaa0a488fd46bc5ad68ac90b
   surfaces:
   - external-input
   - authorization
@@ -333,7 +349,7 @@ threats:
     source: spec.md#FR-004
     assets:
     - asset.host-process
-    status: open
+    status: mitigated
     actor: actor.consumer
     elements:
     - component.bindings
@@ -354,7 +370,7 @@ threats:
     source: spec.md#User-Story-4
     assets:
     - asset.policy
-    status: open
+    status: mitigated
     actor: actor.contributor
     constitution: III. The kernel is the oracle
     elements:
@@ -376,7 +392,7 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.policy
-    status: open
+    status: mitigated
     actor: actor.consumer
     elements:
     - component.bindings
@@ -406,6 +422,29 @@ threats:
     profile: stride
     severity: high
     technique: unsafe-build-configuration
+- id: threat.host-pool-starvation
+  name: Pending binding calls of caged runs (waits, stream reads, the violation stream) occupy the host runtime's
+    shared worker pool, so other runs and the host's own file, DNS and crypto calls stall
+  categories:
+  - Denial of Service
+  risk:
+    impact: 55
+    impactComment: the agent host stalls; a child waiting for input its host cannot write never ends
+    likelihood: 60
+    likelihoodComment: napi-rs async tasks run on libuv's four-thread pool, and a streamed run keeps up to five
+      calls pending
+  attributes:
+    source: plan.md#Design
+    assets:
+    - asset.host-process
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.bindings
+    - flow.child-output
+    profile: stride
+    severity: medium
+    technique: resource-exhaustion
 - id: threat.new-artifacts-unpinned
   name: The new free-threaded wheels and the added CI lanes are built or published outside the pinned, trusted-publishing
     release path
@@ -443,7 +482,7 @@ threats:
     assets:
     - asset.policy
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -465,7 +504,7 @@ threats:
     source: spec.md#User-Story-1
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -491,7 +530,7 @@ threats:
     assets:
     - asset.policy
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.consumer
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -538,7 +577,7 @@ threats:
     source: spec.md#FR-002
     assets:
     - asset.receipt
-    status: open
+    status: mitigated
     actor: actor.consumer
     elements:
     - component.bindings
@@ -559,7 +598,7 @@ threats:
     source: spec.md#User-Story-5
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: V. Hygiene by default
     elements:
@@ -567,6 +606,27 @@ threats:
     profile: stride
     severity: medium
     technique: broken-access-control
+- id: threat.run-killed-with-spawning-thread
+  name: A binding spawns a run from a short-lived thread, so on Linux the run is killed when that thread exits (the
+    parent-death signal is per thread)
+  categories:
+  - Denial of Service
+  risk:
+    impact: 45
+    impactComment: every run ends at once by a signal; no containment is lost, the host's work is
+    likelihood: 70
+    likelihoodComment: the Node.js addon runs each call on a new thread, and Python hosts spawn from worker threads
+  attributes:
+    source: research.md#R3
+    assets:
+    - asset.host-process
+    status: mitigated
+    actor: actor.consumer
+    elements:
+    - component.bindings
+    profile: stride
+    severity: high
+    technique: operational-degradation
 - id: threat.stream-unbounded-buffer
   name: Caged code floods stdout, stderr or denials and the binding buffers them without bound while the host reads
     slowly or not at all, exhausting the agent host's memory
@@ -581,7 +641,7 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.host-process
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.bindings
@@ -603,7 +663,7 @@ threats:
     source: spec.md#FR-005
     assets:
     - asset.receipt
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.bindings
@@ -619,60 +679,70 @@ mitigations:
   attributes:
     threats:
     - threat.proxy-allowlist-bypass
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
     touchpoints:
-    - component.bindings
+    - bindings/common/src/lib.rs
+    - bindings/python/src/lib.rs
+    - bindings/nodejs/src/lib.rs
 - id: mitigation.answers-to-caller
   name: Answers go to the caller only; the examples show them to the user and never relay them into the cage
   riskReduction: 50
   attributes:
     threats:
     - threat.explain-relayed
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-010
     touchpoints:
-    - component.bindings
+    - bindings/python/examples/shell_tool.py
+    - bindings/nodejs/examples/shell-tool.js
+    - site/content/docs/python.md
+    - site/content/docs/nodejs.md
 - id: mitigation.backpressure
   name: Streams carry pipe backpressure; violation and chunk queues are bounded and drop nothing silently
   riskReduction: 80
   attributes:
     threats:
     - threat.stream-unbounded-buffer
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-005
     touchpoints:
-    - component.bindings
+    - bindings/python/python/procage/__init__.py
+    - bindings/nodejs/index.js
+    - bindings/nodejs/src/lib.rs
 - id: mitigation.complete-violation-record
   name: One violation stream per run, ended only after the monitor drained; the list keeps every violation
   riskReduction: 80
   attributes:
     threats:
     - threat.violation-stream-loss
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-007
     touchpoints:
-    - component.bindings
+    - bindings/python/src/lib.rs
+    - bindings/nodejs/src/lib.rs
 - id: mitigation.explain-kernel-agreement
   name: explain and diff from the bindings are tested against the Rust answers and the kernel for the reliable operations
   riskReduction: 80
   attributes:
     threats:
     - threat.explain-disagrees
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-009
     touchpoints:
-    - component.bindings
+    - bindings/common/src/lib.rs
+    - bindings/python/tests/test_procage.py
+    - bindings/nodejs/test/procage.test.js
 - id: mitigation.free-threaded-tested
   name: Free-threaded support is declared only after concurrency tests pass on a 3.15t lane on every platform
   riskReduction: 80
@@ -684,8 +754,24 @@ mitigations:
     requirements:
     - SR-012
     touchpoints:
-    - component.bindings
-    - component.ci
+    - bindings/python/Cargo.toml
+    - bindings/python/src/lib.rs
+    - bindings/python/wheel.sh
+    - .github/workflows/ci.yml
+- id: mitigation.long-lived-spawner
+  name: On Linux both bindings spawn on one process-wide thread that never exits
+  riskReduction: 95
+  attributes:
+    threats:
+    - threat.run-killed-with-spawning-thread
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-015
+    touchpoints:
+    - bindings/common/src/lib.rs
+    - bindings/python/src/lib.rs
+    - bindings/nodejs/src/lib.rs
 - id: mitigation.network-conflict-refused
   name: with_proxy applies only to a policy whose network is off and refuses every other network, an existing allowlist
     included, with PolicyError; there is no cage-level allowlist option
@@ -693,24 +779,39 @@ mitigations:
   attributes:
     threats:
     - threat.proxy-network-override
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
     touchpoints:
-    - component.bindings
+    - bindings/common/src/lib.rs
+    - bindings/nodejs/index.js
 - id: mitigation.one-reading-mode
   name: A stream read as a stream refuses collected output with an error
   riskReduction: 90
   attributes:
     threats:
     - threat.collected-after-stream
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-006
     touchpoints:
-    - component.bindings
+    - bindings/python/python/procage/__init__.py
+    - bindings/nodejs/index.js
+- id: mitigation.own-threads
+  name: Every blocking call of the Node.js addon runs on a thread of its own and settles a deferred promise; none
+    uses libuv's pool
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.host-pool-starvation
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-014
+    touchpoints:
+    - bindings/nodejs/src/lib.rs
 - id: mitigation.proxy-built-and-tested
   name: The bindings build procage with proxy support; tests use a loopback upstream and fail, never skip, when
     a tool, tier or peer is missing
@@ -723,20 +824,24 @@ mitigations:
     requirements:
     - SR-004
     touchpoints:
-    - component.bindings
-    - component.ci
+    - bindings/python/Cargo.toml
+    - bindings/nodejs/Cargo.toml
+    - bindings/python/tests/test_procage.py
+    - bindings/nodejs/test/procage.test.js
 - id: mitigation.rust-pty
   name: The new terminal is procage's Tty::NewPty; the controller stays in the parent and closes when the run ends
   riskReduction: 85
   attributes:
     threats:
     - threat.pty-host-terminal
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-011
     touchpoints:
-    - component.bindings
+    - bindings/common/src/lib.rs
+    - bindings/python/python/procage/__init__.py
+    - bindings/nodejs/index.js
 - id: mitigation.same-release-path
   name: New wheels and lanes go through the existing SHA-pinned trusted-publishing release workflow
   riskReduction: 85
@@ -748,7 +853,8 @@ mitigations:
     requirements:
     - SR-013
     touchpoints:
-    - component.ci
+    - .github/workflows/release.yml
+    - .github/workflows/ci.yml
 - id: mitigation.suggestion-as-is
   name: 'Suggestions keep Rust''s results: weakens marked, sentence names path and access, none for secrets, apply
     returns a new policy and never touches a running child'
@@ -756,24 +862,26 @@ mitigations:
   attributes:
     threats:
     - threat.provoked-approval
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-008
     touchpoints:
-    - component.bindings
+    - bindings/common/src/lib.rs
+    - crates/procage/src/violation.rs
 - id: mitigation.widening-recorded
   name: 'The allowlist is part of the policy: the receipt''s policy shows it and its digest covers it'
   riskReduction: 80
   attributes:
     threats:
     - threat.proxy-widening-unrecorded
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-003
     touchpoints:
-    - component.bindings
+    - bindings/python/src/lib.rs
+    - bindings/nodejs/src/lib.rs
 requirements:
 - id: SR-001
   statement: with_proxy MUST apply only to a policy whose network is off and MUST raise PolicyError naming the policy's
@@ -807,7 +915,7 @@ requirements:
   - given: the same cage
     then: the connection fails and, with violations recorded, a violation of kind connect denied by the allowlist
       names the host and port
-    when: the command requests a second loopback port not on the list, or connects to the upstream directly
+    when: the command requests a second loopback address not on the list, or connects to the upstream directly
   - given: an empty allowlist, '*' or a wildcard over one label
     then: PolicyError names the entry
     when: with_proxy is called
@@ -864,8 +972,9 @@ requirements:
     when: communicate or output is called
   tasks: []
 - id: SR-007
-  statement: A run MUST have at most one violation stream; it MUST yield every violation once and end only after
-    the run ended and the monitor drained, and the violation list MUST still hold every violation.
+  statement: A run MUST have at most one violation stream; it MUST yield each violation the live receiver delivers
+    once (procage buffers 1,024 for a lagging reader) and end only after the run ended and the record is complete,
+    and the violation list MUST still hold every violation.
   priority: P2
   mitigations:
   - mitigation.complete-violation-record
@@ -928,7 +1037,7 @@ requirements:
   mitigations:
   - mitigation.rust-pty
   acceptance:
-  - given: tty new
+  - given: a policy with the new terminal (with_new_pty)
     then: it names the run's terminal, not the host's
     when: a caged command opens /dev/tty and prints its terminal name
   - given: the run ends
@@ -959,5 +1068,235 @@ requirements:
     when: the workflows gate runs
   tasks: []
   method: ci
-verification: []
+- id: SR-014
+  statement: No blocking call of the Node.js binding MAY run on libuv's thread pool; runs with pending waits, stream
+    reads and violation streams MUST NOT delay other runs or the host's own pool work.
+  priority: P2
+  mitigations:
+  - mitigation.own-threads
+  acceptance:
+  - given: eight caged runs each with a pending wait, stdout read and violation stream, and libuv's pool at its
+      default size
+    then: a file read of the host and a ninth run complete while they are pending
+    when: the host reads a file and spawns another run
+  tasks: []
+- id: SR-015
+  statement: 'A run MUST outlive the host thread that started it: the bindings MUST NOT spawn a caged child from
+    a thread that can exit before the run ends.'
+  priority: P2
+  mitigations:
+  - mitigation.long-lived-spawner
+  acceptance:
+  - given: a run started from a Python thread that has since exited
+    then: the command ran to its end and exited 0
+    when: the host collects its output
+  - given: the Node.js addon, whose calls each run on a new thread
+    then: it exits 0 with its output
+    when: a command that sleeps and prints is run on Linux
+  tasks: []
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_with_proxy_refuses_any_other_network
+  result: pass
+  verdict: verified
+  justification: Loopback, ip, all and allowlist networks raise PolicyError naming them, the original policy keeps
+    net none, the proxied policy works in test_only_the_allowlisted_upstream_is_reached, and test_the_cage_takes_no_proxy_option
+    plus the Node.js test 'unknown options are refused, never ignored' reject a proxy cage option.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_only_the_allowlisted_upstream_is_reached
+  result: pass
+  verdict: verified
+  justification: A caged client reaches the 127.0.0.1 upstream through the run proxy, 127.0.0.2 and a direct connect
+    fail, the refusal is a connect violation denied_by allowlist naming host and port; empty, '*' and '*.com' entries
+    raise PolicyError naming them (test_with_proxy_refuses_any_other_network); the Node.js suite repeats both.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_the_receipt_shows_and_digests_the_allowlist
+  result: pass
+  verdict: verified
+  justification: Two allowlists give different policy digests and each receipt's policy lists its hosts, in Python
+    and Node.js.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: ci
+  evidence: specs/057-binding-parity/security/records/SR-004-20261218T233546Z.json
+  result: pending
+  verdict: pending-ci
+  justification: Both bindings depend on procage with feature proxy; the proxy tests use node or python3 as client
+    and 127.0.0.x peers only and assert instead of skipping; the binding gates passed locally, the CI lanes run
+    them after the push.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: 860c011d16b9e0399e1cfb2dc6d5515d168eb7d0335d5a093e8c686c2b50e1c4
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_an_unread_flood_blocks_the_child_not_the_host
+  result: pass
+  verdict: verified
+  justification: dd writes 1 GiB unread for 5 s, the host's max RSS grows less than the bound and the child has
+    not exited; kill ends child and stream; the Node.js test 'an unread flood blocks the child, not the host' does
+    the same.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_collecting_a_stream_already_read_raises
+  result: pass
+  verdict: verified
+  justification: communicate after taking stdout raises naming the stream; the Node.js output() rejects with ProcageError
+    naming stdout.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_the_violation_stream_yields_each_violation_once
+  result: pass
+  verdict: verified
+  justification: Three denials yield three streamed violations equal to violations(); a second stream raises; the
+    Node.js test asserts the same.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_a_denied_write_suggests_that_path_and_the_retry_succeeds
+  result: pass
+  verdict: verified
+  justification: On macOS the denied write's suggestion is applied, a running child stays denied and the new policy's
+    run succeeds; test_a_protect_rule_suggestion_weakens asserts weakens true and test_the_secrets_class_has_no_suggestion
+    asserts None; Node.js repeats all three.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-009.2026-12-18
+  requirement: SR-009
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_a_protected_path_is_explained_denied_and_the_kernel_agrees
+  result: pass
+  verdict: verified
+  justification: explain write under a protect rule is denied by that rule and the caged write fails leaving the
+    file unchanged; test_a_diff_lists_the_added_grant_per_target lists the added rule for macos, linux-t1 and linux-t2.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-010.2026-12-18
+  requirement: SR-010
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_the_shell_tool_keeps_suggestions_for_the_user
+  result: pass
+  verdict: verified
+  justification: The examples return suggestions from a separate for_the_user/forTheUser function for the host's
+    approval prompt; the tool result and the caged command never receive them (bindings/python/examples/shell_tool.py,
+    bindings/nodejs/examples/shell-tool.js reviewed); the docs say to show answers to the user only.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-011.2026-12-18
+  requirement: SR-011
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_the_run_has_a_terminal_of_its_own
+  result: pass
+  verdict: verified
+  justification: A caged tty prints the run's own device, an echoed line and resize reach the child, reading ends
+    after the run; run() and explicit pipes are refused (test_one_shot_runs_and_pipes_are_refused); Node.js repeats
+    it.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-012.2026-12-18
+  requirement: SR-012
+  method: ci
+  evidence: specs/057-binding-parity/security/records/SR-012-20261218T234335Z.json
+  result: pending
+  verdict: pending-ci
+  justification: test_sixteen_threads_share_a_cage passed on 3.15t from the abi3t wheel on macOS and Linux T1 with
+    the GIL disabled; publication waits for the CI lanes on every platform.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: 4f32caa48ea843de68d790b8be7bbdcf4729d8cbf914b9288ebb638c62b0e381
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-013.2026-12-18
+  requirement: SR-013
+  method: ci
+  evidence: specs/057-binding-parity/security/records/SR-013-20261218T233423Z.json
+  result: pending
+  verdict: pending-ci
+  justification: ci.yml and release.yml use only SHA-pinned actions; the abi3t wheels go through the existing wheels
+    and pypi trusted-publishing jobs; the workflows gate passed locally.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: eb7d00c0059f020e06fac77f98f8b05a40c6a93a00eb1bf69d4b532c10070c97
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-014.2026-12-18
+  requirement: SR-014
+  method: test
+  evidence: bindings/nodejs/test/procage.test.js::pending streams leave the thread pool to the host
+  result: pass
+  verdict: verified
+  justification: Eight runs with pending wait, stdout read and violation stream; a fs.promises.readFile and a ninth
+    run complete within 3 s; the addon has no AsyncTask (bindings/nodejs/src/lib.rs blocking helper).
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: 77303cdefbcdf8fb0fe0b8c280f5c8e4510628b08c0793685c86b95f012577a0
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
+- id: verification.sr-015.2026-12-18
+  requirement: SR-015
+  method: test
+  evidence: bindings/python/tests/test_procage.py::test_a_run_outlives_the_thread_that_started_it
+  result: pass
+  verdict: verified
+  justification: A run spawned from a Python thread that has exited prints and exits 0 on macOS and Linux T1 and
+    T2; every Node.js test spawns from a thread of its own, and the Linux Node lanes (T1 and T2, Node 22 and 26)
+    pass, where they failed with every run ended by a signal before the spawner; bindings/common/src/lib.rs::tests::the_spawner_returns_results_and_resumes_panics
+    covers the helper.
+  verified_at: '2026-12-18T23:45:15Z'
+  commit: cc4c48f
+  evidence_sha256: b0983e0325f89f9f411cea47b3119adb1b300a2f3739ddfcd1e059b284d588b8
+  worktree: modified
+  worktree_digest: sha256:e7023d9af343eb5779413b9a8ccd91317d60c5cf140f9d131bc3fc389d1344f9
 decisions: []

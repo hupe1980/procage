@@ -1,0 +1,91 @@
+verdicts:
+  - requirement: SR-001
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_with_proxy_refuses_any_other_network"
+    result: pass
+    justification: "Loopback, ip, all and allowlist networks raise PolicyError naming them, the original policy keeps net none, the proxied policy works in test_only_the_allowlisted_upstream_is_reached, and test_the_cage_takes_no_proxy_option plus the Node.js test 'unknown options are refused, never ignored' reject a proxy cage option."
+  - requirement: SR-002
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_only_the_allowlisted_upstream_is_reached"
+    result: pass
+    justification: "A caged client reaches the 127.0.0.1 upstream through the run proxy, 127.0.0.2 and a direct connect fail, the refusal is a connect violation denied_by allowlist naming host and port; empty, '*' and '*.com' entries raise PolicyError naming them (test_with_proxy_refuses_any_other_network); the Node.js suite repeats both."
+  - requirement: SR-003
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_the_receipt_shows_and_digests_the_allowlist"
+    result: pass
+    justification: "Two allowlists give different policy digests and each receipt's policy lists its hosts, in Python and Node.js."
+  - requirement: SR-004
+    verdict: pending-ci
+    method: ci
+    evidence: specs/057-binding-parity/security/records/SR-004-20261218T233546Z.json
+    result: pending
+    justification: "Both bindings depend on procage with feature proxy; the proxy tests use node or python3 as client and 127.0.0.x peers only and assert instead of skipping; the binding gates passed locally, the CI lanes run them after the push."
+  - requirement: SR-005
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_an_unread_flood_blocks_the_child_not_the_host"
+    result: pass
+    justification: "dd writes 1 GiB unread for 5 s, the host's max RSS grows less than the bound and the child has not exited; kill ends child and stream; the Node.js test 'an unread flood blocks the child, not the host' does the same."
+  - requirement: SR-006
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_collecting_a_stream_already_read_raises"
+    result: pass
+    justification: "communicate after taking stdout raises naming the stream; the Node.js output() rejects with ProcageError naming stdout."
+  - requirement: SR-007
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_the_violation_stream_yields_each_violation_once"
+    result: pass
+    justification: "Three denials yield three streamed violations equal to violations(); a second stream raises; the Node.js test asserts the same."
+  - requirement: SR-008
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_a_denied_write_suggests_that_path_and_the_retry_succeeds"
+    result: pass
+    justification: "On macOS the denied write's suggestion is applied, a running child stays denied and the new policy's run succeeds; test_a_protect_rule_suggestion_weakens asserts weakens true and test_the_secrets_class_has_no_suggestion asserts None; Node.js repeats all three."
+  - requirement: SR-009
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_a_protected_path_is_explained_denied_and_the_kernel_agrees"
+    result: pass
+    justification: "explain write under a protect rule is denied by that rule and the caged write fails leaving the file unchanged; test_a_diff_lists_the_added_grant_per_target lists the added rule for macos, linux-t1 and linux-t2."
+  - requirement: SR-010
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_the_shell_tool_keeps_suggestions_for_the_user"
+    result: pass
+    justification: "The examples return suggestions from a separate for_the_user/forTheUser function for the host's approval prompt; the tool result and the caged command never receive them (bindings/python/examples/shell_tool.py, bindings/nodejs/examples/shell-tool.js reviewed); the docs say to show answers to the user only."
+  - requirement: SR-011
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_the_run_has_a_terminal_of_its_own"
+    result: pass
+    justification: "A caged tty prints the run's own device, an echoed line and resize reach the child, reading ends after the run; run() and explicit pipes are refused (test_one_shot_runs_and_pipes_are_refused); Node.js repeats it."
+  - requirement: SR-012
+    verdict: pending-ci
+    method: ci
+    evidence: specs/057-binding-parity/security/records/SR-012-20261218T234335Z.json
+    result: pending
+    justification: "test_sixteen_threads_share_a_cage passed on 3.15t from the abi3t wheel on macOS and Linux T1 with the GIL disabled; publication waits for the CI lanes on every platform."
+  - requirement: SR-013
+    verdict: pending-ci
+    method: ci
+    evidence: specs/057-binding-parity/security/records/SR-013-20261218T233423Z.json
+    result: pending
+    justification: "ci.yml and release.yml use only SHA-pinned actions; the abi3t wheels go through the existing wheels and pypi trusted-publishing jobs; the workflows gate passed locally."
+  - requirement: SR-014
+    verdict: verified
+    method: test
+    evidence: "bindings/nodejs/test/procage.test.js::pending streams leave the thread pool to the host"
+    result: pass
+    justification: "Eight runs with pending wait, stdout read and violation stream; a fs.promises.readFile and a ninth run complete within 3 s; the addon has no AsyncTask (bindings/nodejs/src/lib.rs blocking helper)."
+  - requirement: SR-015
+    verdict: verified
+    method: test
+    evidence: "bindings/python/tests/test_procage.py::test_a_run_outlives_the_thread_that_started_it"
+    result: pass
+    justification: "A run spawned from a Python thread that has exited prints and exits 0 on macOS and Linux T1 and T2; every Node.js test spawns from a thread of its own, and the Linux Node lanes (T1 and T2, Node 22 and 26) pass, where they failed with every run ended by a signal before the spawner; bindings/common/src/lib.rs::tests::the_spawner_returns_results_and_resumes_panics covers the helper."

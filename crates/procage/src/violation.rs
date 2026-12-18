@@ -199,6 +199,32 @@ impl fmt::Display for DeniedBy {
     }
 }
 
+impl Violation {
+    /// A violation the caller states rather than one a run reported: a
+    /// stored record read back, or one a binding receives as data, for
+    /// [`suggest`](crate::suggest). Process id 0, process and operation
+    /// empty, received now, seen once; the other fields are public to set.
+    ///
+    /// ```
+    /// use procage::{DeniedBy, Violation, ViolationKind};
+    ///
+    /// let v = Violation::new(ViolationKind::Write, Some("/work/out".into()), DeniedBy::NotGranted);
+    /// assert_eq!(v.repeats, 1);
+    /// ```
+    pub fn new(kind: ViolationKind, target: Option<String>, denied_by: DeniedBy) -> Violation {
+        Violation {
+            pid: 0,
+            process: String::new(),
+            operation: String::new(),
+            kind,
+            target,
+            denied_by,
+            received: SystemTime::now(),
+            repeats: 1,
+        }
+    }
+}
+
 #[cfg(feature = "proxy")]
 impl Violation {
     /// A request the run's proxy refused: process `proxy` (pid 0), operation

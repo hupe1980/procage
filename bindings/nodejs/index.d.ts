@@ -1,3 +1,5 @@
+import type { Duplex, Readable, Writable } from "node:stream";
+
 /** Every procage error. */
 export class ProcageError extends Error {
   /** What to do about it, when procage knows a remedy; a remedy that lifts a protection says so. */
@@ -49,6 +51,71 @@ export class Policy {
   readonly workspace: string | null;
   /** The approximations the policy accepts, by construct name (presets v4 accept `"grant-tmpdir"`); a cage also accepts what its options name. */
   readonly accept: readonly string[];
+  /** Whether the policy's runs get a terminal of their own (`withNewPty`). */
+  readonly newPty: boolean;
+  /**
+   * This policy with its network through the run's proxy to `hosts` only
+   * (`crates.io`, `*.npmjs.org`, `host:port`, addresses and ranges). Only a
+   * policy whose network is off takes it; any other throws `PolicyError`
+   * naming it. The policy called on is unchanged.
+   */
+  withProxy(hosts: Iterable<string>): Policy;
+  /** This policy with a terminal of the run's own (`run.pty`); only a policy without one takes it. */
+  withNewPty(): Policy;
+  /** What `other`'s plans allow or deny that this policy's do not, on `targets` (this host's by default). */
+  diff(other: Policy, options?: DiffOptions): Diff;
+}
+
+/** The plans `explain` and `diff` reason over. */
+export type Target = "macos" | "linux-t1" | "linux-t2";
+
+export interface DiffOptions {
+  targets?: Target[];
+  /** Lower the plans as a cage with `acceptSpawnSnapshot` would. */
+  acceptSpawnSnapshot?: boolean;
+  /** Lower the plans as a cage with `allow` would. */
+  allow?: string[];
+}
+
+/**
+ * The rule that decides: `kind` is `rule` (with `rule`), `grant` (with
+ * `name`), `hard-deny` (with `class`), `base` (with `base`), `setting`
+ * (with `name`), `layer`, `unhandled` or `default`.
+ */
+export interface Decider {
+  kind: string;
+  rule?: Record<string, unknown>;
+  name?: string;
+  class?: string;
+  base?: string;
+}
+
+export interface DiffEntry {
+  target: Target;
+  direction: "loosens" | "tightens";
+  ops: string[];
+  paths: Record<string, unknown>;
+  by: Decider | null;
+}
+
+/** What one policy's plans allow or deny that another's do not. */
+export interface Diff {
+  entries: DiffEntry[];
+  settings: { target: Target; name: string }[];
+}
+
+/** Why an operation is allowed or denied. Show it to the user; do not relay it into the cage. */
+export interface Answer {
+  decision: "allowed" | "denied" | "not-modelled";
+  by: Decider | null;
+  caveat: string | null;
+  /** For a denial: the narrowest change that allows it. */
+  remedy: {
+    /** `{ add: rule }`, `{ remove: rule }` or `{ waive: class }`. */
+    changes: Record<string, unknown>[];
+    accept: string[];
+    diff: Diff;
+  } | null;
 }
 
 /** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback` or `waive:<class>`. */
@@ -69,6 +136,8 @@ export interface CageOptions {
   acceptSpawnSnapshot?: boolean;
   /** Constructs accepted as approximated, by name, e.g. `["exec-program"]`. */
   allow?: string[];
+  /** Put the policy into each run's receipt (off: the digest only). */
+  policyInReceipt?: boolean;
 }
 
 export interface SpawnOptions {
@@ -87,6 +156,10 @@ export class Cage {
   constructor(policy: Policy, options?: CageOptions);
   /** The relaxations applied, as sentences. */
   readonly relaxed: string[];
+  /** Whether runs get a terminal of their own (`Policy.withNewPty`); then `stdin` is refused and `run()` throws `UnsupportedError`. */
+  readonly newPty: boolean;
+  /** Why a child may or may not `op` `path` as the file is now, with `grants` bound. */
+  explain(op: "read" | "write" | "exec", path: string | URL, options?: { grants?: Record<string, string | URL> }): Answer;
   spawn(command: string[], options?: SpawnOptions & { shell?: false; stdin?: boolean }): Promise<Run>;
   spawn(command: string, options: SpawnOptions & { shell: true; stdin?: boolean }): Promise<Run>;
 }
@@ -99,6 +172,20 @@ export interface Exit {
 /** The kind of a denied operation. */
 export type ViolationKind = "read" | "write" | "exec" | "connect" | "signal" | "other" | (string & {});
 
+/** What denied an operation. */
+export type DeniedBy =
+  | "not-granted"
+  | `hard-deny:${string}`
+  | "protect"
+  | "hide"
+  | "layer"
+  | "lifetime"
+  | "older-kernel"
+  | "exec"
+  | "allowlist"
+  | `unknown:${string}`
+  | (string & {});
+
 /** One denial the sandbox reported. */
 export interface Violation {
   pid: number;
@@ -108,7 +195,12 @@ export interface Violation {
   /** What kind of operation, the same on every OS; an open set: more may come. */
   kind: ViolationKind;
   target: string | null;
-  deniedBy: string;
+  /**
+   * The rule kind: `not-granted`, `hard-deny:<class>`, `protect`, `hide`,
+   * `layer`, `lifetime`, `older-kernel`, `exec`, `allowlist` or
+   * `unknown:<code>`; an open set.
+   */
+  deniedBy: DeniedBy;
   repeats: number;
   /** The whole report as a sentence. */
   message: string;
@@ -118,25 +210,92 @@ export interface Violation {
 export class Run implements Disposable, AsyncDisposable {
   private constructor();
   readonly pid: number;
+  /** Standard input as a `Writable` (`spawn(..., { stdin: true })`), else `null`; ending it closes the pipe. */
+  readonly stdin: Writable | null;
+  /** Standard output, read only as fast as it is consumed; `null` with a terminal. */
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+  /** The controller of the run's terminal (`Policy.withNewPty`), else `null`. */
+  readonly pty: Pty | null;
+  /**
+   * The run's violations as they happen, once per run (again throws
+   * `ProcageError`; without recording `UnsupportedError`). It ends once the
+   * child has exited and the record is complete. Aborting `signal` stops
+   * the iteration, not the run.
+   */
+  violationStream(options?: { signal?: AbortSignal }): AsyncGenerator<Violation, void, undefined>;
   wait(): Promise<Exit>;
+  /** Collects the output; a stream already taken rejects with `ProcageError`. */
   output(options?: { input?: string | Uint8Array; timeout?: number }): Promise<
     Exit & { stdout: Buffer; stderr: Buffer; timedOut: boolean }
   >;
   kill(): void;
   violations(): Promise<Violation[]>;
   /** How the run was caged, once the child has exited (this ends it). */
-  receipt(): Record<string, unknown> | null;
+  receipt(): Receipt | null;
   close(): void;
   [Symbol.dispose](): void;
   [Symbol.asyncDispose](): Promise<void>;
 }
+
+/** The controller of a run's terminal. */
+export interface Pty extends Duplex {
+  /** The terminal's device path. */
+  readonly device: string;
+  /** Sets the terminal's size; the program gets `SIGWINCH`. */
+  resize(size: { rows: number; cols: number }): void;
+}
+
+/** How a run was caged (procage's receipt, version 1). */
+export interface Receipt {
+  version: number;
+  procage: string;
+  policy_digest: string;
+  /** Only with `policyInReceipt: true`. */
+  policy?: Record<string, unknown>;
+  preset?: Record<string, unknown>;
+  base?: string;
+  grants?: string[];
+  backend?: Record<string, unknown>;
+  approximations?: Record<string, unknown>[];
+  relaxations?: Record<string, unknown>[];
+  waivers?: string[];
+  enforced_as_written?: boolean;
+  violations?: { coverage?: string; reason?: string; complete?: boolean; count?: number; dropped?: number };
+  exit?: { code?: number; signal?: number; ended_by_caller?: boolean };
+  audit?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * The narrowest policy change that would allow one denied operation on the
+ * next spawn. `toString()` is the sentence to show the user.
+ */
+export class Suggestion {
+  private constructor();
+  /** Whether the change lifts a protection rather than granting a path. */
+  readonly weakens: boolean;
+  /** A new policy with exactly this change; `policy` and running children are unchanged. Apply only after approval. */
+  apply(policy: Policy): Policy;
+  toString(): string;
+}
+
+/**
+ * The narrowest change to `policy` that would allow what `violation`
+ * reports (a recorded one, or one with `kind`, `target` and `deniedBy`),
+ * or `null` (always for the `secrets` class).
+ */
+export function suggest(
+  policy: Policy,
+  violation: Pick<Violation, "kind" | "deniedBy"> & Partial<Pick<Violation, "target" | "pid" | "process" | "operation">>,
+): Suggestion | null;
 
 export interface Result<Out> extends Exit {
   command: string[];
   stdout: Out;
   stderr: Out;
   violations: Violation[];
-  receipt: Record<string, unknown> | null;
+  receipt: Receipt | null;
 }
 
 export interface RunOptions extends SpawnOptions {

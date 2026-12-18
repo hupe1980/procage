@@ -35,6 +35,8 @@ A `Cage` lowers the policy for the tier and the kernel's Landlock ABI; a constru
 
 If any step fails, the target never runs and `SpawnError::Apply` names the step. The child holds no capabilities, not even in its bounding set.
 
+The parent-death signal belongs to the thread that spawned the child, not to the process: when that thread exits, the run is killed. Spawn from a thread that lives as long as the run (the main thread, a long-lived worker or async runtime thread). The Python and Node.js packages spawn on one process-wide thread of their own for this reason.
+
 ## Landlock ABIs
 
 Both tiers accept Landlock ABI 1 (Linux 5.13) and later. What an older ABI cannot express is a capability gap or, where noted, a stricter rule.

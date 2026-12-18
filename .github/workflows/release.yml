@@ -85,18 +85,21 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
-      - name: Python
+      - name: Python 3.11, 3.15 and free-threaded 3.15t
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: |
+            3.11
+            3.15t
+            3.15
       - name: The wheel names the tag's version
         run: |
           version=$(cargo pkgid -p procage-py | sed 's/.*[#@]//')
           test "$GITHUB_REF_NAME" = "v$version" \
             || { echo "tag $GITHUB_REF_NAME does not match procage-py $version" >&2; exit 1; }
-      - name: Build
+      - name: Build the abi3 and abi3t wheels
         run: bindings/python/wheel.sh build "$PWD/dist"
-      - name: Test the built wheel (escape subset and example)
+      - name: Test the built wheels on 3.11, 3.15 and 3.15t (escape subset, parity and example)
         run: bindings/python/wheel.sh test "$PWD/dist"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -147,12 +150,22 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Node.js
+      - name: npm package, built and packed as the release does
+        run: |
+          bindings/nodejs/build.sh build
+          bindings/nodejs/build.sh pack "$RUNNER_TEMP/npm"
+      - name: Node.js 22.12 (the floor)
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
-      - name: Build, pack and test from the packed package (escape subset and example)
-        run: bindings/nodejs/build.sh all
+          node-version: "22.12"
+      - name: npm package tests from the packed package on Node.js 22.12 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
+      - name: Node.js 26
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: npm package tests from the packed package on Node.js 26 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: node-${{ matrix.os }}

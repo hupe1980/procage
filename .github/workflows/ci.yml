@@ -109,18 +109,31 @@ jobs:
         run: just examples
       - name: Lowered profiles compile (well-formedness only)
         run: cargo test --locked -p procage-kernel-facts --test policy_compiles
-      - name: Python for the wheel
+      - name: Python 3.11, 3.15 and free-threaded 3.15t for the wheels
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - name: Python wheel, built as the release builds it (escape subset and example)
+          python-version: |
+            3.11
+            3.15t
+            3.15
+      - name: Python wheels (abi3 and abi3t), built as the release builds them, tested on 3.11, 3.15 and 3.15t
         run: bindings/python/wheel.sh all
+      - name: npm package, built and packed as the release does
+        run: |
+          bindings/nodejs/build.sh build
+          bindings/nodejs/build.sh pack "$RUNNER_TEMP/npm"
+      - name: Node.js 22.12 (the floor)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.12"
+      - name: npm package tests from the packed package on Node.js 22.12 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
       - name: Node.js 26
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
-      - name: npm package, built and packed as the release does (escape subset and example)
-        run: bindings/nodejs/build.sh all
+      - name: npm package tests from the packed package on Node.js 26 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
       - name: Spawn benchmark (indicative; never fails on timing)
         run: cargo bench --locked -p procage --bench spawn -- --quick
 
@@ -185,18 +198,31 @@ jobs:
           (cd "$ws" && "$GITHUB_WORKSPACE/target/debug/examples/quickstart") | grep -qx Cargo.toml
       - name: Spawn benchmark (indicative; never fails on timing)
         run: cargo bench --locked -p procage --bench spawn -- --quick
-      - name: Python for the wheel
+      - name: Python 3.11, 3.15 and free-threaded 3.15t for the wheels
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - name: Python wheel, built as the release builds it (escape subset and example)
+          python-version: |
+            3.11
+            3.15t
+            3.15
+      - name: Python wheels (abi3 and abi3t), built as the release builds them, tested on 3.11, 3.15 and 3.15t
         run: bindings/python/wheel.sh all
-      - name: Node.js 22
+      - name: npm package, built and packed as the release does
+        run: |
+          bindings/nodejs/build.sh build
+          bindings/nodejs/build.sh pack "$RUNNER_TEMP/npm"
+      - name: Node.js 22.12 (the floor)
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
-      - name: npm package, built and packed as the release does (escape subset and example)
-        run: bindings/nodejs/build.sh all
+          node-version: "22.12"
+      - name: npm package tests from the packed package on Node.js 22.12 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
+      - name: Node.js 26
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: npm package tests from the packed package on Node.js 26 (escape subset, parity and example)
+        run: bindings/nodejs/build.sh test "$RUNNER_TEMP"/npm/procage-*.tgz
 
   container:
     # Tier T2 in containers: Docker's default seccomp profile refuses

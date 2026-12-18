@@ -348,17 +348,21 @@ python:
     @echo "==> gate: python"
     bindings/python/wheel.sh all
 
-# The Python wheel on Linux in a container: built as root (the image lacks
-# venv), tested as an unprivileged user; tier T1 or T2 as for `linux`.
+# The Python wheels on Linux in a container: built as root (the image lacks
+# venv), tested as an unprivileged user on 3.11, 3.15 and 3.15t (installed
+# with a pinned uv, as CI's setup-python would); tier T1 or T2 as for `linux`.
 python-linux tier="T1":
     @echo "==> gate: python-linux ({{tier}})"
     docker run --rm \
         {{ if tier == "T1" { "--security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
         -e CARGO_TARGET_DIR=/tmp/target -e PROCAGE_EXPECT_TIER={{tier}} \
+        -e UV_PYTHON_INSTALL_DIR=/opt/python -e UV_PYTHON_DOWNLOADS=manual \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y python3-venv >/dev/null \
+            && python3 -m venv /opt/uv && /opt/uv/bin/pip install -q uv==0.14.0 && export PATH="/opt/uv/bin:$PATH" \
+            && uv python install -q 3.11 3.15 3.15t && chmod -R a+rX /opt/python \
             && bindings/python/wheel.sh build /tmp/wheels && chmod -R a+rX /tmp/wheels \
-            && setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp bindings/python/wheel.sh test /tmp/wheels'
+            && setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp PATH="$PATH" bindings/python/wheel.sh test /tmp/wheels'
 
 # The npm package, built and packed as the release does, and its tests from
 # the packed tarball (macOS host).
@@ -378,7 +382,8 @@ node-linux tier="T1" node="22":
             && bindings/nodejs/build.sh build /out && chmod -R a+rX /out'
     docker run --rm --user 65534:65534 \
         {{ if tier == "T1" { "--security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
-        -e HOME=/tmp -v "$PWD":/src:ro -v "$PWD/target/node-linux":/out:ro node:{{node}} \
+        -e HOME=/tmp -e PROCAGE_EXPECT_TIER={{tier}} \
+        -v "$PWD":/src:ro -v "$PWD/target/node-linux":/out:ro node:{{node}} \
         sh -c 'cp -R /src/bindings/nodejs /tmp/pkg && rm -f /tmp/pkg/*.node && cp /out/*.node /tmp/pkg/ \
             && /tmp/pkg/build.sh pack /tmp/tgz && /tmp/pkg/build.sh test /tmp/tgz/procage-*.tgz'
 

@@ -18,9 +18,13 @@ test = false
 doctest = false
 
 [dependencies]
-procage = { path = "../../crates/procage" }
+# The egress proxy is part of the binding (`Policy.with_proxy`).
+procage = { path = "../../crates/procage", features = ["proxy"] }
+procage-bindings = { path = "../common" }
 procage-policy = { workspace = true, features = ["serde"] }
-pyo3 = { version = "0.30", features = ["abi3-py311"] }
+# Two stable-ABI wheels from separate builds: `abi3` (CPython 3.11 and
+# later) and `abi3t` (free-threaded CPython 3.15 and later).
+pyo3 = { version = "0.30", features = ["abi3-py311", "abi3t-py315"] }
 serde_json.workspace = true
 
 [lints]

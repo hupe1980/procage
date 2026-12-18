@@ -50,5 +50,19 @@ def shell(command: str, workspace: str, timeout: float = 60.0) -> str:
     return "\n".join(report)
 
 
+def for_the_user(workspace: str, violations: list[procage.Violation]) -> list[str]:
+    """The policy changes that would allow what a run was refused, for the
+    host's approval prompt. Show them to the user, never in the tool's
+    result: the child chose what it attempted. Apply one with
+    `procage.suggest(...).apply(policy)` only after the user approves."""
+    policy = procage.Policy.preset("agent_workspace", 4, workspace=workspace)
+    sentences = []
+    for v in violations:
+        s = procage.suggest(policy, v)
+        if s is not None:
+            sentences.append(f"{s} (lifts a protection)" if s.weakens else str(s))
+    return sentences
+
+
 if __name__ == "__main__":
     print(shell(sys.argv[2], sys.argv[1]))

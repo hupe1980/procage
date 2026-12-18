@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-19); SR-004, SR-012 and SR-013 wait for the CI run
 
 **Input**: Agent hosts written in Python and TypeScript use procage through its bindings (specs 020 and 049). The bindings cover presets and the versioned policy format, cages, spawning and one-shot runs, output collected to the end, violations, the receipt and named approximations. What an agent host needs next is only in Rust: allowlisted network through the egress proxy, output and violations as they happen, the narrowest grant for a denial, the answer to "why was this denied" and "what does this change widen", and a terminal of the run's own. An open pull request (#3) adds a Node.js `proxy` option; its review set the conditions such an option must meet. Python 3.15, free-threaded Python and Node.js 26 LTS were released after the bindings shipped.
 
@@ -92,7 +92,9 @@ own API through PyO3 and napi-rs, which the bindings already use.
   are not reported.
 - Q: How is the proxy tested? → A: Against a loopback upstream the test
   starts and allowlists by address, never a public host; a second
-  loopback port not on the list must be refused. A missing tool (a
+  loopback address not on the list must be refused (an address entry
+  allows every port of the address, so the refused peer is another
+  address, `127.0.0.2`, not another port). A missing tool (a
   client such as `curl`) fails the test, it never skips; the test uses
   the language's own HTTP client inside the cage where it can.
 - Q: How is output streamed? → A: Python: `Run.stdin`, `Run.stdout`,
@@ -117,16 +119,21 @@ own API through PyO3 and napi-rs, which the bindings already use.
   returns a new `Policy` for the next spawn; a running child is never
   widened.
 - Q: How do `explain` and `diff` look? → A: Python `cage.explain(op,
-  path, grants=None)` and `Policy.diff(other, targets=None)`; Node.js
-  `cage.explain(op, path, { grants })` and `policy.diff(other, {
-  targets })`. Both return plain data (dict/object) with a typing stub or
+  path, grants=None)` and `Policy.diff(other, targets=None, *,
+  accept_spawn_snapshot=False, allow=())`; Node.js `cage.explain(op,
+  path, { grants })` and `policy.diff(other, { targets,
+  acceptSpawnSnapshot, allow })`. Both return plain data (dict/object) with a typing stub or
   declaration; `op` is `"read"`, `"write"` or `"exec"`.
-- Q: The new terminal? → A: `spawn(..., tty="new")`/`spawn(…, { tty:
-  "new" })`: the run gets a pseudo-terminal of its own as its controlling
-  terminal; `Run.pty` (Python: a binary file object with `resize(rows,
-  cols)`; Node.js: a `Duplex` with `resize({ rows, cols })`) is its
-  controller. Only for spawn: `run`/one-shot output collect pipes. The
-  controller closes when the run ends.
+- Q: The new terminal? → A: A policy setting, as in Rust, where the
+  terminal is `Policy::tty` and part of the plan and the digest (amended
+  at plan time, see below): Python `policy.with_new_pty()` and Node.js
+  `policy.withNewPty()` return a new `Policy` whose runs get a
+  pseudo-terminal of their own as their controlling terminal (a version-2
+  document with `"tty": "new-pty"` reads as any other); `Run.pty`
+  (Python: a binary file object with `resize(rows, cols)`; Node.js: a
+  `Duplex` with `resize({ rows, cols })`) is its controller. Only for
+  spawn: `run`/one-shot output collect pipes and refuse such a policy.
+  The controller ends when the run ends.
 - Q: Link audit and typed receipt? → A: The typed receipt is cheap and
   ships: `TypedDict`s in the Python stubs and interfaces in the
   declarations for the receipt and for violations (with their kind),
@@ -150,6 +157,80 @@ own API through PyO3 and napi-rs, which the bindings already use.
 - Q: Bun, Deno, Windows, the transparent relay? → A: Out of scope. The
   transparent relay in the same pull request needs its own record first.
 
+### Session 2026-12-18 (plan)
+
+Decisions the plan took against the code on `main`, by the same scope
+rule; each corrects or completes a line above.
+
+- Q: Why is the new terminal not a spawn option (`tty="new"`)? → A: In
+  the Rust API the terminal is a policy setting (`Policy::tty`), lowered
+  into the plan and covered by the policy digest; a spawn of a cage cannot
+  change it. A spawn option would need a second, hidden cage whose policy
+  differs from the one the caller holds, and its receipt would name a
+  policy the caller never built. So the bindings follow the Rust shape:
+  `with_new_pty()`/`withNewPty()` (only on a policy whose terminal setting
+  is `none`, else `PolicyError`, as for `with_proxy`). With such a
+  policy, the run's standard streams are the terminal: a spawn that also
+  asks for pipes is refused with `ValueError`/`TypeError`, never ignored.
+- Q: How does `suggest` take a violation the host built by hand? → A: As
+  data: the violation dict/object as the bindings return it. For that the
+  bindings' `denied_by`/`deniedBy` becomes the rule kind's stable code
+  (`not-granted`, `hard-deny:<class>`, `protect`, `hide`, `layer`,
+  `lifetime`, `older-kernel`, `exec`, `allowlist`, `unknown:<code>`), the
+  Rust `DeniedBy` variant, instead of a sentence; the sentence stays in
+  `message`. procage gains `Violation::new(kind, target, denied_by)`, the
+  one constructor a reader of stored or hand-built violations needs (the
+  struct is non-exhaustive). Nothing else of the values changes.
+- Q: One conversion for both bindings? → A: Yes: a workspace crate of the
+  bindings' own (`bindings/common`, not published, no dependency beyond
+  procage and `serde_json`) turns procage's values into plain data
+  (violations, explain answers, diffs, suggestions, gaps and the options
+  that accept them, relaxations) once, so both languages give identical
+  answers (SC-004) and the gap and relaxation tables are no longer
+  written twice.
+- Q: Explain and diff data? → A: Plain JSON-shaped data with one-word
+  keys, the same in both languages (contracts/bindings.md). `diff`
+  compares the plans for `targets` (`"macos"`, `"linux-t1"`,
+  `"linux-t2"`), by default this host's target, lowered with the
+  policies' own `accept` plus the two options a cage takes for
+  approximations (`accept_spawn_snapshot`, `allow`; amended at
+  implementation: without them a workspace preset cannot be diffed for
+  Linux at all); a gap raises `CapabilityGapError` as a cage would.
+- Q: Where do the Node.js binding's blocking calls run? → A: On threads of
+  their own, settled through a deferred promise, never on libuv's thread
+  pool. A streamed run has up to five calls pending (wait, standard
+  input, output and error, the violation stream): on the pool's four
+  threads two such runs would stall each other and every file, DNS and
+  crypto call of the host. The earlier `wait` and `output` calls move
+  too. No new dependency (napi's deferred promise, Node-API 4).
+- Q: How are Python's streams built? → A: From the pipe's descriptor, as
+  `subprocess.Popen` does: `Run.stdout` is `open(fd, "rb")`, so the
+  kernel's pipe is the only buffer and its backpressure reaches the
+  child. The first access takes the stream; afterwards `communicate`
+  refuses that stream. `stdout_async()` reads through asyncio's pipe
+  transport, which pauses reading past its limit; a stream is read
+  either way, not both.
+- Q: Where does the violation stream come from, and how complete is it?
+  → A: From the Rust live receiver, which buffers 1,024 violations; a
+  reader that lags further finds the rest only in `violations()`, as in
+  Rust. It ends once the child has exited and the run's record is
+  complete. Stopping an iteration (an aborted `signal`, a cancelled
+  task) stops only that iteration; the run ends by `kill`, `close` or
+  `run`'s own `signal`/cancellation. Without violation recording, asking
+  for the stream raises `UnsupportedError`.
+- Q: The receipt's policy? → A: Rust keeps the policy out of the receipt
+  unless the cage asks (`CageOptions::with_policy_in_receipt`); the
+  bindings gain that option (`policy_in_receipt=True`,
+  `policyInReceipt: true`). The digest covers the allowlist either way.
+- Q: Unknown options in Node.js? → A: `TypeError` naming the option, for
+  the cage, spawn and run options alike.
+- Q: Free-threaded wheels at plan time? → A: The toolchain supports them:
+  maturin 1.16 builds the `cp315-abi3.abi3t` wheel with PyO3 0.30's
+  `abi3t-py315`, beside the `cp311-abi3` wheel from a separate build
+  (measured 2026-12-18 on macOS 27.2: the wheel installs on 3.15t with
+  the interpreter lock still disabled, and the `abi3` wheel is refused
+  there). The module declares `gil_used = false` explicitly.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Allowlisted network from Python and Node.js (Priority: P1)
@@ -163,7 +244,7 @@ IP network; the safe choice must be the easy one.
 **Independent Test**: In each language, a preset `with_proxy`/`withProxy`
 allowing one loopback upstream the test starts (by address); a caged
 request through the run's proxy to it succeeds, a request to a second
-loopback port fails and is reported as a violation of kind `connect`;
+loopback address fails and is reported as a violation of kind `connect`;
 on every platform lane where the Rust proxy is supported.
 
 **Acceptance Scenarios**:
@@ -255,13 +336,13 @@ grant lists that grant's rule per target.
 
 An agent host runs an interactive program (a REPL, a TUI test) caged.
 
-**Independent Test**: With `tty="new"`, a caged `tty` prints a terminal
+**Independent Test**: With `with_new_pty()`, a caged `tty` prints a terminal
 device; the host writes a line to the controller and reads the program's
 echo; `resize` changes the size the program reads.
 
 **Acceptance Scenarios**:
 
-1. **Given** `tty="new"`, **Then** the child's controlling terminal is
+1. **Given** a policy with the new terminal, **Then** the child's controlling terminal is
    the run's own and the host's terminal is unreachable.
 2. **Given** the run ends, **Then** the controller is closed and reading
    it ends.
@@ -301,7 +382,8 @@ on Node.js 22.12 and 26, on every platform lane.
   applied without approval by the binding.
 - `explain` on a path the child chose: the answer names the policy's
   rules; it is for the user, not to be relayed into the cage unfiltered.
-- `tty="new"` with `run`/one-shot output: refused with a typed error.
+- A policy with the new terminal given to `run`/one-shot output: refused
+  with `UnsupportedError`.
 - A free-threaded interpreter loading an `abi3` wheel: refused by the
   interpreter, never loaded; the free-threaded wheel is chosen by tags.
 
@@ -332,12 +414,13 @@ on Node.js 22.12 and 26, on every platform lane.
   Rust function's results.
 - **FR-007**: Both bindings MUST offer `explain` on a cage and `diff` of
   two policies, returning the Rust answers as plain data with types.
-- **FR-008**: Both bindings MUST offer a new terminal for `spawn` with a
-  controller that can be read, written and resized, and refuse it for
-  one-shot runs.
+- **FR-008**: Both bindings MUST offer the new terminal as a policy
+  setting with a controller that can be read, written and resized, and
+  refuse it for one-shot runs.
 - **FR-009**: Both bindings MUST ship types for the receipt and for
-  violations (with 055's `kind`, typed as an open set of lower-case
-  strings) without changing the values' runtime representation.
+  violations (with 055's `kind` and the `denied_by` code, each typed as
+  an open set of lower-case strings), keeping the values plain
+  dicts/objects.
 - **FR-010**: New option and field names MUST follow the language's
   convention (Python `snake_case`, Node.js `camelCase`) and the same
   words in both; where spec 055 defines a shape for the same concept, the
@@ -360,7 +443,7 @@ on Node.js 22.12 and 26, on every platform lane.
 - **SR-002** (P1): The bindings MUST pass allowlist entries unchanged to procage's allowlist, MUST offer no allow-all, resolver override or port numbers, and a caged command MUST reach only allowlisted hosts and only through the run's proxy.
   - Mitigates: `threat.proxy-allowlist-bypass` via `mitigation.allowlist-passthrough`
   - Given a loopback upstream started by the test and allowlisted by address, when a caged command requests it through the run's proxy, then the request succeeds
-  - Given the same cage, when the command requests a second loopback port not on the list, or connects to the upstream directly, then the connection fails and, with violations recorded, a violation of kind connect denied by the allowlist names the host and port
+  - Given the same cage, when the command requests a second loopback address not on the list, or connects to the upstream directly, then the connection fails and, with violations recorded, a violation of kind connect denied by the allowlist names the host and port
   - Given an empty allowlist, '*' or a wildcard over one label, when with_proxy is called, then PolicyError names the entry
 - **SR-003** (P2): The receipt of a run whose policy has an allowlist MUST show the allowlist in its policy and its policy digest MUST cover it.
   - Mitigates: `threat.proxy-widening-unrecorded` via `mitigation.widening-recorded`
@@ -376,7 +459,7 @@ on Node.js 22.12 and 26, on every platform lane.
 - **SR-006** (P2): Asking for collected output of a stream already read as a stream MUST raise an error and MUST NOT return partial output.
   - Mitigates: `threat.collected-after-stream` via `mitigation.one-reading-mode`
   - Given a run whose stdout was read in part as a stream, when communicate or output is called, then an error is raised naming the stream
-- **SR-007** (P2): A run MUST have at most one violation stream; it MUST yield every violation once and end only after the run ended and the monitor drained, and the violation list MUST still hold every violation.
+- **SR-007** (P2): A run MUST have at most one violation stream; it MUST yield each violation the live receiver delivers once (procage buffers 1,024 for a lagging reader) and end only after the run ended and the record is complete, and the violation list MUST still hold every violation.
   - Mitigates: `threat.violation-stream-loss` via `mitigation.complete-violation-record`
   - Given a cage recording violations and a command denied three times, when the host iterates the violation stream to its end, then it yields three violations and violations() then returns the same three
   - Given a violation stream already taken, when a second one is asked for, then an error is raised
@@ -394,7 +477,7 @@ on Node.js 22.12 and 26, on every platform lane.
   - Given the documented examples, when they are reviewed, then no answer is written to a caged command's input, environment or files
 - **SR-011** (P1): The new terminal MUST be procage's own: the child's controlling terminal is the run's new terminal, the host's terminal is unreachable, the controller never reaches the child, and it closes when the run ends.
   - Mitigates: `threat.pty-host-terminal` via `mitigation.rust-pty`
-  - Given tty new, when a caged command opens /dev/tty and prints its terminal name, then it names the run's terminal, not the host's
+  - Given a policy with the new terminal (with_new_pty), when a caged command opens /dev/tty and prints its terminal name, then it names the run's terminal, not the host's
   - Given the run ends, when the host reads the controller, then the read ends
 - **SR-012** (P2): Free-threaded wheels MUST be published only when the binding's concurrency tests pass on a free-threaded lane on every platform, and the module MUST declare that it does not need the interpreter lock only then.
   - Mitigates: `threat.free-threaded-race` via `mitigation.free-threaded-tested`
@@ -402,6 +485,13 @@ on Node.js 22.12 and 26, on every platform lane.
 - **SR-013** (P2): Every new wheel and CI lane MUST be built from the tagged commit by SHA-pinned actions and published only through the existing trusted-publishing workflow.
   - Mitigates: `threat.new-artifacts-unpinned` via `mitigation.same-release-path`
   - Given the release workflow with the free-threaded wheels, when the workflows gate runs, then every action is SHA-pinned and the wheels are published by the trusted-publishing job
+- **SR-014** (P2): No blocking call of the Node.js binding MAY run on libuv's thread pool; runs with pending waits, stream reads and violation streams MUST NOT delay other runs or the host's own pool work.
+  - Mitigates: `threat.host-pool-starvation` via `mitigation.own-threads`
+  - Given eight caged runs each with a pending wait, stdout read and violation stream, and libuv's pool at its default size, when the host reads a file and spawns another run, then a file read of the host and a ninth run complete while they are pending
+- **SR-015** (P2): A run MUST outlive the host thread that started it: the bindings MUST NOT spawn a caged child from a thread that can exit before the run ends.
+  - Mitigates: `threat.run-killed-with-spawning-thread` via `mitigation.long-lived-spawner`
+  - Given a run started from a Python thread that has since exited, when the host collects its output, then the command ran to its end and exited 0
+  - Given the Node.js addon, whose calls each run on a new thread, when a command that sleeps and prints is run on Linux, then it exits 0 with its output
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*

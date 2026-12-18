@@ -2,25 +2,29 @@
 //!
 //! A thin layer over the Rust API: policies come only from the presets and
 //! the versioned serialised format, every error carries its kind (the
-//! JavaScript module turns it into a class), spawning, waiting and reading
-//! run on the libuv thread pool, and collecting a run ends it. No
-//! JavaScript runs in the child: spawning is procage's own child sequence.
+//! JavaScript module turns it into a class), and collecting a run ends it.
+//! Every call that blocks (spawning, waiting, reading, writing, the
+//! violation stream) runs on a thread of its own and settles a promise; none
+//! occupies libuv's thread pool, which the host's file, DNS and crypto calls
+//! share. No JavaScript runs in the child: spawning is procage's own child
+//! sequence. Values are converted to plain data by the bindings' shared
+//! crate, so Python and Node.js give the same answers.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer};
-use napi::{Env, Error, Result, Status, Task};
+use napi::bindgen_prelude::{Buffer, Object, ToNapiValue};
+use napi::{Env, Error, Result, Status};
 use napi_derive::napi;
 use procage::policy::path::AbsPath;
-use procage::policy::{
-    self as pp, Construct, HardDenyClass, LowerError, LowerOptions, Relax, Relaxation,
-};
-use procage::{CageError, CageOptions, Child, SpawnArgs, SpawnError};
+use procage::policy::{self as pp, LowerError};
+use procage::{CageError, CageOptions, Child, SpawnArgs, SpawnError, Violation};
+use procage_bindings::{self as common, Next, Spelling};
 
 /// An error the JavaScript module turns into its class: a marked JSON
 /// document with the kind, procage's message and, for a gap, the gaps.
@@ -42,78 +46,14 @@ fn hinted(
     Error::new(Status::GenericFailure, format!("procage:{doc}"))
 }
 
-/// The `Cage` options that would accept a gap of `construct`, in
-/// JavaScript spelling. Nothing is accepted unless the caller passes it.
-fn accept(construct: Construct) -> Vec<String> {
-    let mut out = Vec::new();
-    if Construct::SPAWN_SNAPSHOT.contains(&construct) {
-        out.push("acceptSpawnSnapshot: true".to_string());
-    }
-    let named = [
-        (Relaxation::LeaveOutProtect, "leave-out-protect".to_string()),
-        (Relaxation::LeaveOutHide, "leave-out-hide".to_string()),
-        (Relaxation::NoUnixSockets, "no-unix-sockets".to_string()),
-        (Relaxation::SignalsSameUser, "signals-same-user".to_string()),
-        (Relaxation::NoLoopback, "no-loopback".to_string()),
-    ]
-    .into_iter()
-    .chain(
-        HardDenyClass::ALL
-            .iter()
-            .filter(|c| **c != HardDenyClass::Secrets)
-            .map(|c| (Relaxation::Waive(*c), format!("waive:{c}"))),
-    );
-    for (relaxation, name) in named {
-        if relaxation.answers(construct) {
-            out.push(format!("relax: [\"{name}\"]"));
-        }
-    }
-    // Accepted only by name: the exec settings' approximations on Linux.
-    if matches!(
-        construct,
-        Construct::ExecNever | Construct::ExecProgram | Construct::GrantTmpdir
-    ) {
-        out.push(format!("allow: [\"{}\"]", construct.as_str()));
-    }
-    out
-}
-
-/// The constructs named in `allow`, accepted as approximated.
-fn allowed(names: &[String]) -> Result<Vec<Construct>> {
-    names
-        .iter()
-        .map(|name| {
-            Construct::ALL
-                .iter()
-                .copied()
-                .find(|c| c.as_str() == name)
-                .ok_or_else(|| policy_error(format!("no construct {name}")))
-        })
-        .collect()
-}
-
 fn lower_error(e: &LowerError, hint: Option<String>) -> Error {
     match e {
-        LowerError::Gaps(found) => {
-            let gaps: Vec<serde_json::Value> = found
-                .iter()
-                .map(|g| {
-                    serde_json::json!({
-                        "construct": g.construct.as_str(),
-                        "target": g.target.to_string(),
-                        "kind": format!("{:?}", g.kind).to_lowercase(),
-                        "subject": g.subject,
-                        "accept": accept(g.construct),
-                    })
-                })
-                .collect();
-            hinted(
-                "CapabilityGapError",
-                e.to_string(),
-                Some(serde_json::Value::Array(gaps)),
-                hint,
-            )
-        }
+        LowerError::Gaps(found) => hinted(
+            "CapabilityGapError",
+            e.to_string(),
+            Some(common::gaps(found, Spelling::JavaScript)),
+            hint,
+        ),
         _ => hinted("PolicyError", e.to_string(), None, hint),
     }
 }
@@ -152,6 +92,28 @@ fn io_error(e: std::io::Error) -> Error {
 
 fn policy_error(message: String) -> Error {
     fail("PolicyError", message, None)
+}
+
+fn type_error(message: String) -> Error {
+    fail("TypeError", message, None)
+}
+
+/// Runs `work` on a thread of its own and returns a promise of its
+/// result: blocking calls never wait on libuv's thread pool.
+fn blocking<T, F>(env: &Env, work: F) -> Result<Object<'_>>
+where
+    T: ToNapiValue + Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    let (deferred, promise) = env.create_deferred()?;
+    std::thread::Builder::new()
+        .name("procage".into())
+        .spawn(move || match work() {
+            Ok(value) => deferred.resolve(move |_| Ok(value)),
+            Err(e) => deferred.reject(e),
+        })
+        .map_err(io_error)?;
+    Ok(promise)
 }
 
 /// A policy: from a preset or from the versioned JSON format.
@@ -231,6 +193,52 @@ impl Policy {
             .map(|c| c.as_str().to_string())
             .collect()
     }
+
+    /// Whether the policy's runs get a terminal of their own.
+    #[napi(getter)]
+    pub fn new_pty(&self) -> bool {
+        common::has_new_pty(&self.inner)
+    }
+
+    /// This policy with its network through the run's proxy to `hosts`
+    /// only; only a policy whose network is off takes an allowlist.
+    #[napi]
+    pub fn with_proxy(&self, hosts: Vec<String>) -> Result<Policy> {
+        common::with_proxy(&self.inner, &hosts)
+            .map(|inner| Policy { inner })
+            .map_err(policy_error)
+    }
+
+    /// This policy with a terminal of the run's own; only a policy without
+    /// a terminal takes it.
+    #[napi]
+    pub fn with_new_pty(&self) -> Result<Policy> {
+        common::with_new_pty(&self.inner)
+            .map(|inner| Policy { inner })
+            .map_err(policy_error)
+    }
+
+    /// What `other`'s plans allow or deny that this policy's do not, on
+    /// `targets` (this host's by default), lowered as a cage with
+    /// `acceptSpawnSnapshot` and `allow` would lower them, as JSON.
+    #[napi]
+    pub fn diff_json(
+        &self,
+        other: &Policy,
+        targets: Option<Vec<String>>,
+        accept_spawn_snapshot: Option<bool>,
+        allow: Option<Vec<String>>,
+    ) -> Result<String> {
+        let targets = common::targets(targets.as_deref()).map_err(type_error)?;
+        let lower = common::lower_options(
+            accept_spawn_snapshot.unwrap_or(false),
+            &allow.unwrap_or_default(),
+        )
+        .map_err(policy_error)?;
+        common::policy_diff(&self.inner, &other.inner, &targets, &lower)
+            .map(|v| v.to_string())
+            .map_err(|e| lower_error(&e, None))
+    }
 }
 
 /// Options of a cage.
@@ -244,28 +252,8 @@ pub struct CageOptionsJs {
     pub accept_spawn_snapshot: Option<bool>,
     /// Constructs accepted as approximated, by name (`exec-program`).
     pub allow: Option<Vec<String>>,
-}
-
-fn relax(names: &[String]) -> Result<Relax> {
-    let mut out = Relax::new();
-    for name in names {
-        out = match name.as_str() {
-            "leave-out-protect" => out.leave_out_protect(),
-            "leave-out-hide" => out.leave_out_hide(),
-            "no-unix-sockets" => out.no_unix_sockets(),
-            "signals-same-user" => out.signals_same_user(),
-            "no-loopback" => out.no_loopback(),
-            other => match other.strip_prefix("waive:") {
-                Some(class) => out.waive(
-                    class
-                        .parse::<HardDenyClass>()
-                        .map_err(|_| policy_error(format!("no hard-deny class {class}")))?,
-                ),
-                None => return Err(policy_error(format!("no relaxation {other}"))),
-            },
-        };
-    }
-    Ok(out)
+    /// Put the policy into each run's receipt.
+    pub policy_in_receipt: Option<bool>,
 }
 
 /// A prepared policy: spawn any number of runs from it.
@@ -273,6 +261,7 @@ fn relax(names: &[String]) -> Result<Relax> {
 pub struct Cage {
     inner: Arc<procage::Cage>,
     relaxed: Vec<String>,
+    new_pty: bool,
 }
 
 /// What `spawn` is given.
@@ -284,8 +273,16 @@ pub struct SpawnOptionsJs {
     pub env: Option<HashMap<String, String>>,
     /// Paths bound to the policy's declared grants.
     pub grants: Option<HashMap<String, String>>,
-    /// Open standard input as a pipe (for `output`'s input).
+    /// Open standard input as a pipe.
     pub stdin: Option<bool>,
+}
+
+fn bound(grants: Option<HashMap<String, String>>) -> SpawnArgs<'static> {
+    let mut args = SpawnArgs::new();
+    for (name, path) in grants.unwrap_or_default() {
+        args = args.grant(&name, path);
+    }
+    args
 }
 
 #[napi]
@@ -299,18 +296,19 @@ impl Cage {
             relax: None,
             accept_spawn_snapshot: None,
             allow: None,
+            policy_in_receipt: None,
         });
-        let mut lower = if o.accept_spawn_snapshot.unwrap_or(false) {
-            LowerOptions::default().accept_spawn_snapshot()
-        } else {
-            LowerOptions::default()
-        };
-        for construct in allowed(&o.allow.unwrap_or_default())? {
-            lower = lower.allow(construct);
-        }
+        let lower = common::lower_options(
+            o.accept_spawn_snapshot.unwrap_or(false),
+            &o.allow.unwrap_or_default(),
+        )
+        .map_err(policy_error)?;
         let mut options = CageOptions::default().with_lower(lower);
         if o.violations.unwrap_or(false) {
             options = options.with_violations();
+        }
+        if o.policy_in_receipt.unwrap_or(false) {
+            options = options.with_policy_in_receipt();
         }
         let names = o.relax.unwrap_or_default();
         let (inner, relaxed) = if names.is_empty() {
@@ -319,13 +317,15 @@ impl Cage {
                 Vec::new(),
             )
         } else {
+            let named = common::relax(&names).map_err(policy_error)?;
             let (cage, taken) =
-                procage::Cage::fit(&policy.inner, &options, &relax(&names)?).map_err(cage_error)?;
+                procage::Cage::fit(&policy.inner, &options, &named).map_err(cage_error)?;
             (cage, taken.iter().map(ToString::to_string).collect())
         };
         Ok(Cage {
             inner: Arc::new(inner),
             relaxed,
+            new_pty: common::has_new_pty(&policy.inner),
         })
     }
 
@@ -335,63 +335,82 @@ impl Cage {
         self.relaxed.clone()
     }
 
-    /// Spawns `argv` on the thread pool; resolves to a `Run`.
+    /// Whether this cage's runs get a terminal of their own.
+    #[napi(getter)]
+    pub fn new_pty(&self) -> bool {
+        self.new_pty
+    }
+
+    /// Why a child of this cage may or may not perform `op` on `path` as
+    /// the file is now, with `grants` bound, as JSON.
     #[napi]
-    pub fn spawn(
+    pub fn explain_json(
         &self,
+        op: String,
+        path: String,
+        grants: Option<HashMap<String, String>>,
+    ) -> Result<String> {
+        let op = common::op(&op).map_err(type_error)?;
+        self.inner
+            .explain_with(op, PathBuf::from(path), &bound(grants))
+            .map(|a| common::answer(&a).to_string())
+            .map_err(cage_error)
+    }
+
+    /// Spawns `argv` on a thread of its own; resolves to a `Run`.
+    #[napi(ts_return_type = "Promise<Run>")]
+    pub fn spawn<'env>(
+        &self,
+        env: &'env Env,
         argv: Vec<String>,
         options: Option<SpawnOptionsJs>,
-    ) -> AsyncTask<SpawnTask> {
-        AsyncTask::new(SpawnTask {
-            cage: self.inner.clone(),
-            argv,
-            options,
-        })
-    }
-}
-
-/// `Cage.spawn` on the thread pool.
-pub struct SpawnTask {
-    cage: Arc<procage::Cage>,
-    argv: Vec<String>,
-    options: Option<SpawnOptionsJs>,
-}
-
-impl Task for SpawnTask {
-    type Output = Child;
-    type JsValue = Run;
-
-    fn compute(&mut self) -> Result<Child> {
-        let (program, rest) = self
-            .argv
-            .split_first()
-            .ok_or_else(|| fail("SpawnError", "the command is empty".into(), None))?;
-        let mut cmd = Command::new(program);
-        cmd.args(rest).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let options = self.options.take();
-        let (cwd, env, grants, stdin) = match options {
-            Some(o) => (o.cwd, o.env, o.grants, o.stdin.unwrap_or(false)),
-            None => (None, None, None, false),
-        };
-        cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() });
-        // Without `cwd` the run starts in the policy's `workdir`.
-        if let Some(dir) = cwd.map(PathBuf::from) {
-            cmd.current_dir(dir);
-        }
-        for (k, v) in env.unwrap_or_default() {
-            cmd.env(k, v);
-        }
-        let mut bound = SpawnArgs::new();
-        for (name, path) in grants.unwrap_or_default() {
-            bound = bound.grant(&name, path);
-        }
-        self.cage.spawn_with(&mut cmd, &bound).map_err(spawn_error)
-    }
-
-    fn resolve(&mut self, _: Env, child: Child) -> Result<Run> {
-        Ok(Run {
-            pid: child.id(),
-            child: Arc::new(Mutex::new(Some(child))),
+    ) -> Result<Object<'env>> {
+        let cage = self.inner.clone();
+        let new_pty = self.new_pty;
+        blocking(env, move || {
+            let (program, rest) = argv
+                .split_first()
+                .ok_or_else(|| fail("SpawnError", "the command is empty".into(), None))?;
+            let mut cmd = Command::new(program);
+            cmd.args(rest);
+            let (cwd, vars, grants, stdin) = match options {
+                Some(o) => (o.cwd, o.env, o.grants, o.stdin.unwrap_or(false)),
+                None => (None, None, None, false),
+            };
+            if new_pty {
+                if stdin {
+                    return Err(type_error(
+                        "stdin cannot be set: the policy gives the run a terminal of its own, \
+                         which is its standard streams (run.pty)"
+                            .into(),
+                    ));
+                }
+            } else {
+                cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() })
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+            }
+            // Without `cwd` the run starts in the policy's `workdir`.
+            if let Some(dir) = cwd.map(PathBuf::from) {
+                cmd.current_dir(dir);
+            }
+            for (k, v) in vars.unwrap_or_default() {
+                cmd.env(k, v);
+            }
+            // Linux ends a child with the thread that spawned it: spawn on
+            // the process's long-lived spawner, not on this thread.
+            let args = bound(grants);
+            let child = common::on_spawner(move || cage.spawn_with(&mut cmd, &args))
+                .map_err(spawn_error)?;
+            Ok(Run {
+                pid: child.id(),
+                child: Arc::new(Mutex::new(Some(child))),
+                stdin: Arc::new(Mutex::new(None)),
+                stdout: Arc::new(Mutex::new(None)),
+                stderr: Arc::new(Mutex::new(None)),
+                violations: Arc::new(Mutex::new(None)),
+                stream_taken: Mutex::new(false),
+            })
         })
     }
 }
@@ -423,7 +442,7 @@ pub struct OutputJs {
 /// One denial the sandbox reported.
 #[napi(object)]
 pub struct ViolationJs {
-    /// The denied process.
+    /// The denied process (0 for the run's proxy).
     pub pid: u32,
     /// Its name.
     pub process: String,
@@ -434,12 +453,36 @@ pub struct ViolationJs {
     pub kind: String,
     /// What it aimed at, when the kernel says.
     pub target: Option<String>,
-    /// The kind of rule that denied it.
+    /// The rule kind's code (`not-granted`, `hard-deny:<class>`,
+    /// `protect`, …; an open set).
     pub denied_by: String,
     /// How often.
     pub repeats: u32,
     /// The whole report as a sentence.
     pub message: String,
+}
+
+fn violation_js(v: &Violation) -> ViolationJs {
+    let d = common::violation(v);
+    ViolationJs {
+        pid: d.pid,
+        process: d.process,
+        operation: d.operation,
+        kind: d.kind,
+        target: d.target,
+        denied_by: d.denied_by,
+        repeats: d.repeats,
+        message: d.message,
+    }
+}
+
+/// One step of the violation stream.
+#[napi(object)]
+pub struct NextJs {
+    /// The next violation, or `null`.
+    pub violation: Option<ViolationJs>,
+    /// The stream has ended.
+    pub ended: bool,
 }
 
 fn signal_name(n: i32) -> String {
@@ -466,6 +509,7 @@ fn exit_of(status: std::process::ExitStatus) -> ExitJs {
 }
 
 type Shared = Arc<Mutex<Option<Child>>>;
+type Slot<T> = Arc<Mutex<Option<T>>>;
 
 fn with<T>(child: &Shared, f: impl FnOnce(&mut Child) -> T) -> Result<T> {
     let mut guard = child.lock().unwrap_or_else(|e| e.into_inner());
@@ -492,11 +536,45 @@ fn wait_for(child: &Shared, timeout: Option<Duration>) -> Result<Option<std::pro
     }
 }
 
+fn read_all(mut r: impl Read) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = r.read_to_end(&mut out);
+    out
+}
+
+/// Reads at most `size` bytes from the stream in `slot`: `None` at its end.
+fn read_some<R: Read>(slot: &Slot<R>, size: u32) -> Result<Option<Buffer>> {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(stream) = guard.as_mut() else {
+        return Ok(None);
+    };
+    let mut buf = vec![0u8; size.clamp(1, 1 << 20) as usize];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                guard.take();
+                return Ok(None);
+            }
+            Ok(n) => {
+                buf.truncate(n);
+                return Ok(Some(buf.into()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+}
+
 /// A running caged command. Collecting it ends the run.
 #[napi]
 pub struct Run {
     pid: u32,
     child: Shared,
+    stdin: Slot<ChildStdin>,
+    stdout: Slot<ChildStdout>,
+    stderr: Slot<ChildStderr>,
+    violations: Slot<(Receiver<Violation>, bool)>,
+    stream_taken: Mutex<bool>,
 }
 
 #[napi]
@@ -507,22 +585,218 @@ impl Run {
         self.pid
     }
 
-    /// Waits for the exit on the thread pool.
-    #[napi]
-    pub fn wait(&self) -> AsyncTask<WaitTask> {
-        AsyncTask::new(WaitTask(self.child.clone()))
+    /// Waits for the exit on a thread of its own.
+    #[napi(ts_return_type = "Promise<ExitJs>")]
+    pub fn wait<'env>(&self, env: &'env Env) -> Result<Object<'env>> {
+        let child = self.child.clone();
+        blocking(env, move || match wait_for(&child, None)? {
+            Some(status) => Ok(exit_of(status)),
+            None => Err(fail("SpawnError", "the run did not end".into(), None)),
+        })
     }
 
     /// Writes `input` (then closes standard input), reads standard output
-    /// and error to the end and waits, on the thread pool; after
-    /// `timeoutMs` the run is ended and `timedOut` set.
-    #[napi]
-    pub fn output(&self, input: Option<Buffer>, timeout_ms: Option<f64>) -> AsyncTask<OutputTask> {
-        AsyncTask::new(OutputTask {
-            child: self.child.clone(),
-            input: input.map(|b| b.to_vec()),
-            timeout: timeout_ms.map(|ms| Duration::from_secs_f64(ms.max(0.0) / 1000.0)),
+    /// and error to the end and waits; after `timeoutMs` the run is ended
+    /// and `timedOut` set.
+    #[napi(ts_return_type = "Promise<OutputJs>")]
+    pub fn output<'env>(
+        &self,
+        env: &'env Env,
+        input: Option<Buffer>,
+        timeout_ms: Option<f64>,
+    ) -> Result<Object<'env>> {
+        let child = self.child.clone();
+        let input = input.map(|b| b.to_vec());
+        let timeout = timeout_ms.map(|ms| Duration::from_secs_f64(ms.max(0.0) / 1000.0));
+        blocking(env, move || {
+            let (stdin, stdout, stderr) = with(&child, |c| {
+                (c.take_stdin(), c.take_stdout(), c.take_stderr())
+            })?;
+            let writer = stdin.map(|mut w| {
+                std::thread::spawn(move || {
+                    if let Some(data) = input {
+                        let _ = w.write_all(&data);
+                    }
+                })
+            });
+            let out = stdout.map(|r| std::thread::spawn(move || read_all(r)));
+            let err = stderr.map(|r| std::thread::spawn(move || read_all(r)));
+            let ended = wait_for(&child, timeout)?;
+            if ended.is_none() {
+                // Ending the run closes the pipes, so the readers finish.
+                let _ = with(&child, |c| c.kill());
+            }
+            if let Some(w) = writer {
+                let _ = w.join();
+            }
+            let join = |h: Option<std::thread::JoinHandle<Vec<u8>>>| {
+                h.map(|h| h.join().unwrap_or_default()).unwrap_or_default()
+            };
+            let exit = ended.map(exit_of).unwrap_or(ExitJs {
+                exit_code: None,
+                signal: Some("SIGKILL".into()),
+            });
+            Ok(OutputJs {
+                exit_code: exit.exit_code,
+                signal: exit.signal,
+                stdout: join(out).into(),
+                stderr: join(err).into(),
+                timed_out: ended.is_none(),
+            })
         })
+    }
+
+    /// Takes a piped standard stream (`stdin`, `stdout`, `stderr`) for
+    /// streaming, once; whether it was a pipe.
+    #[napi]
+    pub fn take(&self, which: String) -> Result<bool> {
+        match which.as_str() {
+            "stdin" => {
+                let s = with(&self.child, |c| c.take_stdin())?;
+                let piped = s.is_some();
+                *self.stdin.lock().unwrap_or_else(|e| e.into_inner()) = s;
+                Ok(piped)
+            }
+            "stdout" => {
+                let s = with(&self.child, |c| c.take_stdout())?;
+                let piped = s.is_some();
+                *self.stdout.lock().unwrap_or_else(|e| e.into_inner()) = s;
+                Ok(piped)
+            }
+            "stderr" => {
+                let s = with(&self.child, |c| c.take_stderr())?;
+                let piped = s.is_some();
+                *self.stderr.lock().unwrap_or_else(|e| e.into_inner()) = s;
+                Ok(piped)
+            }
+            other => Err(type_error(format!("no standard stream {other:?}"))),
+        }
+    }
+
+    /// Reads at most `size` bytes of a taken `stdout` or `stderr`; `null`
+    /// at its end.
+    #[napi(ts_return_type = "Promise<Buffer | null>")]
+    pub fn read<'env>(&self, env: &'env Env, which: String, size: u32) -> Result<Object<'env>> {
+        match which.as_str() {
+            "stdout" => {
+                let slot = self.stdout.clone();
+                blocking(env, move || read_some(&slot, size))
+            }
+            "stderr" => {
+                let slot = self.stderr.clone();
+                blocking(env, move || read_some(&slot, size))
+            }
+            other => Err(type_error(format!("no output stream {other:?}"))),
+        }
+    }
+
+    /// Writes all of `data` to the taken standard input.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn write<'env>(&self, env: &'env Env, data: Buffer) -> Result<Object<'env>> {
+        let slot = self.stdin.clone();
+        let data = data.to_vec();
+        blocking(env, move || {
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_mut() {
+                Some(w) => w.write_all(&data).map_err(io_error),
+                None => Err(fail("SpawnError", "standard input is closed".into(), None)),
+            }
+        })
+    }
+
+    /// Closes the taken standard input.
+    #[napi]
+    pub fn end_stdin(&self) {
+        drop(self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
+
+    /// Takes the run's violation stream, once.
+    #[napi]
+    pub fn take_violations(&self) -> Result<()> {
+        let mut taken = self.stream_taken.lock().unwrap_or_else(|e| e.into_inner());
+        if *taken {
+            return Err(fail(
+                "ProcageError",
+                "the run's violation stream was already taken; violations() lists every violation"
+                    .into(),
+                None,
+            ));
+        }
+        *taken = true;
+        let rx = with(&self.child, |c| c.violation_receiver())?.ok_or_else(|| {
+            fail(
+                "UnsupportedError",
+                "the cage does not record violations here (new Cage(policy, { violations: true }); \
+                 reporting may be unavailable on this host)"
+                    .into(),
+                None,
+            )
+        })?;
+        *self.violations.lock().unwrap_or_else(|e| e.into_inner()) = Some((rx, false));
+        Ok(())
+    }
+
+    /// The next violation of the taken stream, waiting at most `timeoutMs`.
+    #[napi(ts_return_type = "Promise<NextJs>")]
+    pub fn next_violation<'env>(&self, env: &'env Env, timeout_ms: f64) -> Result<Object<'env>> {
+        let slot = self.violations.clone();
+        let child = self.child.clone();
+        let limit = Duration::from_secs_f64(timeout_ms.max(0.0) / 1000.0);
+        blocking(env, move || {
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((rx, completed)) = guard.as_mut() else {
+                return Ok(NextJs {
+                    violation: None,
+                    ended: true,
+                });
+            };
+            let next = common::next_violation(rx, completed, limit, || {
+                with(&child, |c| {
+                    let exited = matches!(c.try_wait(), Ok(Some(_)));
+                    if exited {
+                        let _ = c.violations();
+                    }
+                    exited
+                })
+                .ok()
+            });
+            Ok(match next {
+                Next::Item(v) => NextJs {
+                    violation: Some(violation_js(&v)),
+                    ended: false,
+                },
+                Next::Wait => NextJs {
+                    violation: None,
+                    ended: false,
+                },
+                Next::End => {
+                    guard.take();
+                    NextJs {
+                        violation: None,
+                        ended: true,
+                    }
+                }
+            })
+        })
+    }
+
+    /// Stops the violation stream; the run goes on.
+    #[napi]
+    pub fn close_violations(&self) {
+        // A wait in progress holds the slot; it ends within its limit.
+        if let Ok(mut guard) = self.violations.try_lock() {
+            guard.take();
+        }
+    }
+
+    /// The controller of the run's terminal, once; `null` unless the
+    /// policy gives the run one.
+    #[napi]
+    pub fn take_pty(&self) -> Result<Option<Pty>> {
+        Ok(with(&self.child, |c| c.take_pty())?.map(|pty| Pty {
+            device: pty.device().to_string_lossy().into_owned(),
+            inner: Arc::new(Mutex::new(Some(Arc::new(pty)))),
+        }))
     }
 
     /// Ends the run: kills the child and every process of the run.
@@ -531,10 +805,14 @@ impl Run {
         with(&self.child, |c| c.kill())?.map_err(io_error)
     }
 
-    /// The run's violations, on the thread pool.
-    #[napi]
-    pub fn violations(&self) -> AsyncTask<ViolationsTask> {
-        AsyncTask::new(ViolationsTask(self.child.clone()))
+    /// The run's violations, on a thread of its own.
+    #[napi(ts_return_type = "Promise<ViolationJs[]>")]
+    pub fn violations<'env>(&self, env: &'env Env) -> Result<Object<'env>> {
+        let child = self.child.clone();
+        blocking(env, move || {
+            let record = with(&child, |c| c.violations())?;
+            Ok(record.iter().map(violation_js).collect::<Vec<_>>())
+        })
     }
 
     /// The receipt in its JSON form once the child has exited (this ends
@@ -552,122 +830,140 @@ impl Run {
     }
 }
 
-/// `Run.wait` on the thread pool.
-pub struct WaitTask(Shared);
+/// The controller of a run's terminal (procage's `Pty`).
+#[napi]
+pub struct Pty {
+    device: String,
+    inner: Slot<Arc<procage::Pty>>,
+}
 
-impl Task for WaitTask {
-    type Output = ExitJs;
-    type JsValue = ExitJs;
-
-    fn compute(&mut self) -> Result<ExitJs> {
-        match wait_for(&self.0, None)? {
-            Some(status) => Ok(exit_of(status)),
-            None => Err(fail("SpawnError", "the run did not end".into(), None)),
-        }
-    }
-
-    fn resolve(&mut self, _: Env, out: ExitJs) -> Result<ExitJs> {
-        Ok(out)
+impl Pty {
+    fn get(&self) -> Result<Arc<procage::Pty>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| fail("ProcageError", "the terminal is closed".into(), None))
     }
 }
 
-/// What `output` collected, before it becomes JavaScript values.
-pub struct Collected {
-    exit: Option<ExitJs>,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-}
+#[napi]
+impl Pty {
+    /// The child's terminal device (`/dev/ttys…`, `/dev/pts/…`).
+    #[napi(getter)]
+    pub fn device(&self) -> String {
+        self.device.clone()
+    }
 
-/// `Run.output` on the thread pool.
-pub struct OutputTask {
-    child: Shared,
-    input: Option<Vec<u8>>,
-    timeout: Option<Duration>,
-}
-
-fn read_all(mut r: impl Read) -> Vec<u8> {
-    let mut out = Vec::new();
-    let _ = r.read_to_end(&mut out);
-    out
-}
-
-impl Task for OutputTask {
-    type Output = Collected;
-    type JsValue = OutputJs;
-
-    fn compute(&mut self) -> Result<Collected> {
-        let (stdin, stdout, stderr) = with(&self.child, |c| {
-            (c.take_stdin(), c.take_stdout(), c.take_stderr())
-        })?;
-        let input = self.input.take();
-        let writer = stdin.map(|mut w| {
-            std::thread::spawn(move || {
-                if let Some(data) = input {
-                    let _ = w.write_all(&data);
+    /// Reads at most `size` bytes of the program's terminal output; `null`
+    /// once the run's processes have all exited.
+    #[napi(ts_return_type = "Promise<Buffer | null>")]
+    pub fn read<'env>(&self, env: &'env Env, size: u32) -> Result<Object<'env>> {
+        let pty = self.get()?;
+        blocking(env, move || {
+            let mut buf = vec![0u8; size.clamp(1, 1 << 20) as usize];
+            loop {
+                match (&*pty).read(&mut buf) {
+                    Ok(0) => return Ok(None),
+                    Ok(n) => {
+                        buf.truncate(n);
+                        return Ok(Some(Buffer::from(buf)));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    // Linux reports the terminal's end as EIO.
+                    Err(e) if e.raw_os_error() == Some(5) => return Ok(None),
+                    Err(e) => return Err(io_error(e)),
                 }
-            })
-        });
-        let out = stdout.map(|r| std::thread::spawn(move || read_all(r)));
-        let err = stderr.map(|r| std::thread::spawn(move || read_all(r)));
-        let ended = wait_for(&self.child, self.timeout)?;
-        if ended.is_none() {
-            // Ending the run closes the pipes, so the readers finish.
-            let _ = with(&self.child, |c| c.kill());
-        }
-        if let Some(w) = writer {
-            let _ = w.join();
-        }
-        let join = |h: Option<std::thread::JoinHandle<Vec<u8>>>| {
-            h.map(|h| h.join().unwrap_or_default()).unwrap_or_default()
-        };
-        Ok(Collected {
-            exit: ended.map(exit_of),
-            stdout: join(out),
-            stderr: join(err),
+            }
         })
     }
 
-    fn resolve(&mut self, _: Env, c: Collected) -> Result<OutputJs> {
-        let timed_out = c.exit.is_none();
-        let exit = c.exit.unwrap_or(ExitJs {
-            exit_code: None,
-            signal: Some("SIGKILL".into()),
-        });
-        Ok(OutputJs {
-            exit_code: exit.exit_code,
-            signal: exit.signal,
-            stdout: c.stdout.into(),
-            stderr: c.stderr.into(),
-            timed_out,
-        })
+    /// Writes all of `data` as the program's terminal input.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn write<'env>(&self, env: &'env Env, data: Buffer) -> Result<Object<'env>> {
+        let pty = self.get()?;
+        let data = data.to_vec();
+        blocking(env, move || (&*pty).write_all(&data).map_err(io_error))
+    }
+
+    /// Sets the terminal's size; the program gets `SIGWINCH`.
+    #[napi]
+    pub fn resize(&self, rows: u32, cols: u32) -> Result<()> {
+        let (rows, cols) = (
+            u16::try_from(rows).map_err(|_| type_error(format!("rows {rows} is too large")))?,
+            u16::try_from(cols).map_err(|_| type_error(format!("cols {cols} is too large")))?,
+        );
+        self.get()?.set_size(rows, cols).map_err(io_error)
+    }
+
+    /// Closes the controller (once no read is pending); the run's terminal
+    /// hangs up.
+    #[napi]
+    pub fn close(&self) {
+        drop(self.inner.lock().unwrap_or_else(|e| e.into_inner()).take());
     }
 }
 
-/// `Run.violations` on the thread pool.
-pub struct ViolationsTask(Shared);
+/// A policy change that would allow one denied operation on the next
+/// spawn (procage's `Suggestion`).
+#[napi]
+pub struct Suggestion {
+    inner: pp::Suggestion,
+}
 
-impl Task for ViolationsTask {
-    type Output = Vec<ViolationJs>;
-    type JsValue = Vec<ViolationJs>;
-
-    fn compute(&mut self) -> Result<Vec<ViolationJs>> {
-        let record = with(&self.0, |c| c.violations())?;
-        Ok(record
-            .iter()
-            .map(|v| ViolationJs {
-                pid: v.pid,
-                process: v.process.clone(),
-                operation: v.operation.clone(),
-                kind: v.kind.as_str().into(),
-                target: v.target.clone(),
-                denied_by: v.denied_by.to_string(),
-                repeats: v.repeats,
-                message: v.to_string(),
-            })
-            .collect())
+#[napi]
+impl Suggestion {
+    /// Whether the change lifts a protection rather than granting a path.
+    #[napi(getter)]
+    pub fn weakens(&self) -> bool {
+        self.inner.weakens()
     }
 
-    fn resolve(&mut self, _: Env, out: Vec<ViolationJs>) -> Result<Vec<ViolationJs>> {
-        Ok(out)
+    /// A new policy: `policy` with exactly this change. Neither `policy`
+    /// nor any running child changes.
+    #[napi]
+    pub fn apply(&self, policy: &Policy) -> Policy {
+        Policy {
+            inner: self.inner.apply(&policy.inner),
+        }
     }
+
+    /// The change as a sentence naming the path and the access.
+    #[napi]
+    pub fn sentence(&self) -> String {
+        self.inner.to_string()
+    }
+}
+
+/// The fields of a violation `suggest` is given.
+#[napi(object)]
+pub struct ViolationInJs {
+    /// `read`, `write`, `exec`, `connect`, `signal`, `other`.
+    pub kind: String,
+    /// What it aimed at.
+    pub target: Option<String>,
+    /// The rule kind's code.
+    pub denied_by: String,
+    /// The process id.
+    pub pid: Option<u32>,
+    /// The process name.
+    pub process: Option<String>,
+    /// The operation.
+    pub operation: Option<String>,
+}
+
+/// The narrowest change to `policy` that would allow the operation a
+/// violation reports.
+#[napi]
+pub fn suggest(policy: &Policy, violation: ViolationInJs) -> Result<Option<Suggestion>> {
+    let v = common::violation_from(
+        &violation.kind,
+        violation.target,
+        &violation.denied_by,
+        violation.pid,
+        violation.process,
+        violation.operation,
+    )
+    .map_err(type_error)?;
+    Ok(procage::suggest(&policy.inner, &v).map(|inner| Suggestion { inner }))
 }

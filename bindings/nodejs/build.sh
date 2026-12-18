@@ -66,7 +66,9 @@ check() {
     project=$(mktemp -d)
     (cd "$project" && npm init -y >/dev/null && npm pkg set type=module && npm install --silent --no-audit --no-fund "$tgz")
     cp -R "$here/test" "$here/examples" "$project/"
-    (cd "$project" && node --test test/*.test.js)
+    echo "==> Node.js $(node --version)"
+    # A hung test fails the run instead of stalling the lane.
+    (cd "$project" && node --test --test-timeout=120000 test/*.test.js)
 }
 
 case "${1:-all}" in

@@ -11,8 +11,9 @@ pip install procage
 ```
 
 Wheels: macOS on Apple silicon, Linux x86_64 and aarch64 (manylinux_2_28),
-CPython 3.11 and later. Every wheel platform runs the binding's escape tests
-in CI.
+CPython 3.11 and later (`abi3`) and free-threaded CPython 3.15t and later
+(`abi3t`: the module does not need the interpreter lock). Every wheel
+platform runs the binding's tests in CI on 3.11, 3.15 and 3.15t.
 
 ```python
 import procage
@@ -36,6 +37,11 @@ policy can also be loaded from procage's policy format (version 2; a
 proxy policy's `net.proxy` is its allowlist, for example
 `{"proxy": ["crates.io", "*.crates.io"]}`) with `Policy.from_json`.
 
+`policy.with_proxy(["crates.io", "*.crates.io"])` gives a policy whose
+network goes through the run's own proxy to those hosts only (the child
+finds it in `HTTP_PROXY` and `HTTPS_PROXY`); only a policy whose network is
+off takes it. `policy.with_new_pty()` gives each run a terminal of its own.
+
 ## Runs
 
 ```python
@@ -50,6 +56,16 @@ with cage.spawn(["python3", "tool.py"], env={"MODE": "ci"}) as run:
   copied.
 - `stdin`, `stdout` and `stderr` are `"pipe"`, `"null"` (stdin's default)
   or `"inherit"`.
+- `run.stdin`, `run.stdout` and `run.stderr` are binary file objects on
+  the pipes: read the output as it is written (`for line in run.stdout`),
+  write input as you go. `run.stdout_async()` and `run.stderr_async()`
+  yield chunks for asyncio. A child that writes faster than you read
+  blocks; the host holds no more than a pipe's buffer. `communicate()`
+  refuses a stream already taken.
+- `run.violation_stream()` yields each violation as it happens, in sync
+  and async `for` loops, and ends once the child has exited and the
+  record is complete; once per run. Stopping the loop does not end the
+  run.
 - `Run.violations()` gives dicts with `pid`, `process`, `operation`,
   `kind` (`"read"`, `"write"`, `"exec"`, `"connect"`, `"signal"` or
   `"other"`; an open set: match the kinds you handle), `target`,
@@ -59,6 +75,34 @@ with cage.spawn(["python3", "tool.py"], env={"MODE": "ci"}) as run:
   interpreter lock.
 - A run ends, and every process it started is killed, when the `Run` is
   closed, garbage-collected, or the interpreter exits.
+
+## Suggest, explain, diff
+
+```python
+for v in run.violations():
+    s = procage.suggest(policy, v)       # None for the secrets class
+    if s and ask_user(str(s), weakens=s.weakens):
+        policy = s.apply(policy)         # the next spawn; running children keep theirs
+```
+
+`cage.explain("write", path)` says why a child may or may not do it: the
+deciding rule and, for a denial, the narrowest change (`decision`, `by`,
+`caveat`, `remedy`). `a.diff(b, targets=["macos", "linux-t1", "linux-t2"])`
+lists what `b`'s plans allow or deny that `a`'s do not. Show suggestions
+and answers to the user; do not relay them into the cage.
+
+## A terminal
+
+```python
+cage = procage.Cage(policy.with_new_pty())
+with cage.spawn(["/bin/sh", "-i"]) as run:
+    run.pty.write(b"echo hi\n")
+    run.pty.resize(40, 120)
+    print(run.pty.read(1024))
+```
+
+`run.pty` is a file object on the controller (`fileno()` works with
+`select`); the run has no pipes, and `procage.run` refuses such a cage.
 
 When the host cannot enforce part of a policy, `Cage` raises
 `CapabilityGapError`, and its message names the option that would accept
@@ -84,7 +128,8 @@ done = await procage.run_async(policy, "pytest -q", shell=True, text=True)
 
 `run_async`, `Run.communicate_async` and `Run.wait_async` take the same
 arguments as their blocking twins; the waiting happens on worker threads,
-so many runs proceed at once. Cancelling the awaiting task ends the run:
+so many runs proceed at once. `async for chunk in run.stdout_async()` and
+`async for v in run.violation_stream()` stream. Cancelling the awaiting task ends the run:
 a cancelled tool call leaves no caged process behind.
 
 ## Errors

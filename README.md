@@ -55,7 +55,7 @@ profile V4: macOS developer tools run with short violation records, and
 does not, `com.apple.TrustEvaluationAgent`, which loads the system's
 trust anchors).
 
-From Python (`pip install procage`, macOS arm64 and Linux):
+From Python (`pip install procage`, macOS arm64 and Linux; CPython 3.11+ and free-threaded 3.15t+):
 
 ```python
 import procage
@@ -64,7 +64,7 @@ policy = procage.Policy.preset("agent_readonly", 4, workspace="/Users/me/project
 done = procage.run(policy, ["make"])  # runs in the workspace
 ```
 
-From Node.js (`npm install procage`, macOS arm64 and Linux):
+From Node.js (`npm install procage`, macOS arm64 and Linux; Node.js 22.12+):
 
 ```ts
 import { Policy, run } from "procage";

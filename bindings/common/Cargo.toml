@@ -1,0 +1,18 @@
+[package]
+name = "procage-bindings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "What the Python and Node.js bindings of procage share: procage's values as plain data"
+publish = false
+
+[dependencies]
+procage = { path = "../../crates/procage", features = ["proxy"] }
+procage-policy = { workspace = true, features = ["serde"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

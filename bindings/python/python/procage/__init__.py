@@ -19,6 +19,8 @@ https://hupe1980.github.io/procage/docs/python/ for the API and its limits.
 
 import asyncio
 import atexit
+import errno
+import io
 import json
 import os
 import subprocess
@@ -26,7 +28,16 @@ import threading
 import weakref
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version as _version
-from typing import Any, Mapping, Sequence, Union
+from typing import (
+    Any,
+    AsyncIterator,
+    BinaryIO,
+    Literal,
+    Mapping,
+    Sequence,
+    TypedDict,
+    Union,
+)
 
 StrPath = Union[str, "os.PathLike[str]"]
 
@@ -56,11 +67,19 @@ __all__ = [
     "GrantError",
     "Policy",
     "PolicyError",
+    "Answer",
+    "Diff",
+    "Pty",
+    "Receipt",
     "Run",
     "SpawnError",
+    "Suggestion",
     "UnsupportedError",
+    "Violation",
+    "ViolationStream",
     "run",
     "run_async",
+    "suggest",
 ]
 
 # Every error says what to do about it, when procage knows a remedy;
@@ -71,6 +90,111 @@ Error.hint = None  # type: ignore[attr-defined]
 CapabilityGapError.gaps = property(  # type: ignore[attr-defined]
     lambda self: self.args[1] if len(self.args) > 1 else []
 )
+
+# ---- Plain data, typed (the values are dicts, as JSON gives them) ----
+
+
+class Violation(TypedDict):
+    """One operation the sandbox denied."""
+
+    pid: int
+    """The denied process (0 for the run's proxy)."""
+    process: str
+    operation: str
+    """As the OS names it (`file-read-data`, a system call, …)."""
+    kind: str
+    """`read`, `write`, `exec`, `connect`, `signal` or `other`; an open set."""
+    target: str | None
+    denied_by: str
+    """The rule kind: `not-granted`, `hard-deny:<class>`, `protect`,
+    `hide`, `layer`, `lifetime`, `older-kernel`, `exec`, `allowlist` or
+    `unknown:<code>`; an open set."""
+    repeats: int
+    message: str
+    """The whole report as a sentence."""
+
+
+class ReceiptViolations(TypedDict, total=False):
+    coverage: str
+    reason: str
+    complete: bool
+    count: int
+    dropped: int
+
+
+class ReceiptExit(TypedDict, total=False):
+    code: int
+    signal: int
+    ended_by_caller: bool
+
+
+class Receipt(TypedDict, total=False):
+    """How a run was caged (procage's receipt, version 1)."""
+
+    version: int
+    procage: str
+    policy_digest: str
+    policy: dict[str, Any]
+    """Only with `Cage(..., policy_in_receipt=True)`."""
+    preset: dict[str, Any]
+    base: str
+    grants: list[str]
+    backend: dict[str, Any]
+    approximations: list[dict[str, Any]]
+    relaxations: list[dict[str, Any]]
+    waivers: list[str]
+    enforced_as_written: bool
+    violations: ReceiptViolations
+    exit: ReceiptExit
+    audit: dict[str, Any]
+
+
+class Decider(TypedDict, total=False):
+    """The rule that decides: `kind` is `rule` (with `rule`), `grant` (with
+    `name`), `hard-deny` (with `class`), `base` (with `base`), `setting`
+    (with `name`), `layer`, `unhandled` or `default`."""
+
+    kind: str
+    rule: dict[str, Any]
+    name: str
+    base: str
+
+
+class DiffEntry(TypedDict):
+    target: str
+    direction: Literal["loosens", "tightens"]
+    ops: list[str]
+    paths: dict[str, Any]
+    by: Decider | None
+
+
+class DiffSetting(TypedDict):
+    target: str
+    name: str
+
+
+class Diff(TypedDict):
+    """What one policy's plans allow or deny that another's do not."""
+
+    entries: list[DiffEntry]
+    settings: list[DiffSetting]
+
+
+class Remedy(TypedDict):
+    changes: list[dict[str, Any]]
+    """`{"add": rule}`, `{"remove": rule}` or `{"waive": class}`."""
+    accept: list[str]
+    diff: Diff
+
+
+class Answer(TypedDict):
+    """Why an operation is allowed or denied."""
+
+    decision: Literal["allowed", "denied", "not-modelled"]
+    by: Decider | None
+    caveat: str | None
+    remedy: Remedy | None
+
 
 _live: "weakref.WeakSet[Run]" = weakref.WeakSet()
 _live_lock = threading.Lock()
@@ -87,14 +211,16 @@ def _end_every_run() -> None:
 class Cage:
     """A prepared policy; spawn any number of runs from it, from any thread.
 
-    `violations=True` records what the sandbox denied (`Run.violations`).
-    `relax` names relaxations to fit a host that cannot enforce everything:
-    `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`,
-    `signals-same-user`, `no-loopback` or `waive:<class>`; the ones applied
-    are in `relaxed`. `accept_spawn_snapshot=True` accepts the Linux
-    approximations taken from the file system at spawn; `allow` accepts
-    approximations by construct name (`exec-program`). A policy the host
-    cannot enforce raises `CapabilityGapError`.
+    `violations=True` records what the sandbox denied (`Run.violations`,
+    `Run.violation_stream`). `relax` names relaxations to fit a host that
+    cannot enforce everything: `leave-out-protect`, `leave-out-hide`,
+    `no-unix-sockets`, `signals-same-user`, `no-loopback` or
+    `waive:<class>`; the ones applied are in `relaxed`.
+    `accept_spawn_snapshot=True` accepts the Linux approximations taken
+    from the file system at spawn; `allow` accepts approximations by
+    construct name (`exec-program`). `policy_in_receipt=True` puts the
+    policy into each run's receipt (its digest is always there). A policy
+    the host cannot enforce raises `CapabilityGapError`.
     """
 
     def __init__(
@@ -105,6 +231,7 @@ class Cage:
         relax: Sequence[str] = (),
         accept_spawn_snapshot: bool = False,
         allow: Sequence[str] = (),
+        policy_in_receipt: bool = False,
     ) -> None:
         self._native = _native.Cage(
             policy,
@@ -112,12 +239,37 @@ class Cage:
             relax=list(relax),
             accept_spawn_snapshot=accept_spawn_snapshot,
             allow=list(allow),
+            policy_in_receipt=policy_in_receipt,
         )
 
     @property
     def relaxed(self) -> list[str]:
         """The relaxations applied, as sentences."""
         return self._native.relaxed
+
+    @property
+    def new_pty(self) -> bool:
+        """Whether runs get a terminal of their own (`Policy.with_new_pty`)."""
+        return self._native.new_pty
+
+    def explain(
+        self,
+        op: Literal["read", "write", "exec"],
+        path: StrPath,
+        *,
+        grants: Mapping[str, StrPath] | None = None,
+    ) -> Answer:
+        """Why a child of this cage may or may not `op` `path` as the file
+        is now (links resolved), with `grants` bound as a spawn binds them:
+        the deciding rule and, for a denial, the narrowest change that
+        allows it. The answer names the policy's rules: show it to the
+        user, do not relay it into the cage."""
+        text = self._native.explain_json(
+            op,
+            os.fspath(path),
+            None if grants is None else {str(k): os.fspath(v) for k, v in grants.items()},
+        )
+        return json.loads(text)
 
     def spawn(
         self,
@@ -127,9 +279,9 @@ class Cage:
         cwd: StrPath | None = None,
         env: Mapping[str, str] | None = None,
         grants: Mapping[str, StrPath] | None = None,
-        stdin: str = "null",
-        stdout: str = "pipe",
-        stderr: str = "pipe",
+        stdin: str | None = None,
+        stdout: str | None = None,
+        stderr: str | None = None,
     ) -> "Run":
         """Starts `args` caged, in `cwd` or else the policy's `workdir` (a
         preset's workspace);
@@ -138,7 +290,9 @@ class Cage:
         Only the variables in `env` are set explicitly; the policy decides
         which of this process's variables reach the child (`os.environ` is
         never copied). `grants` binds the policy's declared grants to paths.
-        `stdin`, `stdout` and `stderr` are `"pipe"`, `"null"` or `"inherit"`.
+        `stdin`, `stdout` and `stderr` are `"pipe"`, `"null"` or `"inherit"`
+        (by default `null`, `pipe`, `pipe`); with a terminal of the run's
+        own they are the terminal and cannot be set.
         """
         native = self._native.spawn(
             _argv(args, shell),
@@ -165,17 +319,181 @@ def _argv(args: Sequence[StrPath] | str, shell: bool) -> list[str]:
     return [os.fspath(a) for a in args]
 
 
+_ASYNC = object()  # a stream taken for asyncio
+
+
+class ViolationStream:
+    """A run's violations as they happen: an iterator and an async
+    iterator. Each violation comes once, in the order recorded; the stream
+    ends once the child has exited and the run's record is complete. A
+    reader more than 1,024 violations behind finds the rest only in
+    `Run.violations()`, which always lists every one. Stopping an
+    iteration (`close`, a cancelled task) does not end the run."""
+
+    def __init__(self, native: Any) -> None:
+        self._native = native
+
+    def __iter__(self) -> "ViolationStream":
+        return self
+
+    def __next__(self) -> Violation:
+        while True:
+            item, ended = self._native.next(0.25)
+            if item is not None:
+                return json.loads(item)
+            if ended:
+                raise StopIteration
+
+    def __aiter__(self) -> "ViolationStream":
+        return self
+
+    async def __anext__(self) -> Violation:
+        while True:
+            item, ended = await asyncio.to_thread(self._native.next, 0.25)
+            if item is not None:
+                return json.loads(item)
+            if ended:
+                raise StopAsyncIteration
+
+    def close(self) -> None:
+        """Stops the stream; the run goes on."""
+        self._native.close()
+
+
+class Pty(io.RawIOBase):
+    """The controller of a run's terminal: what is written is the
+    program's terminal input, what is read its terminal output (untrusted:
+    escape sequences included, unfiltered). Reading ends once every process
+    of the run has exited (on macOS output left unread then is kept for
+    about 0.6 s). Closing it hangs up the run's terminal."""
+
+    def __init__(self, native: Any) -> None:
+        super().__init__()
+        self._native = native
+
+    @property
+    def device(self) -> str:
+        """The child's terminal device (`/dev/ttys…`, `/dev/pts/…`)."""
+        return os.fspath(self._native.device)
+
+    def fileno(self) -> int:
+        return self._native.fileno()
+
+    def readable(self) -> bool:
+        return True
+
+    def writable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        try:
+            return os.readv(self.fileno(), [buffer])
+        except OSError as e:
+            # Linux reports the terminal's end as EIO.
+            if e.errno == errno.EIO:
+                return 0
+            raise
+
+    def write(self, data: Any) -> int:
+        return os.write(self.fileno(), data)
+
+    def resize(self, rows: int, cols: int) -> None:
+        """Sets the terminal's size; the program gets `SIGWINCH`."""
+        self._native.resize(rows, cols)
+
+    def close(self) -> None:
+        if not self.closed:
+            self._native.close()
+        super().close()
+
+
 class Run:
     """A caged command. Closing or collecting it ends the run: the child and
-    every process it started are killed."""
+    every process it started are killed.
+
+    `stdin`, `stdout` and `stderr` are the run's pipes as binary file
+    objects (`None` for a stream that is not a pipe), as with
+    `subprocess.Popen`; the first access takes the stream, after which
+    `communicate` refuses it. `stdout_async()` and `stderr_async()` read a
+    stream from asyncio instead: one way or the other, not both."""
 
     def __init__(self, native: Any) -> None:
         self._native = native
         self.returncode: int | None = None
+        self._streams: dict[str, Any] = {}
+        self._pty: Pty | None = None
+        self._pty_taken = False
 
     @property
     def pid(self) -> int:
         return self._native.pid
+
+    def _take(self, which: str, mode: str) -> Any:
+        if which not in self._streams:
+            fd = self._native.take_fd(which)
+            self._streams[which] = None if fd is None else open(fd, mode)
+        stream = self._streams[which]
+        if stream is _ASYNC:
+            raise Error(f"{which} is read with {which}_async(); read it one way")
+        return stream
+
+    @property
+    def stdin(self) -> BinaryIO | None:
+        """The run's standard input as a binary file (a pipe), or `None`."""
+        return self._take("stdin", "wb")
+
+    @property
+    def stdout(self) -> BinaryIO | None:
+        """The run's standard output as a binary file (a pipe), or `None`."""
+        return self._take("stdout", "rb")
+
+    @property
+    def stderr(self) -> BinaryIO | None:
+        """The run's standard error as a binary file (a pipe), or `None`."""
+        return self._take("stderr", "rb")
+
+    def stdout_async(self) -> AsyncIterator[bytes]:
+        """Standard output as chunks for asyncio, as the child writes them;
+        the pipe's backpressure holds (at most 128 KiB are read ahead)."""
+        return self._read_async("stdout")
+
+    def stderr_async(self) -> AsyncIterator[bytes]:
+        """Standard error as chunks for asyncio (see `stdout_async`)."""
+        return self._read_async("stderr")
+
+    async def _read_async(self, which: str) -> AsyncIterator[bytes]:
+        if which in self._streams:
+            raise Error(f"{which} was already taken; read it one way")
+        fd = self._native.take_fd(which)
+        if fd is None:
+            raise Error(f"{which} is not a pipe")
+        self._streams[which] = _ASYNC
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader(limit=64 * 1024, loop=loop)
+        transport, _ = await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(reader, loop=loop), open(fd, "rb", buffering=0)
+        )
+        try:
+            while chunk := await reader.read(64 * 1024):
+                yield chunk
+        finally:
+            transport.close()
+
+    @property
+    def pty(self) -> Pty | None:
+        """The controller of the run's terminal, when its policy gives it
+        one (`Policy.with_new_pty`); else `None`."""
+        if not self._pty_taken:
+            self._pty_taken = True
+            native = self._native.take_pty()
+            self._pty = None if native is None else Pty(native)
+        return self._pty
+
+    def violation_stream(self) -> ViolationStream:
+        """The run's violations as they happen, once per run (a second call
+        raises `Error`); `UnsupportedError` when the cage does not record
+        violations."""
+        return ViolationStream(self._native.violation_stream())
 
     def poll(self) -> int | None:
         """The exit code once the child has exited (minus the signal number
@@ -195,11 +513,23 @@ class Run:
         task ends the run."""
         return await _ending_on_cancel(self, asyncio.to_thread(self.wait, timeout))
 
+    def _collectable(self, input: bytes | None) -> None:
+        for which in ("stdout", "stderr"):
+            if self._streams.get(which) is not None:
+                raise Error(
+                    f"{which} was taken as a stream; read the rest from it, "
+                    "communicate() would return only part of it"
+                )
+        if input is not None and self._streams.get("stdin") is not None:
+            raise Error("stdin was taken as a stream; write the input to it")
+
     def communicate(
         self, input: bytes | None = None, timeout: float | None = None
     ) -> tuple[bytes | None, bytes | None]:
         """Writes `input`, reads standard output and error to the end and
-        waits; `(stdout, stderr)`, `None` for a stream that is not a pipe."""
+        waits; `(stdout, stderr)`, `None` for a stream that is not a pipe.
+        A stream already taken as a stream raises `Error`."""
+        self._collectable(input)
         out, err = self._native.communicate(input, timeout)
         self.returncode = self._native.poll()
         return out, err
@@ -209,20 +539,19 @@ class Run:
     ) -> tuple[bytes | None, bytes | None]:
         """`communicate` for asyncio, on a worker thread. Cancelling the
         awaiting task ends the run."""
+        self._collectable(input)
         return await _ending_on_cancel(self, asyncio.to_thread(self.communicate, input, timeout))
 
     def kill(self) -> None:
         """Ends the run now: kills the child and every process of the run."""
         self._native.kill()
 
-    def violations(self) -> list[dict[str, Any]]:
-        """What the sandbox denied, when the cage records violations: dicts
-        with `pid`, `process`, `operation`, `kind` (`read`, `write`, `exec`,
-        `connect`, `signal` or `other`; more may come), `target`,
-        `denied_by`, `repeats` and `message`."""
-        return self._native.violations()
+    def violations(self) -> list[Violation]:
+        """What the sandbox denied, when the cage records violations (see
+        `Violation`)."""
+        return json.loads(self._native.violations_json())
 
-    def receipt(self) -> dict[str, Any] | None:
+    def receipt(self) -> Receipt | None:
         """How the run was caged, once the child has exited (this ends the
         run); `None` while it runs."""
         text = self._native.receipt_json()
@@ -237,6 +566,54 @@ class Run:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+class Suggestion:
+    """The narrowest policy change that would allow one denied operation
+    on the next spawn. `str()` is the sentence to show the user; `weakens`
+    marks a change that lifts a protection rather than granting a path.
+    Apply it only after the user approved it."""
+
+    def __init__(self, native: Any) -> None:
+        self._native = native
+
+    @property
+    def weakens(self) -> bool:
+        return self._native.weakens
+
+    def apply(self, policy: Policy) -> Policy:
+        """A new policy: `policy` with exactly this change, for the next
+        spawn. `policy`, its cages and running children are unchanged."""
+        return self._native.apply(policy)
+
+    def __str__(self) -> str:
+        return str(self._native)
+
+    def __repr__(self) -> str:
+        return repr(self._native)
+
+
+def suggest(policy: Policy, violation: Mapping[str, Any]) -> Suggestion | None:
+    """procage's narrowest change to `policy` that would allow the
+    operation `violation` reports (a recorded one, or one built by hand
+    with `kind`, `target` and `denied_by`), or `None`: none for the
+    `secrets` class, nor where no change is known. The child chooses what
+    it attempts: show the suggestion as it is, and treat one that
+    `weakens` as such."""
+    try:
+        kind, denied_by = violation["kind"], violation["denied_by"]
+    except KeyError as missing:
+        raise ValueError(f"a violation needs {missing}") from None
+    native = _native.suggest(
+        policy,
+        kind,
+        violation.get("target"),
+        denied_by,
+        violation.get("pid"),
+        violation.get("process"),
+        violation.get("operation"),
+    )
+    return None if native is None else Suggestion(native)
 
 
 async def _ending_on_cancel(r: "Run", work: Any) -> Any:
@@ -260,8 +637,8 @@ class Completed:
     returncode: int
     stdout: bytes | str | None
     stderr: bytes | str | None
-    violations: list[dict[str, Any]] = field(default_factory=list)
-    receipt: dict[str, Any] | None = None
+    violations: list[Violation] = field(default_factory=list)
+    receipt: Receipt | None = None
 
     def check_returncode(self) -> None:
         """Raises `subprocess.CalledProcessError` for a non-zero exit."""
@@ -275,6 +652,11 @@ def _prepare(
     policy: Policy | Cage, input: bytes | str | None, spawn: dict[str, Any]
 ) -> tuple[Cage, bytes | None]:
     cage = policy if isinstance(policy, Cage) else Cage(policy)
+    if cage.new_pty:
+        raise UnsupportedError(
+            "run() collects the output of pipes; a policy with a terminal of the "
+            "run's own runs with Cage.spawn and Run.pty"
+        )
     if isinstance(input, str):
         input = input.encode()
     if input is not None:

@@ -175,10 +175,14 @@ class Policies(unittest.TestCase):
         policy = procage.Policy.from_json(json.dumps(doc))
         if MACOS:
             doc["linux"] = {"syscalls_deny": [], "landlock_extra": []}
+            layered = procage.Policy.from_json(json.dumps(doc))
             with self.assertRaises(procage.CapabilityGapError) as caught:
-                procage.Cage(procage.Policy.from_json(json.dumps(doc)))
+                procage.Cage(layered)
             gap = caught.exception.gaps[0]
-            self.assertEqual(gap["accept"], [])
+            # macOS ignores the Linux layer: an approximation, accepted by name.
+            self.assertEqual(gap["accept"], ['allow=["linux-layer"]'])
+            self.assertIn("accepts it", str(caught.exception))
+            procage.Cage(layered, allow=["linux-layer"])
             return
         with self.assertRaises(procage.CapabilityGapError) as caught:
             procage.Cage(policy)
@@ -399,6 +403,503 @@ class Records(unittest.TestCase):
         self.assertIn("declare the grant", caught.exception.hint)
 
 
+# ---- Parity with the Rust API (spec 057) ----
+
+PYTHON3 = "/usr/bin/python3"
+
+
+def tier() -> str:
+    """`macos`, or the Linux tier the lane names; a Linux lane that does not
+    name one fails rather than guess."""
+    if MACOS:
+        return "macos"
+    expected = os.environ.get("PROCAGE_EXPECT_TIER")
+    assert expected in ("T1", "T2"), "set PROCAGE_EXPECT_TIER to T1 or T2 on Linux"
+    return expected
+
+
+def need(tool: str) -> str:
+    """A tool the test uses: a missing one fails the test, never skips it."""
+    assert os.access(tool, os.X_OK), f"{tool} is missing on this host"
+    return tool
+
+
+def with_rule(policy: procage.Policy, rule: dict) -> procage.Policy:
+    doc = json.loads(policy.to_json())
+    doc["fs"].append(rule)
+    return procage.Policy.from_json(json.dumps(doc))
+
+
+def with_net(policy: procage.Policy, net: object) -> procage.Policy:
+    doc = json.loads(policy.to_json())
+    doc["net"] = net
+    return procage.Policy.from_json(json.dumps(doc))
+
+
+def denials(n: int, outside: str, pause: float = 0) -> str:
+    """A shell script that is denied `n` distinct operations, `pause`
+    seconds apart: reads outside the workspace on macOS, leaving the run's
+    session from `n` processes on Linux (refused system calls are what
+    Linux reports)."""
+    steps = []
+    for i in range(n):
+        if MACOS:
+            steps.append(f"cat '{outside}/f{i}' 2>/dev/null")
+        else:
+            steps.append(f"{PYTHON3} -c 'import os\ntry: os.setsid()\nexcept OSError: pass'")
+        if pause and i + 1 < n:
+            steps.append(f"sleep {pause}")
+    return "; ".join(steps) + "; true"
+
+
+class Upstream:
+    """An HTTP server on 127.0.0.1 the caged client is allowed to reach."""
+
+    def __init__(self) -> None:
+        import http.server
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - the stdlib's name
+                body = b"upstream-ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+FETCH = """
+import os, sys, urllib.request
+proxy = urllib.request.ProxyHandler({"http": os.environ["HTTP_PROXY"]})
+try:
+    print(urllib.request.build_opener(proxy).open(sys.argv[1], timeout=10).read().decode())
+except Exception as e:
+    print("refused", type(e).__name__, e)
+    sys.exit(3)
+"""
+
+CONNECT = """
+import socket, sys
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)
+    print("connected")
+except OSError as e:
+    print("refused", e)
+    sys.exit(3)
+"""
+
+
+class Proxy(unittest.TestCase):
+    """An allowlist in the policy; the run's proxy reaches only its hosts."""
+
+    def setUp(self) -> None:
+        self.ws = workspace()
+        self.upstream = Upstream()
+        self.addCleanup(self.upstream.close)
+        self.policy = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1"])
+
+    def proxied(self, **kw) -> procage.Cage | None:
+        """The proxied cage, or `None` on Linux T2, where the proxy is a
+        capability gap (asserted)."""
+        if tier() == "T2":
+            with self.assertRaises(procage.CapabilityGapError) as caught:
+                cage(self.policy, **kw)
+            self.assertIn("net-proxy", [g["construct"] for g in caught.exception.gaps])
+            return None
+        return cage(self.policy, **kw)
+
+    def fetch(self, c: procage.Cage, url: str, **kw) -> procage.Completed:
+        return procage.run(c, [need(PYTHON3), "-c", FETCH, url], cwd=self.ws, timeout=60, text=True, **kw)
+
+    def test_only_the_allowlisted_upstream_is_reached(self) -> None:
+        c = self.proxied(violations=True)
+        if c is None:
+            return
+        ok = self.fetch(c, f"http://127.0.0.1:{self.upstream.port}/")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("upstream-ok", ok.stdout)
+        refused = self.fetch(c, f"http://127.0.0.2:{self.upstream.port}/")
+        self.assertEqual(refused.returncode, 3, refused.stdout)
+        connects = [v for v in refused.violations if v["kind"] == "connect" and v["denied_by"] == "allowlist"]
+        self.assertTrue(
+            any(f"127.0.0.2:{self.upstream.port}" in (v["target"] or "") for v in connects), refused.violations
+        )
+        direct = procage.run(
+            c, [PYTHON3, "-c", CONNECT, str(self.upstream.port)], cwd=self.ws, timeout=60, text=True
+        )
+        self.assertEqual(direct.returncode, 3, direct.stdout)
+
+    def test_the_runs_proxy_wins_over_the_callers_variables(self) -> None:
+        c = self.proxied()
+        if c is None:
+            return
+        done = self.fetch(c, f"http://127.0.0.1:{self.upstream.port}/", env={"HTTP_PROXY": "http://127.0.0.1:9"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_the_receipt_shows_and_digests_the_allowlist(self) -> None:
+        other = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1", "10.9.9.9"])
+        if tier() == "T2":
+            self.proxied()
+            return
+        receipts = [
+            procage.run(cage(p, policy_in_receipt=True), ["/usr/bin/true"], cwd=self.ws).receipt
+            for p in (self.policy, other)
+        ]
+        self.assertNotEqual(receipts[0]["policy_digest"], receipts[1]["policy_digest"])
+        self.assertEqual(receipts[0]["policy"]["net"], {"proxy": ["127.0.0.1/32"]})
+        self.assertEqual(receipts[1]["policy"]["net"], {"proxy": ["127.0.0.1/32", "10.9.9.9/32"]})
+
+    def test_with_proxy_refuses_any_other_network(self) -> None:
+        base = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+        for net, name in (({"loopback": "any"}, "loopback"), ("ip", "ip"), ("all", "all")):
+            with self.assertRaises(procage.PolicyError) as caught:
+                with_net(base, net).with_proxy(["crates.io"])
+            self.assertIn(name, str(caught.exception))
+        with self.assertRaises(procage.PolicyError) as caught:
+            self.policy.with_proxy(["pypi.org"])
+        self.assertIn("127.0.0.1", str(caught.exception))
+        self.assertEqual(json.loads(base.to_json())["net"], "none")
+        for entries, named in (([], "empty"), (["*"], "*"), (["*.com"], "*.com")):
+            with self.assertRaises(procage.PolicyError) as caught:
+                base.with_proxy(entries)
+            self.assertIn(named, str(caught.exception))
+
+    def test_the_cage_takes_no_proxy_option(self) -> None:
+        base = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+        with self.assertRaises(TypeError):
+            procage.Cage(base, proxy=["127.0.0.1"])  # type: ignore[call-arg]
+
+
+class Streams(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = workspace()
+        self.outside = workspace()
+        for i in range(4):
+            Path(self.outside, f"f{i}").write_text("x")
+        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws), violations=True)
+
+    def test_output_arrives_as_it_is_written(self) -> None:
+        start = time.monotonic()
+        with self.cage.spawn(["/bin/sh", "-c", "echo one; sleep 2; echo two"], cwd=self.ws) as r:
+            self.assertEqual(r.stdout.readline(), b"one\n")
+            self.assertLess(time.monotonic() - start, 1.5)
+            self.assertIsNone(r.poll())
+            self.assertEqual(r.stdout.read(), b"two\n")
+            self.assertEqual(r.wait(), 0)
+
+    def test_stdin_is_a_pipe(self) -> None:
+        with self.cage.spawn(["/bin/cat"], cwd=self.ws, stdin="pipe") as r:
+            r.stdin.write(b"hello\n")
+            r.stdin.close()
+            self.assertEqual(r.stdout.read(), b"hello\n")
+
+    def test_an_unread_flood_blocks_the_child_not_the_host(self) -> None:
+        import resource
+
+        scale = 1 if MACOS else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale
+        r = self.cage.spawn(["/bin/dd", "if=/dev/zero", "bs=1048576", "count=1024"], cwd=self.ws, stderr="null")
+        out = r.stdout
+        time.sleep(5)
+        grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale - before
+        self.assertIsNone(r.poll(), "the child is blocked on the pipe")
+        self.assertLess(grown, 64 << 20)
+        r.kill()
+        self.assertNotEqual(r.wait(timeout=10), 0)
+        while out.read(1 << 20):
+            pass
+        r.close()
+
+    def test_collecting_a_stream_already_read_raises(self) -> None:
+        with self.cage.spawn(["/bin/sh", "-c", "echo one; echo two"], cwd=self.ws) as r:
+            r.stdout.readline()
+            with self.assertRaises(procage.Error) as caught:
+                r.communicate()
+            self.assertIn("stdout", str(caught.exception))
+
+    def test_streams_for_asyncio(self) -> None:
+        import asyncio
+
+        async def read() -> bytes:
+            r = self.cage.spawn(["/bin/sh", "-c", "echo one; sleep 0.2; echo two"], cwd=self.ws)
+            with r:
+                chunks = [c async for c in r.stdout_async()]
+                with self.assertRaises(procage.Error):
+                    r.stdout
+                return b"".join(chunks)
+
+        self.assertEqual(asyncio.run(read()), b"one\ntwo\n")
+
+    def test_the_violation_stream_yields_each_violation_once(self) -> None:
+        with self.cage.spawn(["/bin/sh", "-c", denials(3, self.outside)], cwd=self.ws) as r:
+            streamed = list(r.violation_stream())
+            self.assertEqual(r.wait(), 0)
+            recorded = r.violations()
+        self.assertEqual(len(streamed), 3, streamed)
+        self.assertEqual(streamed, recorded)
+        with self.cage.spawn(["/usr/bin/true"], cwd=self.ws) as r:
+            r.violation_stream()
+            with self.assertRaises(procage.Error):
+                r.violation_stream()
+
+    def test_a_denial_arrives_while_the_run_goes_on(self) -> None:
+        with self.cage.spawn(["/bin/sh", "-c", denials(2, self.outside, pause=3)], cwd=self.ws) as r:
+            stream = r.violation_stream()
+            first = next(stream)
+            self.assertIsNone(r.poll(), "the second denial has not happened yet")
+            self.assertIn(first["kind"], ("read", "other"))
+            self.assertEqual(len(list(stream)), 1)
+
+    def test_the_violation_stream_for_asyncio(self) -> None:
+        import asyncio
+
+        async def stream() -> list:
+            with self.cage.spawn(["/bin/sh", "-c", denials(2, self.outside)], cwd=self.ws) as r:
+                return [v async for v in r.violation_stream()]
+
+        self.assertEqual(len(asyncio.run(stream())), 2)
+
+    def test_cancelling_the_iteration_leaves_the_run(self) -> None:
+        import asyncio
+
+        r = self.cage.spawn(["/bin/sleep", "3"], cwd=self.ws)
+
+        async def cancel() -> None:
+            task = asyncio.ensure_future(r.violation_stream().__anext__())
+            await asyncio.sleep(0.3)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with r:
+            asyncio.run(cancel())
+            self.assertIsNone(r.poll())
+
+    def test_no_stream_without_recording(self) -> None:
+        plain = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        with plain.spawn(["/usr/bin/true"], cwd=self.ws) as r:
+            with self.assertRaises(procage.UnsupportedError):
+                r.violation_stream()
+
+
+class Suggest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = workspace()
+        self.outside = workspace()
+        self.policy = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+
+    def test_a_denied_write_suggests_that_path_and_the_retry_succeeds(self) -> None:
+        # An existing file: Landlock grants only paths that exist at spawn.
+        target = f"{self.outside}/kept"
+        Path(target).write_text("old\n")
+        c = cage(self.policy, violations=True)
+        with c.spawn(["/bin/sh", "-c", f"read go; echo x > '{target}' && echo written || echo denied"], cwd=self.ws, stdin="pipe") as running:
+            done = sh(c, f"echo x > '{target}'", cwd=self.ws)
+            self.assertNotEqual(done.returncode, 0)
+            if MACOS:
+                writes = [v for v in done.violations if v["kind"] == "write" and v["target"] == target]
+                self.assertTrue(writes, done.violations)
+            else:
+                # Linux records refused system calls, not file denials: the
+                # caller states the denial the kernel just made.
+                writes = [{"kind": "write", "target": target, "denied_by": "not-granted"}]
+            s = procage.suggest(self.policy, writes[0])
+            self.assertIsNotNone(s)
+            self.assertFalse(s.weakens)
+            self.assertIn(target, str(s))
+            self.assertIn("writing", str(s))
+            wider = s.apply(self.policy)
+            # The running child is not widened.
+            running.stdin.write(b"go\n")
+            running.stdin.close()
+            self.assertEqual(running.stdout.read(), b"denied\n")
+        self.assertEqual(Path(target).read_text(), "old\n")
+        try:
+            retry = cage(wider)
+        except procage.CapabilityGapError as gap:
+            # Where the target only approximates the literal grant, the gap
+            # names the option that accepts it.
+            self.assertTrue(any('allow=["fs-literal"]' in g["accept"] for g in gap.gaps), gap.gaps)
+            retry = cage(wider, allow=["fs-literal"])
+        again = sh(retry, f"echo x > '{target}'", cwd=self.ws)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(Path(target).read_text(), "x\n")
+        self.assertEqual(json.loads(self.policy.to_json()), json.loads(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).to_json()))
+
+    def test_a_protect_rule_suggestion_weakens(self) -> None:
+        locked = f"{self.ws}/locked"
+        p = with_rule(self.policy, {"access": "protect", "target": {"subpath": locked}})
+        s = procage.suggest(p, {"kind": "write", "target": f"{locked}/f", "denied_by": "protect"})
+        self.assertIsNotNone(s)
+        self.assertTrue(s.weakens)
+        self.assertIn(locked, str(s))
+
+    def test_the_secrets_class_has_no_suggestion(self) -> None:
+        v = {"kind": "read", "target": f"{Path.home()}/.ssh/id_ed25519", "denied_by": "hard-deny:secrets"}
+        self.assertIsNone(procage.suggest(self.policy, v))
+        with self.assertRaises(ValueError):
+            procage.suggest(self.policy, {"kind": "read"})
+
+
+class Explain(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = workspace()
+        Path(self.ws, "locked").mkdir()
+        Path(self.ws, "locked", "f").write_text("x")
+        self.locked = f"{self.ws}/locked"
+
+    def test_a_protected_path_is_explained_denied_and_the_kernel_agrees(self) -> None:
+        p = with_rule(
+            procage.Policy.preset("agent_workspace", 4, workspace=self.ws),
+            {"access": "protect", "target": {"subpath": self.locked}},
+        )
+        if tier() == "T2":
+            # Protect inside a writable tree is a gap on T2.
+            with self.assertRaises(procage.CapabilityGapError):
+                cage(p)
+            return
+        c = cage(p)
+        answer = c.explain("write", f"{self.locked}/f")
+        self.assertEqual(answer["decision"], "denied", answer)
+        self.assertEqual(answer["by"]["kind"], "rule", answer)
+        self.assertEqual(answer["by"]["rule"]["access"], "protect", answer)
+        done = sh(c, f"echo y >> '{self.locked}/f'", cwd=self.ws)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(Path(self.locked, "f").read_text(), "x")
+        self.assertEqual(c.explain("write", f"{self.ws}/free")["decision"], "allowed")
+        with self.assertRaises(ValueError):
+            c.explain("delete", self.ws)
+
+    def test_a_diff_lists_the_added_grant_per_target(self) -> None:
+        # Linux keeps the trust-handoff class beside a write grant only as
+        # approximated (T1) or waived (T2), as a Linux cage would need.
+        doc = json.loads(procage.Policy.preset("agent_readonly", 4, workspace=self.ws).to_json())
+        doc["waive"] = ["trust-handoff"]
+        a = procage.Policy.from_json(json.dumps(doc))
+        b = with_rule(a, {"access": "write", "target": {"subpath": f"{self.ws}/out"}})
+        targets = ["macos", "linux-t1", "linux-t2"]
+        d = a.diff(b, targets, accept_spawn_snapshot=True)
+        for t in targets:
+            self.assertTrue(
+                any(
+                    e["target"] == t
+                    and e["direction"] == "loosens"
+                    and e["by"]["kind"] == "rule"
+                    and e["by"]["rule"]["target"] == {"subpath": f"{self.ws}/out"}
+                    for e in d["entries"]
+                ),
+                (t, d),
+            )
+        self.assertEqual(a.diff(a, ["macos"])["entries"], [])
+        with self.assertRaises(ValueError):
+            a.diff(b, ["windows"])
+
+
+class Terminal(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = workspace()
+        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_new_pty())
+
+    def test_the_run_has_a_terminal_of_its_own(self) -> None:
+        script = "tty; read a; stty size; read b; stty size; echo got:$b"
+        r = self.cage.spawn(["/bin/sh", "-c", script], cwd=self.ws)
+        pty = r.pty
+        self.assertIsNotNone(pty)
+        seen = bytearray()
+        ended = threading.Event()
+
+        def reader() -> None:
+            while chunk := pty.read(4096):
+                seen.extend(chunk)
+            ended.set()
+
+        threading.Thread(target=reader, daemon=True).start()
+
+        def until(text: bytes) -> None:
+            deadline = time.monotonic() + 20
+            while text not in seen:
+                self.assertLess(time.monotonic(), deadline, (text, bytes(seen)))
+                time.sleep(0.02)
+
+        until(pty.device.encode())
+        pty.write(b"a\n")
+        until(b"24 80")
+        pty.resize(30, 100)
+        pty.write(b"b\n")
+        until(b"30 100")
+        until(b"got:b")
+        self.assertEqual(r.wait(timeout=20), 0)
+        r.close()
+        self.assertTrue(ended.wait(10), "reading ends with the run")
+        pty.close()
+
+    def test_one_shot_runs_and_pipes_are_refused(self) -> None:
+        with self.assertRaises(procage.UnsupportedError):
+            procage.run(self.cage, ["/usr/bin/true"])
+        with self.assertRaises(ValueError):
+            self.cage.spawn(["/usr/bin/true"], stdout="pipe")
+        with self.assertRaises(procage.PolicyError):
+            procage.Policy.preset("minimal", 4).with_new_pty().with_new_pty()
+
+
+class FreeThreading(unittest.TestCase):
+    def test_a_run_outlives_the_thread_that_started_it(self) -> None:
+        # Linux sends a child the parent-death signal when the thread that
+        # spawned it exits; the binding spawns on a thread that never does.
+        ws = workspace()
+        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws))
+        started: list[procage.Run] = []
+        t = threading.Thread(target=lambda: started.append(c.spawn(["/bin/sh", "-c", "sleep 1; echo alive"])))
+        t.start()
+        t.join()
+        with started[0] as r:
+            out, _ = r.communicate(timeout=30)
+            self.assertEqual((r.returncode, out), (0, b"alive\n"))
+
+    def test_sixteen_threads_share_a_cage(self) -> None:
+        ws = workspace()
+        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws), violations=True)
+        pids: list[int] = []
+        errors: list[BaseException] = []
+        lock = threading.Lock()
+
+        def work() -> None:
+            try:
+                for _ in range(5):
+                    with c.spawn(["/bin/sh", "-c", "echo $$; sleep 0.05"], cwd=ws) as r:
+                        pid = int(r.stdout.readline())
+                        assert r.wait(timeout=30) == 0
+                        stream = r.violation_stream()
+                        list(stream)
+                    with lock:
+                        pids.append(pid)
+            except BaseException as e:  # noqa: BLE001 - reported below
+                errors.append(e)
+
+        threads = [threading.Thread(target=work) for _ in range(16)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(pids), 80)
+        self.assertTrue(all(gone(p) for p in pids))
+        import sysconfig
+
+        if sysconfig.get_config_var("Py_GIL_DISABLED"):
+            self.assertFalse(sys._is_gil_enabled(), "the module re-enabled the interpreter lock")
+
+
 class Example(unittest.TestCase):
     def test_the_shell_tool_runs_a_command(self) -> None:
         example = Path(__file__).resolve().parent.parent / "examples" / "shell_tool.py"
@@ -411,6 +912,21 @@ class Example(unittest.TestCase):
         )
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("caged", out.stdout)
+
+    def test_the_shell_tool_keeps_suggestions_for_the_user(self) -> None:
+        import importlib.util
+
+        path = Path(__file__).resolve().parent.parent / "examples" / "shell_tool.py"
+        spec = importlib.util.spec_from_file_location("shell_tool", path)
+        assert spec and spec.loader
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        ws = workspace()
+        target = os.path.join(workspace(), "out")
+        denied = {"kind": "write", "target": target, "denied_by": "not-granted"}
+        said = example.for_the_user(ws, [denied])
+        self.assertEqual(len(said), 1)
+        self.assertIn(target, said[0])
 
 
 if __name__ == "__main__":

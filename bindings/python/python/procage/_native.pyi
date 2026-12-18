@@ -16,6 +16,8 @@ class AlreadySandboxedError(Error): ...
 class GrantError(Error): ...
 class SpawnError(Error): ...
 
+Target = Literal["macos", "linux-t1", "linux-t2"]
+
 class Policy:
     @staticmethod
     def preset(
@@ -33,6 +35,28 @@ class Policy:
         """The approximations the policy accepts, by construct name (presets
         v4 accept ``"grant-tmpdir"``); a `Cage` also accepts what its
         options name."""
+    @property
+    def new_pty(self) -> bool:
+        """Whether the policy's runs get a terminal of their own."""
+    def with_proxy(self, hosts: list[str]) -> Policy:
+        """This policy with its network through the run's proxy to `hosts`
+        only (`crates.io`, `*.npmjs.org`, `host:port`, addresses and
+        ranges). Only a policy whose network is off takes it; any other
+        network raises `PolicyError` naming it."""
+    def with_new_pty(self) -> Policy:
+        """This policy with a terminal of the run's own (`Run.pty`); only a
+        policy without a terminal takes it."""
+    def diff(
+        self,
+        other: Policy,
+        targets: list[Target] | None = None,
+        *,
+        accept_spawn_snapshot: bool = False,
+        allow: list[str] = ...,
+    ) -> Any:
+        """What `other`'s plans allow or deny that this policy's do not, on
+        `targets` (this host's by default), lowered as a cage with the same
+        options would lower them: a `procage.Diff`."""
 
 class Cage:
     def __init__(
@@ -43,9 +67,15 @@ class Cage:
         relax: list[str] = ...,
         accept_spawn_snapshot: bool = False,
         allow: list[str] = ...,
+        policy_in_receipt: bool = False,
     ) -> None: ...
     @property
     def relaxed(self) -> list[str]: ...
+    @property
+    def new_pty(self) -> bool: ...
+    def explain_json(
+        self, op: str, path: str, grants: dict[str, str] | None = None
+    ) -> str: ...
     def spawn(
         self,
         args: list[str],
@@ -53,9 +83,9 @@ class Cage:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
         grants: dict[str, str] | None = None,
-        stdin: str = "null",
-        stdout: str = "pipe",
-        stderr: str = "pipe",
+        stdin: str | None = None,
+        stdout: str | None = None,
+        stderr: str | None = None,
     ) -> Run: ...
 
 class Run:
@@ -67,6 +97,35 @@ class Run:
     def communicate(
         self, input: bytes | None = None, timeout: float | None = None
     ) -> tuple[bytes | None, bytes | None]: ...
-    def violations(self) -> list[dict[str, Any]]: ...
+    def take_fd(self, which: Literal["stdin", "stdout", "stderr"]) -> int | None: ...
+    def take_pty(self) -> Pty | None: ...
+    def violation_stream(self) -> ViolationStream: ...
+    def violations_json(self) -> str: ...
     def receipt_json(self) -> str | None: ...
     def close(self) -> None: ...
+
+class ViolationStream:
+    def next(self, timeout: float) -> tuple[str | None, bool]: ...
+    def close(self) -> None: ...
+
+class Pty:
+    @property
+    def device(self) -> pathlib.Path: ...
+    def fileno(self) -> int: ...
+    def resize(self, rows: int, cols: int) -> None: ...
+    def close(self) -> None: ...
+
+class Suggestion:
+    @property
+    def weakens(self) -> bool: ...
+    def apply(self, policy: Policy) -> Policy: ...
+
+def suggest(
+    policy: Policy,
+    kind: str,
+    target: str | None,
+    denied_by: str,
+    pid: int | None = None,
+    process: str | None = None,
+    operation: str | None = None,
+) -> Suggestion | None: ...

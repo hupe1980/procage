@@ -18,7 +18,9 @@ doctest = false
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
-procage = { path = "../../crates/procage" }
+# The egress proxy is part of the binding (`policy.withProxy`).
+procage = { path = "../../crates/procage", features = ["proxy"] }
+procage-bindings = { path = "../common" }
 procage-policy = { workspace = true, features = ["serde"] }
 serde_json.workspace = true
 
