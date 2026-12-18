@@ -44,12 +44,21 @@ It does **not**:
 - filter what a child writes to its new terminal (`Tty::NewPty`): the
   controller side carries the cage's untrusted bytes, escape sequences
   included;
-- support macOS releases other than 26.6.2 with certainty, where the base
-  profiles were measured;
+- keep its base profiles' quiet records exact on macOS releases other than
+  those CI runs (26.6.2 and 27.0.1): the bases were curated on 26.6.2, and a
+  later release can add probes that show up as violation records (on 27.2,
+  base V3 keeps about half of developer tools' records out instead of three
+  quarters). A base never allows more on a new release; a needed entry
+  becomes a new base version;
 - deny the `secrets`, `trust-handoff` and `persistence` paths on Linux where
   a rule reaches them, except through approximations the caller accepts
   (masks taken at spawn on T1; entry-by-entry grants for read-only reach on
   T2, where a write rule reaching them is refused unless waived);
+- stop a program run under `Exec::Never` on macOS from executing itself
+  again, or, on Linux, stop the ELF interpreter from loading a file as a
+  program under `Exec::Program` or under `Exec::Never` without a seccomp
+  supervisor (`Cage::exec`, an enclosing listener); both are approximations
+  the caller accepts by name (`exec-program`, `exec-never`), R-38;
 - hide or protect a path inside a writable tree on Linux tier T2;
 - keep Linux signals within the run below Landlock ABI 6, or stop an IP
   socket the caller hands over from connecting on tier T2 below ABI 4;

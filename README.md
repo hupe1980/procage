@@ -128,7 +128,7 @@ Median overhead of a caged spawn over a plain one (`just bench`):
 | Apple M4 Pro, macOS 26.6.2 | 0.8 ms | `sandbox-exec -p`: 9.3 ms |
 | Linux 7.0 aarch64 (Docker) | T1 1.05 ms, T2 0.35 ms | |
 
-On macOS a new policy costs 11.6 ms once, to compile its profile.
+On macOS a new policy costs 9.3 ms once, to compile its profile.
 Details: [benchmarks](https://hupe1980.github.io/procage/docs/testing/#benchmarks).
 
 ## 🎯 Threat model

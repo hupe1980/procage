@@ -113,7 +113,7 @@ Under a pure deny-everything policy most programs cannot start. A **base profile
 - `Base::V2`: V1 plus what developer tools need. On macOS, measured with Apple's tool shims, Xcode, the Command Line Tools and Homebrew: the developer directories, `xcode-select`'s link, the Xcode license state, Homebrew's code directories (not its `etc` or `var`) and OpenSSL configuration. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig` when it exists: grant it read access. On Linux V2 is the same as V1.
 - `Base::V3` (recommended): V2, with the probes every program makes refused **quietly**: the logging services (`logd`, `diagnosticd`), `dirhelper`, group membership lookups, the dyld DTrace helper's ioctl and `/dev/tty`. V3 allows exactly what V2 allows; it keeps these probes out of [violation records](@/docs/violations.md). On Linux V3 is the same as V2.
 
-Each version is frozen: a loosening needs a new version. The macOS content was measured on macOS 26.6.2. Under `Base::V1`, Xcode shims such as `/usr/bin/git` do not run: use V3 for developer tools.
+Each version is frozen: a loosening needs a new version. The macOS content was measured on macOS 26.6.2 and passes on the 27.0.1 lane. Under `Base::V1`, Xcode shims such as `/usr/bin/git` do not run: use V3 for developer tools.
 
 ## Grants
 
