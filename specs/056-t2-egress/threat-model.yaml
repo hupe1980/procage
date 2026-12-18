@@ -1,0 +1,881 @@
+otmVersion: 0.2.0
+project:
+  id: 056-t2-egress
+  name: Allowlisted egress on Linux tier T2, and loopback networking on Linux
+threatspec:
+  actors:
+  - id: actor.caged-code
+    name: Arbitrary code in the caged child and its descendants (an agent's commands, untrusted packages)
+    trust: untrusted
+  - id: actor.harness
+    name: The caller that builds the policy, runs the proxy, spawns runs and reads receipts
+    trust: trusted
+  dispositions:
+  - disposition: not-applicable
+    reason: 'no authentication surface: the change decides socket calls of the caged child; no credential is held
+      or checked'
+    technique: credential-theft
+  - disposition: no-threat-detected
+    reason: 'checked flow.notifications: the supervisor identifies the calling thread from the kernel''s notification,
+      never from a claim of the child; pid reuse is modelled as threat.stale-notification'
+    technique: identity-spoofing
+  - disposition: not-applicable
+    reason: no message integrity check or signature in this change
+    technique: integrity-check-mistaken-for-authentication
+  - disposition: not-applicable
+    reason: nothing is signed
+    technique: signature-domain-confusion
+  - disposition: no-threat-detected
+    reason: 'checked flow.proxy-traffic: the child''s traffic to the run''s proxy is unchanged from macOS and T1
+      (loopback, content end-to-end TLS); the proxy''s parsing is covered by R-35 and its own record'
+    technique: data-tampering-in-transit
+  - disposition: not-applicable
+    reason: no data is stored by this change
+    technique: data-tampering-at-rest
+  - disposition: not-applicable
+    reason: no persistent store; the supervisor's state lives only for the run
+    technique: durability-failure
+  - disposition: not-applicable
+    reason: no new crate or feature; with and without the proxy feature the lowering decides the same endpoints
+      rule, tested on both
+    technique: unsafe-build-configuration
+  - disposition: not-applicable
+    reason: 'no new dependency: the supervisor uses libc and procage''s own sys module'
+    technique: dependency-compromise
+  - disposition: not-applicable
+    reason: single caller; separation between runs of one caller is modelled as threat.other-loopback-endpoint
+    technique: cross-tenant-leak
+  - disposition: not-applicable
+    reason: no persistent configuration; the policy is the caller's input and its lowering is covered by threat.report-disagrees
+    technique: privilege-escalation-via-config
+  - disposition: no-threat-detected
+    reason: 'checked component.reports: a violation names the refused address and port, which the child itself chose;
+      the receipt gains only the mechanism name'
+    technique: sensitive-data-exposure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: prompt-injection-direct
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: prompt-injection-indirect
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: sensitive-information-disclosure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: excessive-agency
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: model-supply-chain
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: training-data-poisoning
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: unbounded-consumption
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: misinformation
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: hidden-context-exposure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: vector-embedding-weakness
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: improper-output-handling
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: model-extraction
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: goal-hijack
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: tool-misuse
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: identity-privilege-abuse
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: agentic-supply-chain
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: unexpected-code-execution
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: memory-context-poisoning
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: insecure-inter-agent-communication
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: cascading-failure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: human-agent-trust-exploitation
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: rogue-agent
+  exclusions:
+  - entity: Network mechanism (receipt)
+    reason: a field of the receipt, modelled as asset.reports
+  - entity: Supervised network
+    reason: 'a network mode, not data: modelled as asset.egress-boundary enforced by component.net-supervisor'
+  extends: null
+  generated: '2026-12-18T18:15:46Z'
+  profiles:
+  - stride
+  - llm
+  - agent
+  sources:
+  - path: spec.md
+    sections:
+      Assumptions: 438f1603cc6dadfc
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-12-18: 94221b469a318efa
+      Context: 13973077d4db8b18
+      'Feature Specification: Allowlisted egress on Linux tier T2, and loopback networking on Linux': 8c4014b8eed6b3ca
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: c050dd2f81c98162
+      Requirements › Key Entities: 0d7f55845969260a
+      Success Criteria: e3b0c44298fc1c14
+      Success Criteria › Measurable Outcomes: e5a1db8dd474b470
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: 934d448e040c7c90
+      'User Scenarios & Testing › User Story 1 - A proxy-only agent on stock Ubuntu and in Docker (Priority: P1)': 93873d7b341f72ab
+      'User Scenarios & Testing › User Story 2 - The check cannot be raced (Priority: P1)': 89783ae67646004b
+      'User Scenarios & Testing › User Story 3 - Loopback networking on Linux (Priority: P2)': 41fac3127230fe85
+      'User Scenarios & Testing › User Story 4 - Failure is typed and the record is honest (Priority: P2)': 84a8131f06fe7a08
+    sha256: 274edf2035044061df2c22e90cdc73e3d8329dade6da964899652685be363a6d
+  surfaces:
+  - external-input
+  - authorization
+  - audit-relevant
+  - derived-state
+  - derived-output
+  - network-boundary
+  version: '0.1'
+trustZones:
+- id: tz.cage
+  name: The caged child and its descendants
+  risk:
+    trustRating: 5
+- id: tz.harness
+  name: 'The caller process: lowering, the supervisor, the proxy listeners'
+  risk:
+    trustRating: 90
+- id: tz.kernel
+  name: seccomp, Landlock and the socket layer of the kernel
+  risk:
+    trustRating: 95
+assets:
+- id: asset.egress-boundary
+  name: 'What a run may reach on the network: only its proxy listeners, or loopback at the policy''s ports'
+  risk:
+    availability: 30
+    confidentiality: 90
+    integrity: 85
+  attributes:
+    type: capability
+    source: spec.md#Context
+    classification: confidential
+- id: asset.harness
+  name: The caller process that hosts the supervisor and the proxy
+  risk:
+    availability: 60
+    confidentiality: 60
+    integrity: 80
+  attributes:
+    type: capability
+    source: spec.md#FR-007
+    classification: internal
+- id: asset.reports
+  name: The truth of the lowering table, gaps, violations and receipts about the network
+  risk:
+    availability: 20
+    confidentiality: 10
+    integrity: 80
+  attributes:
+    type: log
+    source: spec.md#FR-009
+    classification: internal
+components:
+- id: component.lowering
+  name: Linux lowering of Network::Proxy and Network::Loopback and its gaps
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-009
+- id: component.net-supervisor
+  name: The run's notification supervisor in the parent, extended to decide and perform connect, bind and listen
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#Clarifications
+- id: component.proxy-listeners
+  name: The run's proxy listeners on host loopback (T2)
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-001
+- id: component.reports
+  name: Lowering table, receipt, violations and bindings
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-009
+- id: component.socket-filter
+  name: 'The run''s seccomp filter: socket kinds by register, Fast Open by flag, connect, bind and listen trapped
+    to the supervisor'
+  type: library
+  parent:
+    trustZone: tz.kernel
+  attributes:
+    source: spec.md#FR-004
+dataflows:
+- id: flow.notifications
+  name: Trapped calls reach the supervisor; it reads the address from the child's memory and takes the socket
+  source: component.socket-filter
+  destination: component.net-supervisor
+  assets:
+  - asset.egress-boundary
+  attributes:
+    crosses:
+    - tz.kernel
+    - tz.harness
+- id: flow.performed-calls
+  name: The supervisor performs the decided call on the duplicate and answers the child
+  source: component.net-supervisor
+  destination: tz.kernel
+  assets:
+  - asset.egress-boundary
+  attributes:
+    crosses:
+    - tz.harness
+    - tz.kernel
+- id: flow.proxy-traffic
+  name: The child's connections to the run's proxy listeners
+  source: actor.caged-code
+  destination: component.proxy-listeners
+  assets:
+  - asset.egress-boundary
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.harness
+- id: flow.socket-calls
+  name: Processes of the run call socket, connect, bind, listen, sendto and sendmsg
+  source: actor.caged-code
+  destination: component.socket-filter
+  assets:
+  - asset.egress-boundary
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.kernel
+threats:
+- id: threat.descriptor-swap
+  name: Caged code puts an IP socket at the descriptor number of a Unix socket call in flight, so a call the supervisor
+    left to the kernel connects, binds or listens the IP socket
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-367
+  risk:
+    impact: 90
+    likelihood: 60
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.notifications
+    - component.net-supervisor
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.hostile-sockaddr
+  name: A malformed, short or oversized address, or an unreadable pointer, makes the supervisor panic, read out
+    of bounds or misparse the address
+  categories:
+  - Tampering
+  cwes:
+  - CWE-20
+  risk:
+    impact: 60
+    likelihood: 50
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.harness
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    profile: stride
+    severity: medium
+    technique: injection
+- id: threat.inbound-route
+  name: 'Caged code opens an inbound route: binds 0.0.0.0 or ::, or listens on an unbound socket which the kernel
+    binds to every address, and serves data to a remote peer'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-863
+  risk:
+    impact: 85
+    likelihood: 60
+  attributes:
+    source: spec.md#FR-005
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    - flow.performed-calls
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.listener-port-reused
+  name: The run's proxy listener closes while the child lives and another local process binds its port, so the allowed
+    endpoint reaches a foreign service
+  categories:
+  - Tampering
+  cwes:
+  - CWE-672
+  risk:
+    impact: 70
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-001
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.proxy-listeners
+    - component.net-supervisor
+    profile: stride
+    severity: medium
+    technique: stale-derived-state
+- id: threat.other-loopback-endpoint
+  name: A proxy-only child reaches another loopback port, another run's proxy listener, or a non-loopback host through
+    an IPv4-mapped or unusual address spelling the decision reads differently from the kernel
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-863
+  risk:
+    impact: 80
+    likelihood: 60
+  attributes:
+    source: spec.md#US1
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.privilege-by-proxy
+  name: A call the supervisor performs succeeds with the parent's privileges where the child's own would fail (a
+    privileged port bound by a parent running as root)
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-269
+  risk:
+    impact: 60
+    likelihood: 40
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.performed-calls
+    profile: stride
+    severity: medium
+    technique: broken-access-control
+- id: threat.refusal-unrecorded
+  name: A refused network call of a run that reports violations is not recorded, or recorded without its target,
+    so the caller cannot see an exfiltration attempt
+  categories:
+  - Repudiation
+  cwes:
+  - CWE-778
+  risk:
+    impact: 40
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-008
+    assets:
+    - asset.reports
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    profile: stride
+    severity: low
+    technique: missing-audit-trail
+- id: threat.report-disagrees
+  name: The lowering table, the README, the receipt or the gap messages state a network mechanism or support that
+    the kernel does not enforce on that tier and ABI
+  categories:
+  - Tampering
+  cwes:
+  - CWE-1059
+  risk:
+    impact: 70
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-009
+    assets:
+    - asset.reports
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.reports
+    - component.lowering
+    profile: stride
+    severity: medium
+    technique: output-integrity
+- id: threat.sockaddr-race
+  name: Caged code rewrites the socket address in its memory between the supervisor's check and the connect, bind
+    or sendto the kernel then performs, and reaches a forbidden host
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-367
+  risk:
+    impact: 90
+    likelihood: 80
+  attributes:
+    source: spec.md#Context
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.notifications
+    - component.net-supervisor
+    profile: stride
+    severity: critical
+    technique: broken-access-control
+- id: threat.stale-notification
+  name: The calling thread exits or the call is withdrawn and the id or pid is reused, so the supervisor reads another
+    process's memory or performs a call for a call that no longer waits
+  categories:
+  - Tampering
+  cwes:
+  - CWE-362
+  risk:
+    impact: 60
+    likelihood: 30
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.egress-boundary
+    - asset.harness
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.notifications
+    profile: stride
+    severity: low
+    technique: injection
+- id: threat.supervisor-flood
+  name: Caged code floods blocking connects or calls to a full backlog so the supervisor stops answering the run's
+    other calls, or exhausts the caller's threads
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-400
+  risk:
+    impact: 40
+    likelihood: 50
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.harness
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    profile: stride
+    severity: medium
+    technique: resource-exhaustion
+- id: threat.supervisor-unavailable
+  name: Where no supervisor can run (an outer notification listener, Yama forbidding descriptor access, Cage::exec)
+    the run proceeds with weaker enforcement or none
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-636
+  risk:
+    impact: 90
+    likelihood: 50
+  attributes:
+    source: spec.md#FR-007
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    - component.lowering
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.unmediated-socket-kind
+  name: 'Caged code reaches the network by a route the supervisor never sees: UDP or another datagram socket, a
+    ping, raw or packet socket, SCTP, MPTCP, a Fast Open send, or io_uring'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-863
+  risk:
+    impact: 90
+    likelihood: 80
+  attributes:
+    source: spec.md#US1
+    assets:
+    - asset.egress-boundary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.socket-filter
+    - flow.socket-calls
+    profile: stride
+    severity: critical
+    technique: broken-access-control
+mitigations:
+- id: mitigation.bounded-workers
+  name: Blocking connects run off the answering loop on a bounded number of workers per run; past the bound a call
+    waits, never passes unchecked
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.supervisor-flood
+    status: required
+    kind: preventive
+    requirements:
+    - SR-009
+    touchpoints:
+    - component.net-supervisor
+- id: mitigation.endpoint-rules
+  name: 'One canonical endpoint decision: IPv4-mapped addresses as IPv4; Proxy allows connect to the run''s listeners
+    or the policy''s proxy ports on loopback only and refuses every IP bind and listen; Loopback allows loopback
+    addresses at allowed unprivileged ports and listen only on sockets bound there'
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.inbound-route
+    - threat.other-loopback-endpoint
+    - threat.privilege-by-proxy
+    status: required
+    kind: preventive
+    requirements:
+    - SR-004
+    - SR-005
+    touchpoints:
+    - component.net-supervisor
+    - component.lowering
+- id: mitigation.kernel-checked-reports
+  name: The lowering table test, R-36 canaries on T2 lanes (stock Ubuntu and Docker) and loopback canaries on T1
+    and T2 back every statement; the receipt names the mechanism used
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.report-disagrees
+    status: required
+    kind: detective
+    requirements:
+    - SR-010
+    touchpoints:
+    - component.reports
+    - component.lowering
+- id: mitigation.landlock-net-backstop
+  name: Unix connect and bind are left to the kernel only where the child's Landlock domain handles TCP connect
+    and bind with no rule (ABI 4+), so a swapped-in IP socket fails; listen is always performed by the supervisor;
+    below ABI 4 with Unix sockets the cage is a typed gap
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.descriptor-swap
+    - threat.inbound-route
+    status: required
+    kind: preventive
+    requirements:
+    - SR-002
+    touchpoints:
+    - component.lowering
+    - component.net-supervisor
+- id: mitigation.listener-held-for-run
+  name: The parent holds each proxy listener open until the run's last process has exited, so its port cannot be
+    bound by anyone else while the child may connect
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.listener-port-reused
+    status: required
+    kind: preventive
+    requirements:
+    - SR-007
+    touchpoints:
+    - component.proxy-listeners
+- id: mitigation.no-supervisor-is-a-gap
+  name: The spawn confirms the listener and descriptor access before the program's first instruction, else fails
+    with a typed gap naming the cause; no approximation exists
+  riskReduction: 95
+  attributes:
+    threats:
+    - threat.supervisor-unavailable
+    status: required
+    kind: preventive
+    requirements:
+    - SR-006
+    touchpoints:
+    - component.net-supervisor
+    - component.lowering
+- id: mitigation.perform-on-duplicate
+  name: The supervisor duplicates the child's socket with pidfd_getfd, checks family, type and protocol on the duplicate,
+    reads the address once into its own memory and performs connect, bind or listen itself on the duplicate with
+    that copy; never CONTINUE for an IP call
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.sockaddr-race
+    - threat.descriptor-swap
+    status: required
+    kind: preventive
+    requirements:
+    - SR-001
+    touchpoints:
+    - component.net-supervisor
+- id: mitigation.refusals-recorded
+  name: Every refusal of the supervisor is a violation with operation, address and port when the run reports violations
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.refusal-unrecorded
+    status: required
+    kind: detective
+    requirements:
+    - SR-011
+    touchpoints:
+    - component.net-supervisor
+- id: mitigation.socket-kind-filter
+  name: The filter allows only TCP stream sockets for AF_INET and AF_INET6 (protocol 0 or IPPROTO_TCP) and AF_UNIX
+    where named, and refuses MSG_FASTOPEN on sendto, sendmsg and sendmmsg by flag; io_uring stays hard-denied
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.unmediated-socket-kind
+    status: required
+    kind: preventive
+    requirements:
+    - SR-003
+    touchpoints:
+    - component.socket-filter
+- id: mitigation.validated-notification
+  name: The address is read with a bounded length into a fixed buffer, parsed without panics (fuzzed), and the notification
+    is confirmed valid after the read and before any call is performed
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.stale-notification
+    - threat.hostile-sockaddr
+    status: required
+    kind: preventive
+    requirements:
+    - SR-008
+    touchpoints:
+    - component.net-supervisor
+requirements:
+- id: SR-001
+  statement: Every allowed IP connect, bind and listen of a supervised run MUST be performed by the supervisor on
+    a duplicate of the child's socket with the supervisor's own copy of the arguments; the kernel MUST NOT re-read
+    an IP call's arguments from the child after the decision.
+  priority: P1
+  mitigations:
+  - mitigation.perform-on-duplicate
+  acceptance:
+  - given: T2 with Network::Proxy and a sibling thread flipping the address between the run's listener and a forbidden
+      host
+    then: no socket is ever connected to the forbidden host
+    when: the child connects 100 000 times
+  - given: a non-blocking socket
+    then: it gets EINPROGRESS and the connection completes
+    when: the child connects to the run's listener
+  tasks: []
+- id: SR-002
+  statement: A Unix socket's connect or bind MAY be left to the kernel only where the child's Landlock domain refuses
+    every TCP connect and bind of its own (ABI 4+); listen MUST always be performed by the supervisor; below ABI
+    4 a supervised network with Unix sockets MUST be a typed gap.
+  priority: P1
+  mitigations:
+  - mitigation.landlock-net-backstop
+  acceptance:
+  - given: a supervised network with Unix sockets on ABI 4+ and a sibling thread swapping an unbound and a bound
+      TCP socket onto a Unix socket's descriptor
+    then: no TCP socket is connected, bound or listening outside the policy
+    when: connect, bind and listen are called 100 000 times each
+  - given: Landlock ABI below 4 and Unix sockets with Network::Proxy on T2
+    then: it fails with a gap naming the kernel requirement
+    when: the cage is created
+  tasks: []
+- id: SR-003
+  statement: Under a supervised network the run MUST be able to create only TCP stream sockets for AF_INET and AF_INET6
+    (and AF_UNIX where named), and every Fast Open send MUST be refused.
+  priority: P1
+  mitigations:
+  - mitigation.socket-kind-filter
+  acceptance:
+  - given: T2 with Network::Proxy
+    then: each fails with EPERM
+    when: the child creates UDP, ping, raw, packet, SCTP and MPTCP sockets and sends with MSG_FASTOPEN on sendto
+      and sendmsg
+  tasks: []
+- id: SR-004
+  statement: Under Network::Proxy a child MUST connect only to the run's own proxy listeners (or, without a proxy
+    of procage's, the policy's proxy ports on loopback) and MUST NOT bind or listen on an IP socket.
+  priority: P1
+  mitigations:
+  - mitigation.endpoint-rules
+  acceptance:
+  - given: T2 with Network::Proxy and the cage's proxy
+    then: each fails and an allowed fetch through the run's listener succeeds
+    when: the child connects directly over IPv4, IPv6 and an IPv4-mapped address, sends a DNS query, connects to
+      another loopback port and to another run's listener
+  - given: the same cage
+    then: both are refused
+    when: the child binds an IP socket or listens on an unbound one
+  tasks: []
+- id: SR-005
+  statement: Under Network::Loopback on T1 and T2 a child MUST connect only to loopback addresses at the policy's
+    ports, bind only there at unprivileged ports, and listen only on sockets bound there.
+  priority: P1
+  mitigations:
+  - mitigation.endpoint-rules
+  acceptance:
+  - given: Network::Loopback with ports 5432 and 8080
+    then: the first succeeds and the second is refused
+    when: the child connects to 127.0.0.1:5432 and 127.0.0.1:6379
+  - given: Network::Loopback(Ports::Any)
+    then: each is refused, while bind, listen and accept on 127.0.0.1 and ::1 succeed
+    when: the child binds 0.0.0.0, ::, or a privileged loopback port, or connects to a non-loopback address
+  tasks: []
+- id: SR-006
+  statement: Where the supervisor cannot be installed or cannot take the child's descriptors, the spawn MUST fail
+    with a typed gap naming the cause before the program's first instruction, with no weaker enforcement in its
+    place.
+  priority: P1
+  mitigations:
+  - mitigation.no-supervisor-is-a-gap
+  acceptance:
+  - given: a simulated outer notification listener
+    then: it fails with the gap and the program never runs
+    when: a run with a supervised network is spawned
+  - given: Cage::exec with Network::Proxy on T2
+    then: it fails before the cage is applied
+    when: it is called
+  tasks: []
+- id: SR-007
+  statement: The parent MUST hold each proxy listener of a run open until the run's last process has exited.
+  priority: P2
+  mitigations:
+  - mitigation.listener-held-for-run
+  acceptance:
+  - given: a run whose proxy serving has ended while the child lives
+    then: the bind fails and the child's connect is not served by it
+    when: another local process tries to bind the listener's port
+  tasks: []
+- id: SR-008
+  statement: The supervisor MUST read at most the size of a socket address into a fixed buffer, MUST NOT panic on
+    any input, and MUST confirm the notification is still valid after the read and before performing any call.
+  priority: P1
+  mitigations:
+  - mitigation.validated-notification
+  acceptance:
+  - given: arbitrary bytes and lengths as a socket address
+    then: it returns an address or a typed error and never panics
+    when: the parser runs (fuzz target)
+  - given: a child thread that exits while its connect is pending
+    then: no call is performed for it and the run's other calls proceed
+    when: the supervisor answers
+  tasks: []
+- id: SR-009
+  statement: A blocking connect MUST NOT delay the supervisor's answer to any other call of the run, and concurrent
+    performed calls MUST be bounded per run; past the bound a call waits.
+  priority: P2
+  mitigations:
+  - mitigation.bounded-workers
+  acceptance:
+  - given: a child holding 256 blocking connects to a full-backlog loopback listener
+    then: it is answered without waiting for the others
+    when: another thread connects to the run's proxy
+  tasks: []
+- id: SR-010
+  statement: The lowering table, the Network docs, the README tier matrix and R-36 MUST state the new support and
+    mechanism per tier and ABI, the receipt's Linux entry MUST name the network mechanism, and each statement MUST
+    be backed by a caged test on a T2 lane, including one in a container under Docker's default seccomp profile.
+  priority: P1
+  mitigations:
+  - mitigation.kernel-checked-reports
+  acceptance:
+  - given: the lowering table
+    then: net-proxy and net-loopback match their outcomes
+    when: the table test compares it with the lowering on every target and ABI
+  - given: a supervised run
+    then: the network mechanism is supervisor and enforced_as_written is true
+    when: its receipt is read
+  tasks: []
+- id: SR-011
+  statement: Every network call the supervisor refuses MUST be recorded as a violation with its operation, address
+    and port when the run reports violations.
+  priority: P2
+  mitigations:
+  - mitigation.refusals-recorded
+  acceptance:
+  - given: T2 with Network::Proxy and violation reporting
+    then: the violation names connect and 203.0.113.7:443
+    when: the child connects to 203.0.113.7:443
+  tasks: []
+verification: []
+decisions: []
