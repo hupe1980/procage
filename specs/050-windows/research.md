@@ -257,3 +257,32 @@ pipe paths (KF-W9). Otherwise the class is a gap.
 - `flatbuffers` (Google, Apache-2.0) for the builder. It is gated to
   `cfg(windows)`, `default-features = false` where the builder allows.
 - Both go through `cargo-deny`. No other new dependency.
+
+## R11. Addendum 2026-12-18: the field after MXC's release
+
+Recorded while this record waits for its trigger; it changes no decision
+above, and adds one check before implementation.
+
+- **[source]** Microsoft Execution Containers (MXC) reached general
+  availability on 2026-10-07 as an open-source project with Rust, .NET and
+  Node SDKs. Within five weeks, three agent products adopted it as their
+  Windows sandbox (an opt-in backend in one, a configuration value in
+  another, the default in a third). This confirms the mechanism R1 chose.
+- **[source, conflicting]** Microsoft's announcement describes process
+  containers as AppContainer-based. A third-party provider of MXC hosts
+  reports instead that process containers need the native process security
+  environment on builds 26100.9278 / 26200.9278 or later, that newer MXC
+  releases have no AppContainer fallback, and that stock Azure Windows 11
+  images carry the feature but leave it disabled by feature keys; a Windows
+  Server preview build lacked it.
+- **Check added before implementation**: the `windows-11-arm` lane's probe
+  (SR-013) must report the feature **enabled**, not only present, on the
+  runner image of the day; if it is present but disabled, the record states
+  which feature state the backend needs, and enforcement is claimed only on
+  hosts where the probe passes. A hosted runner that cannot enable it
+  leaves the backend unclaimed (principle III), whatever a consumer asks.
+- **Dependencies, reconsidered**: the Rust `mxc-sdk` wraps the same
+  interface behind its own policy schema and process launcher. procage
+  applies the security environment itself, from its own IR, with no code in
+  the child; taking the SDK would add a second policy model and its
+  dependency tree for no capability procage lacks. Not taken; R10 stands.
