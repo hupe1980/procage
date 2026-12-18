@@ -1,8 +1,7 @@
 # Research: allowlisted egress on Linux T2, and loopback on Linux
 
 Written 2026-12-18 against procage 0.8.0. Statements about the kernel cite
-its documentation; everything else is marked **to be measured** and is
-measured before the plan is accepted, on the CI lanes named below.
+its documentation; everything else was marked to be measured and is recorded in R9.
 
 ## R1. Why the kernel cannot run the decided call
 
@@ -48,7 +47,7 @@ The family, type and protocol are read from the duplicate
 the object acted on, whatever the child does to its descriptor table
 meanwhile. The socket's owner is set at `socket()` time by the child.
 
-**To be measured**: (a) result codes of the parent's connect for blocking
+**Measured in R9** (all but (b) and (d)): (a) result codes of the parent's connect for blocking
 and non-blocking sockets, refused ports and a full backlog on loopback;
 (b) `EINTR` behaviour of an interrupted blocking connect, with and without
 killable waiting; (c) median added latency per connect (target ≤ 100 µs) and
@@ -68,7 +67,7 @@ bind is refused by the kernel. Landlock's port hooks do not see Fast Open,
 which the filter refuses by flag; they do not see `listen`'s implicit bind,
 which is why `listen` is always performed by the supervisor.
 
-**To be measured**: a canary that swaps an unbound and a bound TCP socket
+**Measured in R9**: a canary that swaps an unbound and a bound TCP socket
 onto a Unix socket's descriptor during `connect`, `bind` and `listen`, 100 000
 iterations, on ABI 4+ kernels.
 
@@ -86,12 +85,12 @@ documentation), `IPPROTO_SCTP` (its `connectx` takes addresses through
 
 ## R6. Containers and Yama
 
-- Docker's default seccomp profile allows `seccomp`; `pidfd_getfd`,
-  `pidfd_open` and `pidfd_send_signal` were added to it in 2020. **To be
-  measured** on a Docker lane with the current engine.
+- Docker's default seccomp profile allows `seccomp`, `pidfd_open` and
+  `pidfd_send_signal`; `pidfd_getfd` only with `CAP_SYS_PTRACE` (measured,
+  R9).
 - Yama (`ptrace_scope`, kernel Yama documentation): 0 and 1 allow a parent
   to attach to its descendant; 2 needs `CAP_SYS_PTRACE`; 3 forbids attach.
-  **To be measured**: Ubuntu 24.04 and 26.04 default to 1.
+  Ubuntu 24.04 and 26.04 default to 1 (R9).
 - Runtimes that install their own notification listener (system-call
   interception in some container managers): a gap (`EBUSY`), **to be
   measured** where a lane exists.
@@ -117,3 +116,44 @@ address flip, descriptor swap (R4). Loopback on T1 and T2: bind/listen/
 accept on `127.0.0.1` and `::1`, a host service on loopback, refusals for
 `0.0.0.0`, `::`, non-loopback addresses, privileged ports and UDP.
 Supervisor failure: simulated outer listener; a non-dumpable child.
+
+## R9. Measured (2026-12-18)
+
+Docker Desktop on Apple silicon, Linux 7.0.14-linuxkit (aarch64, Landlock
+ABI 8), the containers of `just linux` (T2), `just linux-egress` (T2 with
+`CAP_SYS_PTRACE`) and `just linux-t1` (T1), user `nobody`.
+
+- **Docker's default seccomp profile refuses `pidfd_getfd`** with `EPERM`
+  unless the container has `CAP_SYS_PTRACE` (the profile lists it with
+  `kcmp` and `process_madvise` under that capability); `pidfd_open` and
+  `process_vm_readv` are allowed. With
+  `--cap-add SYS_PTRACE` (no effective capability for a non-root user)
+  every canary passes. Decision: the cage probes `pidfd_getfd` on the
+  parent itself when it is made, and a refusal is a gap naming the remedy;
+  the CI container job runs both profiles (R-36 asserts the gap under the
+  default one). containerd's default profile has the same source.
+- **Yama**: absent in Docker Desktop's kernel; Ubuntu 24.04 and 26.04 ship
+  `ptrace_scope` 1 (the CI runners: parent to descendant allowed).
+- **Thread lookups**: `pidfd_open` of a thread that does not lead its group
+  fails with `ENOENT` on Linux 7.0 (`EINVAL` before 6.9); the supervisor
+  then opens the group leader named in `/proc/<tid>/status`.
+- **Result codes**: blocking connect to a listening loopback port `0`;
+  non-blocking `EINPROGRESS`; malformed calls answered as the kernel does
+  (`AF_UNSPEC` connect `0`, IPv6 address on an IPv4 socket `EAFNOSUPPORT`,
+  8-byte and 129-byte lengths `EINVAL`, unreadable address `EFAULT`,
+  `/dev/null` `ENOTSOCK`, closed number `EBADF`).
+- **Races** (20,000 and 100,000 iterations per run, T1 and T2): address
+  flip — about 30 % of connects reached the allowed port, the rest `EPERM`,
+  0 reached the forbidden one; descriptor swap with Unix sockets (T1, the
+  spawn snapshot below ABI 9) — 0 reached the forbidden port, and about
+  6 % of the calls were TCP calls the kernel carried out after `CONTINUE`
+  and Landlock refused (`EACCES`): the backstop is what closes that race.
+- **Worker pool**: with 256 connects blocked on a full backlog, a connect
+  to a listening port was answered in 0–4 ms; the run ended with the
+  others pending.
+- **Latency** (`PROCAGE_MEASURE=1`, medians): a loopback connect 8 µs
+  unsupervised, 72 µs supervised (+64 µs; target ≤ 100 µs); a spawn of
+  `/bin/true` +144 µs on T1 and +102 µs on T2 (target ≤ 0.5 ms).
+- **Not measured**: `EINTR` of a blocking connect interrupted by a signal
+  (killable waiting, 5.19, is used where offered); peer credentials of a
+  Unix listener the parent listened on (the parent's, per `unix(7)`).

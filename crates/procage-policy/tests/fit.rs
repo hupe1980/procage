@@ -152,7 +152,15 @@ fn only_the_rule_the_gap_names_is_left_out() {
 fn loopback_becomes_no_network_when_named() {
     let mut p = Policy::default();
     p.net = Network::Loopback(Ports::Any);
-    let g = gaps(&p, t2(8));
+    // Linux lowers loopback exactly; the backend reports this gap where no
+    // supervisor can run (an enclosing seccomp listener).
+    assert!(lower(&p, t2(8), &options()).is_ok());
+    let g = vec![CapabilityGap {
+        construct: Construct::NetLoopback,
+        target: t2(8),
+        kind: GapKind::Unsupported,
+        subject: Some("no seccomp listener".into()),
+    }];
     assert!(Relax::new().apply(&mut p.clone(), &g).is_err());
     let relaxed = Relax::new().no_loopback().apply(&mut p, &g).unwrap();
     assert_eq!(relaxed[0].1, Relaxation::NoLoopback);

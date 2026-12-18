@@ -255,11 +255,39 @@ fn linux_keys(policy: &Policy, plan: &LinuxPlan) -> Vec<(Key, Decider)> {
             ),
             match rule.reason {
                 Some(crate::sbpl::DenyReason::HardDeny(c)) => Decider::HardDeny(c),
+                None => seccomp_setting(rule),
                 _ => Decider::Layer,
             },
         ));
     }
     out
+}
+
+/// The setting behind a seccomp rule the policy did not ask for by name:
+/// the network rules, and the socket rule that admits Unix sockets.
+fn seccomp_setting(rule: &crate::linux::SeccompRule) -> Decider {
+    use crate::linux::{AF_UNIX, Condition, Syscall};
+    match (&rule.syscall, &rule.condition) {
+        (Syscall::Socket, Condition::SocketNotTcp { unix: true }) => {
+            Decider::Setting("ipc.unix_sockets")
+        }
+        (Syscall::Socket, Condition::SocketFamilyExcept(families))
+            if families.contains(&AF_UNIX) =>
+        {
+            Decider::Setting("ipc.unix_sockets")
+        }
+        (
+            Syscall::Socket
+            | Syscall::Connect
+            | Syscall::Bind
+            | Syscall::Listen
+            | Syscall::Sendto
+            | Syscall::Sendmsg
+            | Syscall::Sendmmsg,
+            _,
+        ) => Decider::Setting("network"),
+        _ => Decider::Layer,
+    }
 }
 
 /// The ops a key's names stand for.

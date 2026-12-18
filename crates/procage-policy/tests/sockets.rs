@@ -28,8 +28,9 @@ fn linux_plan(p: &Policy, target: Target) -> LinuxPlan {
 }
 
 /// Every setting that leaves the child a Unix connect hands the socket
-/// classes to the backend; with the network off, through the proxy or IP
-/// only, and no Unix sockets, seccomp refuses Unix sockets, so the plan carries none.
+/// classes to the backend; with the network off, through the proxy, IP or
+/// loopback only, and no Unix sockets, seccomp refuses Unix sockets, so the
+/// plan carries none.
 /// A waived class is never carried.
 #[test]
 fn the_backend_gets_the_classes_exactly_when_a_unix_connect_is_possible() {
@@ -37,7 +38,7 @@ fn the_backend_gets_the_classes_exactly_when_a_unix_connect_is_possible() {
         (Network::None, false),
         (Network::All, true),
         (Network::Ip, false),
-        (Network::Loopback(Ports::Any), true),
+        (Network::Loopback(Ports::Any), false),
         (
             Network::Proxy(procage_policy::Allowlist::new(["crates.io"]).unwrap()),
             false,
@@ -63,9 +64,9 @@ fn the_backend_gets_the_classes_exactly_when_a_unix_connect_is_possible() {
                         Ok(Plan::Linux(plan)) => {
                             plan.service_sockets.iter().map(|s| s.class).collect()
                         }
-                        // Loopback is refused on Linux, the proxy on T2, and
-                        // Unix sockets on T2 below ABI 9: no plan, so nothing
-                        // reaches a socket.
+                        // Unix sockets on T2 below ABI 9, and on T1 without
+                        // a network namespace below ABI 6: no plan, so
+                        // nothing reaches a socket.
                         Err(LowerError::Gaps(gaps)) => {
                             let t2 = matches!(target, Target::Linux { tier: Tier::T2, .. });
                             assert!(

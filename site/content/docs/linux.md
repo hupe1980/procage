@@ -65,6 +65,19 @@ let cage = Cage::with_options(&Policy::default(), &CageOptions::default().with_l
 assert_eq!(cage.landlock_abi(), 2);
 ```
 
+## Loopback and proxy-only networking
+
+`Network::Loopback` (both tiers) and `Network::Proxy` on T2 have no network namespace: the run's seccomp supervisor in the parent decides the network instead. The filter traps `connect`, `bind` and `listen`; the supervisor takes a duplicate of the child's socket (`pidfd_getfd`, Linux 5.6), checks on it that it is a TCP stream socket, reads the address once into its own memory, decides, and performs the call itself on the duplicate, returning the kernel's answer (`0`, `EINPROGRESS`, `ECONNREFUSED`, …) as the child's. The kernel never reads the child's arguments again, so a sibling thread can neither change the address after the check nor put another socket at the descriptor. Blocking connects are carried out by a pool of workers per run (at most 512), so one slow connect never delays another call. The filter allows only TCP stream sockets for IPv4 and IPv6 (and Unix sockets where `ipc.unix_sockets` names paths) and refuses Fast Open sends; UDP, raw, packet, SCTP and MPTCP sockets are refused.
+
+| Setting | Connect | Bind | Listen |
+|---|---|---|---|
+| `Proxy` (T2) | the run's own proxy listeners only (fresh loopback ports per run) | refused | refused |
+| `Loopback(ports)` | `127.0.0.0/8` and `::1` at the ports (an IPv4-mapped address counts as its IPv4 address) | loopback at the ports, never `0.0.0.0` or `::`, never a privileged port; port 0 only with `Ports::Any` | only a socket bound there |
+
+Every refusal is `EPERM` and, with violation reporting, a violation naming the operation and the address. A Unix socket's `connect` and `bind` resolve a path in the child's context, so the kernel carries them out; a TCP socket swapped in meanwhile is refused by the child's Landlock domain, which handles TCP with no port rule. The run's proxy keeps serving, and its listeners stay bound, until no process of the run is left, so no other program can take a port the run may connect to. The receipt's `backend.network` says `supervisor`.
+
+The parent needs the right to take the child's descriptors. A stock kernel gives it (Yama `ptrace_scope` 1 lets a parent reach its descendants). Where it is missing, the cage is a capability gap naming the cause, never a weaker sandbox: an enclosing seccomp listener (another sandbox's supervisor), Yama `ptrace_scope` 3, or a seccomp profile that refuses `pidfd_getfd`. **Docker's default profile allows `pidfd_getfd` only with `CAP_SYS_PTRACE`**: run the container with `--cap-add SYS_PTRACE` (for a non-root user this adds no effective capability), or with a profile that allows the call. `Cage::exec` leaves no parent to supervise and is refused. Measured in Docker on Apple silicon (Linux 7.0): a supervised loopback connect costs about 64 µs more at the median than a plain one, and a spawn about 0.1 ms more.
+
 ## Mounts that cannot be moved
 
 On T1 the child mounts after the parent planned the mounts, and another process with write access to the tree could replace a planned path with a symbolic link or rename another directory into its place in between (R-33). procage fixes the object of each protect, hide and pin when the cage is made, and of each cover when the spawn plans it. The child opens every path from `/` without following any link (`openat2` with `RESOLVE_NO_SYMLINKS`), checks the device and inode, and mounts on that descriptor with the mount's flags set before it is attached. Otherwise the spawn fails with `SpawnError::MountMoved`, naming the path and the link, if any. A cover whose file was removed is skipped, as a file created after the spawn is never covered. A protected or hidden object replaced after the cage was made (an editor's atomic save, for example) refuses every later spawn: make a new cage.
@@ -89,7 +102,7 @@ The D-Bus, systemd and container-engine sockets are kept out by the [socket clas
 
 ## What the tests observe
 
-The tests (`tests/spawn_linux.rs`, `tests/escape_linux.rs`) run in containers on tier T1 (seccomp unconfined) and tier T2 (Docker's defaults), with T2 also forced on the T1 host; the [threat model](@/docs/threat-model.md) lists the canaries per escape class. Beyond those:
+The tests (`tests/spawn_linux.rs`, `tests/escape_linux.rs`) run in containers on tier T1 (seccomp unconfined) and tier T2 (Docker's defaults, and with `CAP_SYS_PTRACE` for the supervised network), with T2 also forced on the T1 host; the [threat model](@/docs/threat-model.md) lists the canaries per escape class. Beyond those:
 
 - a denied file access fails with "permission denied" (macOS says "operation not permitted");
 - on T1 a protected subtree is a read-only file system that neither `umount` nor a read-write remount undoes;
@@ -100,7 +113,7 @@ The tests (`tests/spawn_linux.rs`, `tests/escape_linux.rs`) run in containers on
 
 - No PID namespace or private `/proc`: keeping signals within the run needs Landlock ABI 6, and reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets).
 - With `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run.
-- No loopback networking: a gap on both tiers. Proxy-only networking needs T1 and a [proxy of the cage's own](@/docs/proxy.md); it is a gap on T2.
+- Loopback networking is TCP only: UDP sockets are refused. Loopback networking, and proxy-only networking on T2 (which needs a [proxy of the cage's own](@/docs/proxy.md)), need [`pidfd_getfd`](#loopback-and-proxy-only-networking): a gap where the parent may not take the child's descriptors.
 - Protect, and hide inside a writable tree, are gaps on T2; glob rules are gaps on both tiers.
 - Below Landlock ABI 2 no file moves or links between directories (`EXDEV`). From ABI 2 they do within the writable trees and the run's `TMPDIR`; Landlock refuses a move that would give a file a right it lacks, or take it out of a read-only tree.
 - The probe is cached per process, not per boot.

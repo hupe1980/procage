@@ -127,14 +127,19 @@ pub enum Network {
     /// No network at all.
     #[default]
     None,
-    /// Connect to and listen on the loopback interface.
+    /// Connect to and listen on the loopback interface. On Linux (both
+    /// tiers) TCP only, through the run's seccomp supervisor: connect to
+    /// `127.0.0.0/8` and `::1` at the ports, bind there at unprivileged
+    /// ports (port 0 with [`Ports::Any`]), listen only there; UDP sockets
+    /// are refused.
     Loopback(Ports),
     /// Connect only to the run's own proxy, which reaches the hosts the
     /// allowlist names and nothing else. Each run gets the proxy on
     /// loopback listeners of its own (HTTP `CONNECT` and SOCKS5, both
     /// decided by this allowlist), and the proxy variables (`HTTP_PROXY`,
-    /// `HTTPS_PROXY`, `ALL_PROXY`) name them. macOS and Linux tier T1; a
-    /// gap on T2. Needs procage's `proxy` feature (on by default).
+    /// `HTTPS_PROXY`, `ALL_PROXY`) name them. macOS, Linux tier T1 (a
+    /// network namespace) and T2 (the run's seccomp supervisor, which needs
+    /// `pidfd_getfd`). Needs procage's `proxy` feature (on by default).
     ///
     /// A proxy of the caller's own on a fixed loopback port is
     /// [`Network::Loopback`] with the proxy variables set on the command.

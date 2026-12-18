@@ -213,6 +213,20 @@ fn op(spec: &str) -> String {
             std::net::TcpStream::connect(("127.0.0.1", arg.parse::<u16>().unwrap())).map(drop)
         }
         "socket" => std::net::UdpSocket::bind("127.0.0.1:0").map(drop),
+        "connects" => {
+            // `connects:<port>:<n>`: the median time of n connects, in µs.
+            let (port, n) = arg.split_once(':').unwrap();
+            let port: u16 = port.parse().unwrap();
+            let mut times: Vec<u128> = (0..n.parse::<usize>().unwrap())
+                .map(|_| {
+                    let start = Instant::now();
+                    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+                    start.elapsed().as_micros()
+                })
+                .collect();
+            times.sort_unstable();
+            return format!("median={}", times[times.len() / 2]);
+        }
         "umount" => {
             return testing::umount(arg).to_string();
         }
@@ -2378,5 +2392,108 @@ fn reporting_runs_end_from_many_threads() {
         for t in threads {
             t.join().unwrap();
         }
+    }
+}
+
+// ---- The network mechanism ----
+
+/// Whether a supervised network can be served here (see the escape
+/// suite's `net_supervisor`).
+fn supervised_net() -> bool {
+    let mut p = child_policy(base());
+    p.net = Network::Loopback(procage::policy::Ports::Any);
+    Cage::with_options(&p, &options(Tier::T2)).is_ok()
+}
+
+/// The receipt names how the network was confined, per setting and tier.
+#[test]
+fn the_receipt_names_the_network_mechanism() {
+    let mut settings = vec![
+        (Network::None, "filter", "namespace"),
+        (Network::All, "filter", "filter"),
+    ];
+    if supervised_net() {
+        settings.push((
+            Network::Loopback(procage::policy::Ports::Any),
+            "supervisor",
+            "supervisor",
+        ));
+    }
+    for tier in tiers() {
+        for (net, t2, t1) in &settings {
+            let mut p = child_policy(base());
+            p.net = net.clone();
+            // A host with a user bus or an engine would make `All` a
+            // socket-class gap on T2 (their own tests cover them).
+            if *net == Network::All {
+                p.waive.extend([
+                    HardDenyClass::ServiceHandoff,
+                    HardDenyClass::ContainerEngines,
+                ]);
+            }
+            let cage = Cage::with_options(&p, &options(tier)).unwrap();
+            let mut child = cage.spawn(&mut child_command("read:/")).unwrap();
+            child.wait().unwrap();
+            let receipt = child.receipt().unwrap();
+            let want = if tier == Tier::T1 { t1 } else { t2 };
+            match &receipt.backend {
+                procage::ReceiptBackend::Linux { network, .. } => {
+                    assert_eq!(network, want, "{tier} {net:?}")
+                }
+                other => panic!("{other:?}"),
+            }
+            // Nothing about the network was accepted short of the policy
+            // (an old Landlock ABI may approximate other constructs).
+            assert!(
+                receipt
+                    .approximations
+                    .iter()
+                    .all(|a| a.construct != Construct::NetLoopback),
+                "{tier}: {receipt:?}"
+            );
+            if *want == "supervisor" && probe().landlock_abi >= 4 {
+                assert!(receipt.enforced_as_written, "{tier}: {receipt:?}");
+            }
+        }
+    }
+}
+
+/// `PROCAGE_MEASURE=1`: the median added latency of a supervised loopback
+/// connect (10,000) and of a spawn with a supervised network (300), each
+/// against the same without the supervisor. Indicative; never fails on
+/// timing.
+#[test]
+fn measure_the_supervised_network() {
+    if std::env::var_os("PROCAGE_MEASURE").is_none_or(|v| v != "1") || !supervised_net() {
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || for _ in listener.incoming() {});
+    let median = |samples: &mut Vec<u128>| {
+        samples.sort_unstable();
+        samples[samples.len() / 2]
+    };
+    for tier in tiers() {
+        let mut row = Vec::new();
+        for net in [Network::All, Network::Loopback(procage::policy::Ports::Any)] {
+            let mut p = child_policy(base());
+            p.net = net;
+            let cage = Cage::with_options(&p, &options(tier)).unwrap();
+            let connect = run_in(&cage, &format!("connects:{port}:10000"), &SpawnArgs::new());
+            let mut spawns: Vec<u128> = (0..300)
+                .map(|_| {
+                    let start = Instant::now();
+                    let mut c = Command::new("/bin/true");
+                    let _ = cage.output(&mut c).unwrap();
+                    start.elapsed().as_micros()
+                })
+                .collect();
+            row.push(format!("{connect} spawn-median={}", median(&mut spawns)));
+        }
+        println!(
+            "measure {tier}: unsupervised [{}] supervised [{}]",
+            row[0], row[1]
+        );
     }
 }

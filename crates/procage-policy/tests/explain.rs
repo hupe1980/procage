@@ -624,8 +624,23 @@ fn preset_versions_differ_only_in_their_base() {
                 // `build` v2 also allows Unix sockets in the workspace.
                 let sockets = pair[0].ipc.unix_sockets != pair[1].ipc.unix_sockets;
                 for e in &d.entries {
+                    // On Linux the socket rule that admitted no Unix socket
+                    // is the network setting's.
                     let ok = matches!(e.by, Decider::Base(_))
-                        || (sockets && e.by == Decider::Setting("ipc.unix_sockets"));
+                        || (sockets && e.by == Decider::Setting("ipc.unix_sockets"))
+                        || (sockets
+                            && e.by == Decider::Setting("network")
+                            && format!("{:?}", e.ops) == r#"[Other("socket")]"#)
+                        // With Unix sockets the socket classes are reachable
+                        // and checked at spawn.
+                        || (sockets
+                            && matches!(
+                                e.by,
+                                Decider::HardDeny(
+                                    HardDenyClass::ServiceHandoff
+                                        | HardDenyClass::ContainerEngines
+                                )
+                            ));
                     assert!(ok, "{t} {e:?}");
                 }
             }

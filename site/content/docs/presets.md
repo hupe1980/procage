@@ -37,7 +37,7 @@ Every preset also has:
 
 ## On Linux
 
-- `build` is a capability gap on both tiers: Linux cages have no loopback networking. [`Cage::fit`](@/docs/fitting.md) with `Relax::no_loopback()` runs it with no network at all.
+- `build` gets TCP on loopback through the run's [seccomp supervisor](@/docs/linux.md#loopback-and-proxy-only-networking) on both tiers; UDP sockets are refused. Where the supervisor cannot take the child's sockets (Docker's default seccomp profile without `CAP_SYS_PTRACE`) it is a capability gap; [`Cage::fit`](@/docs/fitting.md) with `Relax::no_loopback()` then runs it with no network at all. From version 2 its Unix sockets need Landlock ABI 9 on T2.
 - Presets v4 accept one approximation in the policy, by name: `grant-tmpdir`. The run's private temporary directory (the `tmpdir` grant) is writable, created empty for each run and removed when it ends, and Landlock cannot keep the trust-handoff names out of it; everywhere else the class holds. So `agent_readonly::v4` builds a cage on both tiers without options, and the plan, `explain` and every receipt list the approximation. Versions 1 to 3 accept nothing (`accept_spawn_snapshot()` accepts it for them).
 - The write rules of `agent_workspace` and `build` reach trust-handoff names such as `.git/hooks` and `.bashrc`. Tier T1 makes the existing ones read-only at spawn, an approximation accepted with `LowerOptions::accept_spawn_snapshot()`; tier T2 refuses the policy unless the class is waived.
 - `signals: SelfAndChildren` needs Landlock ABI 6 (Linux 6.12). On older kernels it is a gap; `Relax::signals_same_user()` is the named way out.

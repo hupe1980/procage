@@ -198,6 +198,12 @@ pub enum ReceiptBackend {
         errata: u32,
         /// `/proc/sys/kernel/osrelease`.
         kernel: String,
+        /// What enforces the network policy: `namespace` (a network
+        /// namespace of the run's own, tier T1), `supervisor` (the run's
+        /// seccomp supervisor decides and performs each `connect`, `bind`
+        /// and `listen`: `Network::Loopback`, and `Network::Proxy` on T2) or
+        /// `filter` (seccomp and Landlock alone).
+        network: String,
     },
 }
 

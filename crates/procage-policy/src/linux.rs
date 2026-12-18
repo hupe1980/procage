@@ -18,6 +18,8 @@ use crate::path::AbsPath;
 use crate::policy::{Access, HardDenyClass, Ports};
 use crate::sbpl::DenyReason;
 
+pub mod endpoint;
+
 /// The newest Landlock ABI this crate knows. A higher ABI is treated as this
 /// one: no later right is assumed.
 pub const NEWEST_KNOWN_ABI: u8 = 12;
@@ -247,9 +249,11 @@ macro_rules! syscalls {
 
 syscalls! {
     AddKey => "add_key",
+    Bind => "bind",
     Bpf => "bpf",
     Clone => "clone",
     Clone3 => "clone3",
+    Connect => "connect",
     Execve => "execve",
     Execveat => "execveat",
     Fork => "fork",
@@ -262,6 +266,7 @@ syscalls! {
     Kcmp => "kcmp",
     Keyctl => "keyctl",
     Kill => "kill",
+    Listen => "listen",
     Mount => "mount",
     MoveMount => "move_mount",
     Msgctl => "msgctl",
@@ -286,6 +291,9 @@ syscalls! {
     Semget => "semget",
     Semop => "semop",
     Semtimedop => "semtimedop",
+    Sendmmsg => "sendmmsg",
+    Sendmsg => "sendmsg",
+    Sendto => "sendto",
     Setns => "setns",
     Setpgid => "setpgid",
     Setsid => "setsid",
@@ -354,6 +362,15 @@ pub const CLONE_THREAD: u32 = 0x0001_0000;
 pub const TERMINAL_ACCESS: AccessFs = AccessFs::READ_FILE
     .union(AccessFs::WRITE_FILE)
     .union(AccessFs::IOCTL_DEV);
+/// `SOCK_STREAM`.
+pub const SOCK_STREAM: u32 = 1;
+/// The bits of `socket`'s type argument that name the type (the others are
+/// `SOCK_NONBLOCK` and `SOCK_CLOEXEC`).
+pub const SOCK_TYPE_MASK: u32 = 0xf;
+/// `IPPROTO_TCP`.
+pub const IPPROTO_TCP: u32 = 6;
+/// `MSG_FASTOPEN`: data sent with a TCP Fast Open connect.
+pub const MSG_FASTOPEN: u32 = 0x2000_0000;
 /// `TIOCSTI`.
 pub const TIOCSTI: u64 = 0x5412;
 /// `TIOCLINUX`.
@@ -382,6 +399,21 @@ pub enum Condition {
         /// The index of the flags argument.
         flags_arg: u8,
     },
+    /// `socket` for anything but a TCP stream socket of `AF_INET` or
+    /// `AF_INET6` (type `SOCK_STREAM` with any flags, protocol 0 or
+    /// `IPPROTO_TCP`), or, with `unix`, an `AF_UNIX` socket of any type.
+    SocketNotTcp {
+        /// Whether `AF_UNIX` sockets are allowed.
+        unix: bool,
+    },
+    /// A call whose argument `arg` has any bit of `mask` set (for example
+    /// `MSG_FASTOPEN` in the flags of `sendto`).
+    FlagsAny {
+        /// The index of the argument.
+        arg: u8,
+        /// The bits.
+        mask: u32,
+    },
 }
 
 impl Condition {
@@ -401,6 +433,15 @@ impl Condition {
                 let flags = low(usize::from(*flags_arg)) & (O_TRUNC | O_ACCMODE);
                 flags == O_TRUNC || flags == O_TRUNC | O_ACCMODE
             }
+            Condition::SocketNotTcp { unix } => {
+                let tcp = (low(0) == AF_INET || low(0) == AF_INET6)
+                    && low(1) & SOCK_TYPE_MASK == SOCK_STREAM
+                    && (low(2) == 0 || low(2) == IPPROTO_TCP);
+                !(tcp || (*unix && low(0) == AF_UNIX))
+            }
+            Condition::FlagsAny { arg, mask } => {
+                usize::from(*arg) < 6 && low(usize::from(*arg)) & mask != 0
+            }
         }
     }
 }
@@ -418,7 +459,9 @@ pub enum Action {
     /// (`SECCOMP_RET_USER_NOTIF`). Used for `execve` and `execveat` under
     /// [`Exec::Never`](crate::Exec::Never): the supervisor lets through the
     /// exec that starts the program and refuses every later one with
-    /// `EPERM`.
+    /// `EPERM`. Used for `connect`, `bind` and `listen` under a
+    /// [supervised network](LinuxNetwork::Supervised): the supervisor
+    /// decides each call and performs the allowed ones itself.
     Supervise,
 }
 
@@ -635,12 +678,25 @@ pub enum LinuxNetwork {
         /// The proxy ports.
         ports: Vec<Port>,
     },
-    /// A network namespace whose loopback ports are relayed to the host's
-    /// (an approximation of loopback access).
-    LoopbackRelay {
-        /// The relayed ports.
-        ports: Ports,
-    },
+    /// No network namespace: the run's supervisor decides every IP
+    /// `connect`, `bind` and `listen` and performs the allowed ones on a
+    /// duplicate of the child's socket; the filter allows only TCP stream
+    /// sockets (and Unix sockets the policy names) and refuses TCP Fast
+    /// Open sends. See [`endpoint`].
+    Supervised(SupervisedNet),
+}
+
+/// What a [supervised network](LinuxNetwork::Supervised) allows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SupervisedNet {
+    /// [`Network::Proxy`](crate::Network::Proxy) on tier T2: connect only to
+    /// the run's own proxy listeners, which the backend binds for each run;
+    /// no IP `bind` or `listen`.
+    Proxy,
+    /// [`Network::Loopback`](crate::Network::Loopback): TCP to and from the
+    /// host's loopback addresses at these ports. UDP sockets are refused.
+    Loopback(Ports),
 }
 
 /// The plan for a Linux child.

@@ -8,7 +8,8 @@
 //! so every jump stays short. Everything else is allowed.
 
 use procage_policy::linux::{
-    Action, CLONE_NEW_ANY, CLONE_THREAD, Condition, O_ACCMODE, O_TRUNC, SeccompRule, Syscall,
+    AF_INET, AF_INET6, AF_UNIX, Action, CLONE_NEW_ANY, CLONE_THREAD, Condition, IPPROTO_TCP,
+    O_ACCMODE, O_TRUNC, SOCK_STREAM, SOCK_TYPE_MASK, SeccompRule, Syscall,
 };
 
 /// One classic BPF instruction (`struct sock_filter`).
@@ -75,9 +76,11 @@ fn native_number(call: &Syscall) -> Result<Option<u32>, ()> {
     use libc::*;
     let nr: c_long = match call {
         Syscall::AddKey => SYS_add_key,
+        Syscall::Bind => SYS_bind,
         Syscall::Bpf => SYS_bpf,
         Syscall::Clone => SYS_clone,
         Syscall::Clone3 => SYS_clone3,
+        Syscall::Connect => SYS_connect,
         Syscall::Execve => SYS_execve,
         Syscall::Execveat => SYS_execveat,
         #[cfg(target_arch = "x86_64")]
@@ -95,6 +98,7 @@ fn native_number(call: &Syscall) -> Result<Option<u32>, ()> {
         Syscall::Kcmp => SYS_kcmp,
         Syscall::Keyctl => SYS_keyctl,
         Syscall::Kill => SYS_kill,
+        Syscall::Listen => SYS_listen,
         Syscall::Mount => SYS_mount,
         Syscall::MoveMount => SYS_move_mount,
         Syscall::Msgctl => SYS_msgctl,
@@ -122,6 +126,9 @@ fn native_number(call: &Syscall) -> Result<Option<u32>, ()> {
         Syscall::Semget => SYS_semget,
         Syscall::Semop => SYS_semop,
         Syscall::Semtimedop => SYS_semtimedop,
+        Syscall::Sendmmsg => SYS_sendmmsg,
+        Syscall::Sendmsg => SYS_sendmsg,
+        Syscall::Sendto => SYS_sendto,
         Syscall::Setns => SYS_setns,
         Syscall::Setpgid => SYS_setpgid,
         Syscall::Setsid => SYS_setsid,
@@ -205,6 +212,31 @@ fn body(condition: &Condition, deny: Insn) -> Result<Vec<Insn>, String> {
         }
         Condition::CloneWithoutThread => vec![ld(arg(0)), insn(JSET_K, 1, 0, CLONE_THREAD), deny],
         Condition::CloneNewNamespace => vec![ld(arg(0)), insn(JSET_K, 0, 1, CLONE_NEW_ANY), deny],
+        Condition::SocketNotTcp { unix } => {
+            // ld family; jeq AF_UNIX -> unix ? allow : deny;
+            // jeq AF_INET -> type; jeq AF_INET6 -> type; deny;
+            // type: ld type; and mask; jeq SOCK_STREAM -> proto; deny;
+            // proto: ld protocol; jeq 0 -> allow; jeq TCP -> allow; deny;
+            // allow: (past the block).
+            vec![
+                ld(arg(0)),
+                insn(JEQ_K, if *unix { 11 } else { 2 }, 0, AF_UNIX),
+                insn(JEQ_K, 2, 0, AF_INET),
+                insn(JEQ_K, 1, 0, AF_INET6),
+                deny,
+                ld(arg(1)),
+                insn(ALU_AND_K, 0, 0, SOCK_TYPE_MASK),
+                insn(JEQ_K, 1, 0, SOCK_STREAM),
+                deny,
+                ld(arg(2)),
+                insn(JEQ_K, 2, 0, 0),
+                insn(JEQ_K, 1, 0, IPPROTO_TCP),
+                deny,
+            ]
+        }
+        Condition::FlagsAny { arg: n, mask } if *n < 6 => {
+            vec![ld(arg(u32::from(*n))), insn(JSET_K, 0, 1, *mask), deny]
+        }
         Condition::TruncWithoutWrite { flags_arg } => {
             // `ld flags; and O_TRUNC|O_ACCMODE; jeq O_TRUNC (read-only) or
             // O_TRUNC|3 (no access) -> deny`
@@ -407,6 +439,64 @@ mod tests {
         assert_eq!(v(Syscall::Socket, [2, 0, 0, 0, 0, 0]), EPERM);
     }
 
+    /// The socket and flag conditions of a supervised network decide
+    /// exactly as `Condition::matches`, over every family, type (with
+    /// flags) and protocol that matters.
+    #[test]
+    fn supervised_network_conditions_agree_with_matches() {
+        let families = [0u64, 1, 2, 10, 16, 17, 40, 2 | (1 << 32)];
+        let kinds = [
+            0u64,
+            1,
+            2,
+            3,
+            5,
+            1 | 0o4000,
+            1 | 0o2000000,
+            2 | 0o4000,
+            0x11,
+        ];
+        let protocols = [0u64, 1, 6, 17, 132, 262, 6 | (1 << 32)];
+        for unix in [false, true] {
+            let r = rule(Syscall::Socket, Condition::SocketNotTcp { unix });
+            let prog = build(std::slice::from_ref(&r), &NATIVE, false).unwrap();
+            let mut allowed = 0;
+            for &f in &families {
+                for &k in &kinds {
+                    for &p in &protocols {
+                        let args = [f, k, p, 0, 0, 0];
+                        let filtered = run(&prog, &call(Syscall::Socket, args)) == EPERM;
+                        assert_eq!(r.condition.matches(&args), filtered, "{unix} {args:?}");
+                        allowed += usize::from(!filtered);
+                    }
+                }
+            }
+            assert!(allowed > 0);
+        }
+        let mask = procage_policy::linux::MSG_FASTOPEN;
+        for (syscall, n) in [
+            (Syscall::Sendto, 3u8),
+            (Syscall::Sendmsg, 2),
+            (Syscall::Sendmmsg, 3),
+        ] {
+            let r = rule(syscall.clone(), Condition::FlagsAny { arg: n, mask });
+            let prog = build(std::slice::from_ref(&r), &NATIVE, false).unwrap();
+            for flags in [
+                0u64,
+                0x40,
+                u64::from(mask),
+                u64::from(mask) | 0x4000,
+                1 << 61,
+            ] {
+                let mut args = [0u64; 6];
+                args[usize::from(n)] = flags;
+                let filtered = run(&prog, &call(syscall.clone(), args)) == EPERM;
+                assert_eq!(r.condition.matches(&args), filtered, "{syscall} {flags:#x}");
+                assert_eq!(filtered, flags as u32 & mask != 0);
+            }
+        }
+    }
+
     #[test]
     fn a_foreign_architecture_is_killed() {
         let prog = build(&[], &NATIVE, false).unwrap();
@@ -479,11 +569,16 @@ mod tests {
         p.ipc
             .unix_sockets
             .push(procage_policy::AbsPath::new("/run/x.sock").unwrap());
+        policies.push(p.clone());
+        p.net = Network::Loopback(procage_policy::Ports::Any);
+        policies.push(p.clone());
+        p.ipc.unix_sockets.clear();
+        p.net = Network::Proxy(procage_policy::Allowlist::new(["crates.io"]).unwrap());
         policies.push(p);
         let mut out = Vec::new();
         for policy in &policies {
             for tier in [Tier::T1, Tier::T2] {
-                for abi in [1, 2, 6, 8] {
+                for abi in [1, 2, 6, 8, 9] {
                     let target = Target::Linux {
                         tier,
                         landlock_abi: abi,
@@ -701,6 +796,12 @@ mod tests {
             "unshare",
             "userfaultfd",
             "vfork",
+            "connect",
+            "bind",
+            "listen",
+            "sendto",
+            "sendmsg",
+            "sendmmsg",
         ] {
             let s = Syscall::from_name(name).unwrap();
             assert!((NATIVE.number)(&s).is_ok(), "{name}");

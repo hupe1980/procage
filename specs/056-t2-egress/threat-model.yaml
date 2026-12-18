@@ -146,31 +146,50 @@ threatspec:
   - entity: Supervised network
     reason: 'a network mode, not data: modelled as asset.egress-boundary enforced by component.net-supervisor'
   extends: null
-  generated: '2026-12-18T18:15:46Z'
+  generated: '2026-12-18T21:40:50Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Constitution Check: bcfe0087d6cf8cbc
+      Decisions (implementation): ed00199d93adce81
+      Design: e3b0c44298fc1c14
+      Design › 1. The plan — `procage-policy/src/linux.rs`, `linux/endpoint.rs` (new), `lower/linux.rs`: 23397cacccc78793
+      Design › 2. The filter — `procage/src/linux/seccomp.rs`: c44930911d1af319
+      Design › 3. The supervisor — `procage/src/linux/supervisor.rs`, `linux/sys.rs`: 13de3410ea90ce51
+      Design › 4. The hand-over and the confirmation — `linux/sys.rs` (child), `supervisor.rs`: 5d0b21e9e2979bbd
+      Design › 5. The cage and the spawn — `linux/mod.rs`: 823bae86f3ddabc9
+      Design › 6. CI: 7ef16f1f334b9f91
+      Design › 7. Docs: 8d060a5c5a403a40
+      'Implementation Plan: Allowlisted egress on Linux tier T2, and loopback networking on Linux': 65fd59e08dd2c9ac
+      Project Structure: e3b0c44298fc1c14
+      Project Structure › Documentation (this feature): 2613f3e6975a183a
+      Project Structure › Source Code: 191138aa00ab2448
+      Summary: fa5fbb0073265e66
+      Technical Context: 2a9249eb85b3f507
+    sha256: b6caa5db67c49bb326ed6a53c7ce006bcf7d13921a7b1e02edbdf73028dbcf2b
   - path: spec.md
     sections:
-      Assumptions: 438f1603cc6dadfc
+      Assumptions: d10ecb4047c28480
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 94221b469a318efa
+      Clarifications › Session 2026-12-18: 61a279c6af003e9e
       Context: 13973077d4db8b18
-      'Feature Specification: Allowlisted egress on Linux tier T2, and loopback networking on Linux': 8c4014b8eed6b3ca
+      'Feature Specification: Allowlisted egress on Linux tier T2, and loopback networking on Linux': 2731d7175ca5acb1
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: c050dd2f81c98162
-      Requirements › Key Entities: 0d7f55845969260a
+      Requirements › Functional Requirements: d27421ea0ac542e9
+      Requirements › Key Entities: 983d86f42ccd1235
       Success Criteria: e3b0c44298fc1c14
-      Success Criteria › Measurable Outcomes: e5a1db8dd474b470
+      Success Criteria › Measurable Outcomes: aa7d794b323e85d8
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: 934d448e040c7c90
-      'User Scenarios & Testing › User Story 1 - A proxy-only agent on stock Ubuntu and in Docker (Priority: P1)': 93873d7b341f72ab
+      User Scenarios & Testing › Edge Cases: 20dc9f95edf2b9cc
+      'User Scenarios & Testing › User Story 1 - A proxy-only agent on stock Ubuntu and in Docker (Priority: P1)': 1145f14a8ea099f2
       'User Scenarios & Testing › User Story 2 - The check cannot be raced (Priority: P1)': 89783ae67646004b
       'User Scenarios & Testing › User Story 3 - Loopback networking on Linux (Priority: P2)': 41fac3127230fe85
       'User Scenarios & Testing › User Story 4 - Failure is typed and the record is honest (Priority: P2)': 84a8131f06fe7a08
-    sha256: 274edf2035044061df2c22e90cdc73e3d8329dade6da964899652685be363a6d
+    sha256: c89697600c56dffe907c8e4a87cec6a62c24857a2b2904971be34e52fcfe1ff6
   surfaces:
   - external-input
   - authorization
@@ -302,6 +321,24 @@ dataflows:
     - tz.cage
     - tz.kernel
 threats:
+- id: threat.confirmation-hang
+  name: The child waits in the spawn's confirmation for an answer the supervisor never sends, so the spawn hangs
+  categories:
+  - Denial of Service
+  risk:
+    impact: 40
+    likelihood: 15
+  attributes:
+    source: plan.md#4-the-hand-over-and-the-confirmation
+    assets:
+    - asset.harness
+    status: mitigated
+    actor: actor.harness
+    elements:
+    - component.net-supervisor
+    profile: stride
+    severity: low
+    technique: operational-degradation
 - id: threat.descriptor-swap
   name: Caged code puts an IP socket at the descriptor number of a Unix socket call in flight, so a call the supervisor
     left to the kernel connects, binds or listens the IP socket
@@ -316,11 +353,33 @@ threats:
     source: spec.md#Clarifications
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.notifications
     - component.net-supervisor
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.family-confusion
+  name: 'The supervisor decides on one reading of an address while the kernel uses another: bind with AF_UNSPEC
+    (read as INADDR_ANY), a family that is not the socket''s, or an IPv4-compatible IPv6 address taken for IPv4'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-436
+  risk:
+    impact: 85
+    likelihood: 50
+  attributes:
+    source: plan.md#1-the-plan
+    assets:
+    - asset.egress-boundary
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.net-supervisor
+    - flow.performed-calls
     profile: stride
     severity: high
     technique: broken-access-control
@@ -339,7 +398,7 @@ threats:
     assets:
     - asset.harness
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -360,7 +419,7 @@ threats:
     source: spec.md#FR-005
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -382,7 +441,7 @@ threats:
     source: spec.md#FR-001
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.proxy-listeners
@@ -404,7 +463,7 @@ threats:
     source: spec.md#US1
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -425,7 +484,7 @@ threats:
     source: spec.md#Clarifications
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.performed-calls
@@ -446,7 +505,7 @@ threats:
     source: spec.md#FR-008
     assets:
     - asset.reports
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -467,7 +526,7 @@ threats:
     source: spec.md#FR-009
     assets:
     - asset.reports
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.reports
@@ -489,7 +548,7 @@ threats:
     source: spec.md#Context
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.notifications
@@ -512,7 +571,7 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.harness
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.notifications
@@ -533,7 +592,7 @@ threats:
     source: spec.md#Clarifications
     assets:
     - asset.harness
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -554,7 +613,7 @@ threats:
     source: spec.md#FR-007
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.net-supervisor
@@ -576,7 +635,7 @@ threats:
     source: spec.md#US1
     assets:
     - asset.egress-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.socket-filter
@@ -592,30 +651,34 @@ mitigations:
   attributes:
     threats:
     - threat.supervisor-flood
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-009
     touchpoints:
-    - component.net-supervisor
+    - crates/procage/src/linux/supervisor.rs
 - id: mitigation.endpoint-rules
-  name: 'One canonical endpoint decision: IPv4-mapped addresses as IPv4; Proxy allows connect to the run''s listeners
-    or the policy''s proxy ports on loopback only and refuses every IP bind and listen; Loopback allows loopback
-    addresses at allowed unprivileged ports and listen only on sockets bound there'
+  name: 'One canonical endpoint decision: only the IPv4-mapped form counts as IPv4; the address family must be the
+    socket''s, and bind with AF_UNSPEC is refused; Proxy allows connect to the run''s listeners only and refuses
+    every IP bind and listen; Loopback allows loopback addresses at allowed unprivileged ports and listen only on
+    sockets bound there'
   riskReduction: 85
   attributes:
     threats:
     - threat.inbound-route
     - threat.other-loopback-endpoint
     - threat.privilege-by-proxy
-    status: required
+    - threat.family-confusion
+    status: verified
     kind: preventive
     requirements:
     - SR-004
     - SR-005
+    - SR-012
     touchpoints:
-    - component.net-supervisor
-    - component.lowering
+    - crates/procage-policy/src/linux/endpoint.rs
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage-policy/src/lower/linux.rs
 - id: mitigation.kernel-checked-reports
   name: The lowering table test, R-36 canaries on T2 lanes (stock Ubuntu and Docker) and loopback canaries on T1
     and T2 back every statement; the receipt names the mechanism used
@@ -623,13 +686,15 @@ mitigations:
   attributes:
     threats:
     - threat.report-disagrees
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-010
     touchpoints:
-    - component.reports
-    - component.lowering
+    - crates/procage-policy/src/lowering.md
+    - crates/procage-policy/src/lower/linux.rs
+    - crates/procage/src/receipt.rs
+    - crates/procage/tests/escape_linux.rs
 - id: mitigation.landlock-net-backstop
   name: Unix connect and bind are left to the kernel only where the child's Landlock domain handles TCP connect
     and bind with no rule (ABI 4+), so a swapped-in IP socket fails; listen is always performed by the supervisor;
@@ -639,40 +704,45 @@ mitigations:
     threats:
     - threat.descriptor-swap
     - threat.inbound-route
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
     touchpoints:
-    - component.lowering
-    - component.net-supervisor
+    - crates/procage-policy/src/lower/linux.rs
+    - crates/procage/src/linux/supervisor.rs
 - id: mitigation.listener-held-for-run
-  name: The parent holds each proxy listener open until the run's last process has exited, so its port cannot be
-    bound by anyone else while the child may connect
+  name: The run's supervisor keeps the run's proxy (its listeners bound and served) until the run's last process
+    has exited, so a port cannot be bound by anyone else while the child may connect
   riskReduction: 85
   attributes:
     threats:
     - threat.listener-port-reused
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-007
     touchpoints:
-    - component.proxy-listeners
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage/src/linux/mod.rs
 - id: mitigation.no-supervisor-is-a-gap
-  name: The spawn confirms the listener and descriptor access before the program's first instruction, else fails
-    with a typed gap naming the cause; no approximation exists
+  name: The cage refuses a host with an enclosing listener, Yama ptrace_scope 3 or a refused pidfd_getfd (probed
+    on the parent itself); the spawn confirms the listener and descriptor and memory access in the child sequence
+    before the exec, else fails with a typed gap naming the cause; the supervisor answers the confirmation or closes
+    its end; no approximation exists
   riskReduction: 95
   attributes:
     threats:
     - threat.supervisor-unavailable
-    status: required
+    - threat.confirmation-hang
+    status: verified
     kind: preventive
     requirements:
     - SR-006
     touchpoints:
-    - component.net-supervisor
-    - component.lowering
+    - crates/procage/src/linux/mod.rs
+    - crates/procage/src/linux/sys.rs
+    - crates/procage/src/linux/supervisor.rs
 - id: mitigation.perform-on-duplicate
   name: The supervisor duplicates the child's socket with pidfd_getfd, checks family, type and protocol on the duplicate,
     reads the address once into its own memory and performs connect, bind or listen itself on the duplicate with
@@ -682,24 +752,25 @@ mitigations:
     threats:
     - threat.sockaddr-race
     - threat.descriptor-swap
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
     touchpoints:
-    - component.net-supervisor
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage/src/linux/sys.rs
 - id: mitigation.refusals-recorded
   name: Every refusal of the supervisor is a violation with operation, address and port when the run reports violations
   riskReduction: 70
   attributes:
     threats:
     - threat.refusal-unrecorded
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-011
     touchpoints:
-    - component.net-supervisor
+    - crates/procage/src/linux/supervisor.rs
 - id: mitigation.socket-kind-filter
   name: The filter allows only TCP stream sockets for AF_INET and AF_INET6 (protocol 0 or IPPROTO_TCP) and AF_UNIX
     where named, and refuses MSG_FASTOPEN on sendto, sendmsg and sendmmsg by flag; io_uring stays hard-denied
@@ -707,12 +778,14 @@ mitigations:
   attributes:
     threats:
     - threat.unmediated-socket-kind
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-003
     touchpoints:
-    - component.socket-filter
+    - crates/procage-policy/src/linux.rs
+    - crates/procage-policy/src/lower/linux.rs
+    - crates/procage/src/linux/seccomp.rs
 - id: mitigation.validated-notification
   name: The address is read with a bounded length into a fixed buffer, parsed without panics (fuzzed), and the notification
     is confirmed valid after the read and before any call is performed
@@ -721,12 +794,15 @@ mitigations:
     threats:
     - threat.stale-notification
     - threat.hostile-sockaddr
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-008
     touchpoints:
-    - component.net-supervisor
+    - crates/procage-policy/src/linux/endpoint.rs
+    - crates/procage-policy/fuzz/fuzz_targets/sockaddr.rs
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage/src/linux/sys.rs
 requirements:
 - id: SR-001
   statement: Every allowed IP connect, bind and listen of a supervised run MUST be performed by the supervisor on
@@ -773,8 +849,8 @@ requirements:
       and sendmsg
   tasks: []
 - id: SR-004
-  statement: Under Network::Proxy a child MUST connect only to the run's own proxy listeners (or, without a proxy
-    of procage's, the policy's proxy ports on loopback) and MUST NOT bind or listen on an IP socket.
+  statement: Under Network::Proxy a child MUST connect only to the run's own proxy listeners and MUST NOT bind or
+    listen on an IP socket.
   priority: P1
   mitigations:
   - mitigation.endpoint-rules
@@ -802,9 +878,9 @@ requirements:
     when: the child binds 0.0.0.0, ::, or a privileged loopback port, or connects to a non-loopback address
   tasks: []
 - id: SR-006
-  statement: Where the supervisor cannot be installed or cannot take the child's descriptors, the spawn MUST fail
-    with a typed gap naming the cause before the program's first instruction, with no weaker enforcement in its
-    place.
+  statement: Where the supervisor cannot be installed or cannot take the child's descriptors, the cage (where the
+    cause shows at creation, such as a seccomp profile refusing pidfd_getfd) or the spawn MUST fail with a typed
+    gap naming the cause before the program's first instruction, with no weaker enforcement in its place.
   priority: P1
   mitigations:
   - mitigation.no-supervisor-is-a-gap
@@ -815,14 +891,18 @@ requirements:
   - given: Cage::exec with Network::Proxy on T2
     then: it fails before the cage is applied
     when: it is called
+  - given: a container under Docker's default seccomp profile without CAP_SYS_PTRACE
+    then: it fails with a gap naming pidfd_getfd and the remedy
+    when: a cage with a supervised network is created
   tasks: []
 - id: SR-007
-  statement: The parent MUST hold each proxy listener of a run open until the run's last process has exited.
+  statement: The parent MUST keep each proxy listener of a T2 run bound, and serving, until the run's last process
+    has exited, also when the run's handle is gone.
   priority: P2
   mitigations:
   - mitigation.listener-held-for-run
   acceptance:
-  - given: a run whose proxy serving has ended while the child lives
+  - given: a run whose handle was detached while the child lives
     then: the bind fails and the child's connect is not served by it
     when: another local process tries to bind the listener's port
   tasks: []
@@ -854,7 +934,8 @@ requirements:
 - id: SR-010
   statement: The lowering table, the Network docs, the README tier matrix and R-36 MUST state the new support and
     mechanism per tier and ABI, the receipt's Linux entry MUST name the network mechanism, and each statement MUST
-    be backed by a caged test on a T2 lane, including one in a container under Docker's default seccomp profile.
+    be backed by a caged test on a T2 lane, including containers under Docker's default seccomp profile without
+    CAP_SYS_PTRACE (the typed gap) and with it (every canary).
   priority: P1
   mitigations:
   - mitigation.kernel-checked-reports
@@ -877,5 +958,189 @@ requirements:
     then: the violation names connect and 203.0.113.7:443
     when: the child connects to 203.0.113.7:443
   tasks: []
-verification: []
+- id: SR-012
+  statement: 'The supervisor MUST decide on an address exactly as the kernel will read it: the address family MUST
+    be the socket''s (connect MAY dissolve with AF_UNSPEC), bind with AF_UNSPEC MUST be refused, and only the IPv4-mapped
+    form of an IPv6 address MUST count as IPv4.'
+  priority: P1
+  mitigations:
+  - mitigation.endpoint-rules
+  acceptance:
+  - given: Network::Loopback(Ports::Any) on T2
+    then: the bind and the first connect are refused with EPERM, the second fails with EAFNOSUPPORT, and no socket
+      is bound or connected
+    when: the child binds an IPv4 socket with AF_UNSPEC, connects an IPv6 socket to ::127.0.0.1 and connects an
+      IPv4 socket with an AF_INET6 address
+  - given: arbitrary addresses
+    then: IPv4-mapped loopback is allowed exactly where 127.0.0.1 is, and every other IPv6 form of an IPv4 address
+      is not loopback
+    when: the endpoint rule decides them
+  tasks: []
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_the_address_cannot_be_flipped
+  result: pass
+  verdict: verified
+  justification: A sibling thread flips the port between an allowed and a forbidden host listener during 100,000
+    connects per tier (T1 and T2 lanes); the forbidden listener counts 0 accepts while connects to the allowed port
+    succeed; the non-blocking control (own:nonblock) passes in r36_a_proxy_only_child_has_no_other_route.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_swapped_descriptor_reaches_nothing
+  result: pass
+  verdict: verified
+  justification: Sibling threads swap a TCP and a Unix socket onto the descriptor and flip the address during connect,
+    bind and listen; 0 accepts at the forbidden port and EACCES from the Landlock backstop on raced calls (T1 lane);
+    where Unix sockets with a supervised network are not enforceable the test asserts the ipc-unix-sockets gap (T2
+    below ABI 9, which also covers every ABI below 4).
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_proxy_only_child_has_no_other_route
+  result: pass
+  verdict: verified
+  justification: On T2 the child's UDP, raw, packet, SCTP, MPTCP sockets and MSG_FASTOPEN on sendto and sendmsg
+    each return EPERM (asserted per attempt); io_uring_setup is refused.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_proxy_only_child_has_no_other_route
+  result: pass
+  verdict: verified
+  justification: Direct IPv4, IPv6, mapped, public, DNS and other-port connects, bind, wildcard binds and an unbound
+    listen all fail on T1 and T2 (EPERM on T2) while fetches through the run's HTTP and SOCKS listeners succeed;
+    r36_a_run_reaches_only_its_own_listeners refuses another run's listener.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r09_loopback_reaches_only_its_ports
+  result: pass
+  verdict: verified
+  justification: On T1 and T2 a listed port is served and reached (also mapped, non-blocking, by a host process),
+    an unlisted port, wildcard binds, AF_UNSPEC bind, unbound listen, public address, UDP and other kinds are EPERM,
+    a privileged bind follows the host sysctl; r09_loopback_any_port binds 127.0.0.1 and ::1 with Ports::Any.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_no_supervisor_is_a_gap
+  result: pass
+  verdict: verified
+  justification: Cage::exec with a supervised network returns the net-loopback gap; with an outer listener a cage
+    made before fails the spawn with the gap and one made after is refused; net_supervisor() asserts the pidfd_getfd
+    gap under Docker's default profile (PROCAGE_EXPECT_NET_SUPERVISOR=0 in just linux).
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_the_listeners_outlive_the_proxy
+  result: pass
+  verdict: verified
+  justification: After the T2 run's handle is detached with the child alive, binding each of its proxy listener
+    addresses from the test process fails with EADDRINUSE.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: crates/procage-policy/src/linux/endpoint.rs::tests::decisions_are_total_and_mapped_addresses_are_ipv4
+  result: pass
+  verdict: verified
+  justification: 'Property test over random bytes and lengths: parse returns an address or a typed error and allows
+    is total (fuzz target sockaddr does the same); the supervisor reads at most 128 bytes into a fixed buffer and
+    checks NOTIF_ID_VALID before performing (supervisor.rs decide/performed); r36_blocked_connects_do_not_stall_the_run
+    ends a run with connects pending and later calls proceed.'
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 8caa275ddb4048deaf8421c01867d2a30dc4790313706361cda86d8dbcb06835
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-009.2026-12-18
+  requirement: SR-009
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_blocked_connects_do_not_stall_the_run
+  result: pass
+  verdict: verified
+  justification: With 256 threads blocked connecting to a full backlog, a connect to a listening port is answered
+    in under 2 s (measured 0-4 ms) on T1 and T2; the pool is capped at 512 per run.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-010.2026-12-18
+  requirement: SR-010
+  method: test
+  evidence: crates/procage/tests/spawn_linux.rs::the_receipt_names_the_network_mechanism
+  result: pass
+  verdict: verified
+  justification: The receipt's network is filter/namespace/supervisor per setting and tier and enforced_as_written
+    holds for supervised runs; crates/procage-policy/tests/lowering_table.rs compares lowering.md with the lowering
+    (net-proxy, net-loopback rows); CI runs T2 containers with and without CAP_SYS_PTRACE.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: b402498c049840a3da11534c166babe6afc0543db9fbeca3baf5d1b2b55a5f4a
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-011.2026-12-18
+  requirement: SR-011
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_run_reaches_only_its_own_listeners
+  result: pass
+  verdict: verified
+  justification: With violation reporting on T2, the refused connect to another run's listener is recorded with
+    operation connect and target address:port.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
+- id: verification.sr-012.2026-12-18
+  requirement: SR-012
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_proxy_only_child_has_no_other_route
+  result: pass
+  verdict: verified
+  justification: On T2 an AF_UNSPEC connect returns 0, an IPv6 address on an IPv4 socket EAFNOSUPPORT, an AF_UNSPEC
+    bind EPERM; endpoint.rs::tests::decisions_are_total_and_mapped_addresses_are_ipv4 asserts only IPv4-mapped forms
+    count as IPv4.
+  verified_at: '2026-12-18T22:23:09Z'
+  commit: f89dc2c
+  evidence_sha256: 145e5dd687450cb1d47f61e57b0236d5d13ee945541416cd19c47d2f8b52dc61
+  worktree: modified
+  worktree_digest: sha256:63e04d85b0dc74be222f4adc69acdf60b8ff3d56aa7e191572be3bfd0d29bfc6
 decisions: []

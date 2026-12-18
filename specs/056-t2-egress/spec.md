@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: `Network::Proxy` — egress only through the run's own allowlisting proxy — works on macOS and on Linux tier T1, but tier T2 refuses every proxy-only cage, and `Network::Loopback` is unsupported on both Linux tiers. T2 is the tier of stock Ubuntu 24.04 and 26.04 (where AppArmor restricts unprivileged user namespaces) and of Docker containers under the default seccomp profile: the hosts where most agents run. An agent harness there can today choose between no network and the whole network. This change makes both settings enforceable on those hosts through the run's seccomp notification supervisor, which procage already runs for violation reporting and `Exec::Never`.
 
@@ -83,13 +83,12 @@ measurement plan are in [research.md](research.md).
   and without a network namespace, so the child reaches the host's loopback
   exactly as on macOS (a database or test server the harness started on
   `localhost`), not a private loopback of its own.
-- Q: What may a proxy-only child reach on T2? → A: With a proxy of the
-  cage's own: connect to the run's own listeners only (each run gets fresh
-  loopback ports, as on macOS). Without one: connect to the policy's proxy
-  ports on the loopback addresses, the meaning macOS already gives (the
-  harness's own proxy). Nothing else: no other loopback port, no listener
-  of another run, no `bind` or `listen` on an IP socket (a listening socket
-  on the host's network would be an inbound route out).
+- Q: What may a proxy-only child reach on T2? → A: Connect to the run's
+  own listeners only (each run gets fresh loopback ports, as on macOS). A
+  proxy-only cage always has its own proxy: without the `proxy` feature
+  such a policy builds no cage. Nothing else: no other loopback port, no
+  listener of another run, no `bind` or `listen` on an IP socket (a
+  listening socket on the host's network would be an inbound route out).
 - Q: What does `Network::Loopback` allow on Linux? → A: Connect to
   `127.0.0.0/8` and `::1` (an IPv4-mapped loopback address counts as its
   IPv4 address) at the policy's ports; bind there at those ports (port 0
@@ -121,8 +120,13 @@ measurement plan are in [research.md](research.md).
   child; otherwise it fails with a gap that names the cause (an outer
   seccomp listener, `EBUSY`; Yama `ptrace_scope` 2 or 3 or another refusal,
   `EPERM`; `Cage::exec`, which leaves no parent). Where the cause is known
-  at cage creation (Yama 3, `Cage::exec`), the cage is refused then. No
-  approximation is offered: Landlock port rules alone are no boundary.
+  at cage creation (an outer listener, Yama 3, a seccomp profile that
+  refuses `pidfd_getfd`, probed on the parent itself), the cage is refused
+  then; `Cage::exec` is refused before anything changes. No approximation
+  is offered: Landlock port rules alone are no boundary. Measured: Docker's
+  default seccomp profile (and containerd's, from the same source) allows
+  `pidfd_getfd` only to containers with `CAP_SYS_PTRACE`; the gap names
+  that remedy (`--cap-add SYS_PTRACE`, or a profile that allows the call).
 - Q: Where is the mechanism named? → A: The lowering table (T2
   `net-proxy`, T1/T2 `net-loopback`: exact, through the supervisor), the
   Linux entry of the receipt, which names how the network was confined
@@ -141,6 +145,8 @@ measurement plan are in [research.md](research.md).
 ### User Story 1 - A proxy-only agent on stock Ubuntu and in Docker (Priority: P1)
 
 A harness runs an agent on Ubuntu 24.04 (tier T2) or in a Docker container
+(with `CAP_SYS_PTRACE`, which lets Docker's default seccomp profile allow
+`pidfd_getfd`; without it the cage is a typed gap naming that remedy)
 with `Network::Proxy` and procage's proxy allowing `crates.io`. A caged
 `cargo build` fetches through the proxy; every other route fails and is
 reported.
@@ -165,9 +171,8 @@ route R-36 names.
    target address.
 3. **Given** the same cage, **When** the child binds or listens on an IP
    socket, or listens on an unbound one, **Then** it is refused.
-4. **Given** T2 and `Network::Proxy` without a proxy of procage's, **When**
-   the child connects to the policy's proxy port on `127.0.0.1`, **Then** it
-   reaches whatever listens there, and nothing else.
+4. **Given** two runs of T2 proxy-only cages at once, **When** the child
+   of one connects to the other run's listener, **Then** it is refused.
 
 ---
 
@@ -264,8 +269,10 @@ receipts.
 - **`connect` with `AF_UNSPEC`** (dissolving an association): performed on
   the duplicate.
 - **A malformed or short address**: refused (`EINVAL`) before any call.
-- **The child makes itself non-dumpable**: the parent can no longer take
-  its descriptors; its IP calls are refused (it can only weaken itself).
+- **The child makes itself non-dumpable**: on T2 the parent can no longer
+  take its descriptors and its IP calls are refused (it can only weaken
+  itself); on T1 the parent holds the capabilities of the child's user
+  namespace and still decides them.
 - **The thread or process is gone, or the notification was withdrawn**:
   checked after reading the address (`SECCOMP_IOCTL_NOTIF_ID_VALID`);
   nothing is performed for a stale call.
@@ -289,9 +296,8 @@ receipts.
 ### Functional Requirements
 
 - **FR-001**: `Network::Proxy` MUST be supported on tier T2: a proxy-only
-  child MUST reach only the run's own proxy listeners (with procage's
-  proxy) or the policy's proxy ports on the loopback addresses (without),
-  by every route R-36 names.
+  child MUST reach only the run's own proxy listeners, by every route
+  R-36 names.
 - **FR-002**: `Network::Loopback` MUST be supported on tiers T1 and T2 as
   TCP to and from the host's loopback addresses at the policy's ports;
   UDP sockets MUST be refused, and the Linux contract MUST say so.
@@ -327,15 +333,16 @@ receipts.
 - **FR-011**: T1 `Network::Proxy`, `Network::None`, `Network::Ip` and
   `Network::All` MUST behave as before (their tests unchanged).
 - **FR-012**: The escape suite MUST run every R-36 canary on a T2 lane and
-  the loopback canaries on T1 and T2 lanes; CI MUST include a T2 run inside
-  a container under Docker's default seccomp profile.
+  the loopback canaries on T1 and T2 lanes; CI MUST include T2 runs inside
+  a container under Docker's default seccomp profile, without
+  `CAP_SYS_PTRACE` (asserting the typed gap) and with it (every canary).
 
 ### Key Entities
 
 - **Supervised network**: the run's network mode on Linux where the
   supervisor decides every IP `connect`, `bind` and `listen`; its rule is
-  the set of allowed endpoints (the run's proxy listeners, the policy's
-  proxy ports, or loopback at the policy's ports).
+  the set of allowed endpoints (the run's proxy listeners, or loopback at
+  the policy's ports).
 - **Network mechanism** (receipt): `namespace` (T1 proxy, none), `supervisor`
   (T2 proxy, Linux loopback) or `filter` (socket families only: none on T2,
   IP, all).
@@ -354,21 +361,22 @@ receipts.
 - **SR-003** (P1): Under a supervised network the run MUST be able to create only TCP stream sockets for AF_INET and AF_INET6 (and AF_UNIX where named), and every Fast Open send MUST be refused.
   - Mitigates: `threat.unmediated-socket-kind` via `mitigation.socket-kind-filter`
   - Given T2 with Network::Proxy, when the child creates UDP, ping, raw, packet, SCTP and MPTCP sockets and sends with MSG_FASTOPEN on sendto and sendmsg, then each fails with EPERM
-- **SR-004** (P1): Under Network::Proxy a child MUST connect only to the run's own proxy listeners (or, without a proxy of procage's, the policy's proxy ports on loopback) and MUST NOT bind or listen on an IP socket.
-  - Mitigates: `threat.inbound-route`, `threat.other-loopback-endpoint`, `threat.privilege-by-proxy` via `mitigation.endpoint-rules`
+- **SR-004** (P1): Under Network::Proxy a child MUST connect only to the run's own proxy listeners and MUST NOT bind or listen on an IP socket.
+  - Mitigates: `threat.family-confusion`, `threat.inbound-route`, `threat.other-loopback-endpoint`, `threat.privilege-by-proxy` via `mitigation.endpoint-rules`
   - Given T2 with Network::Proxy and the cage's proxy, when the child connects directly over IPv4, IPv6 and an IPv4-mapped address, sends a DNS query, connects to another loopback port and to another run's listener, then each fails and an allowed fetch through the run's listener succeeds
   - Given the same cage, when the child binds an IP socket or listens on an unbound one, then both are refused
 - **SR-005** (P1): Under Network::Loopback on T1 and T2 a child MUST connect only to loopback addresses at the policy's ports, bind only there at unprivileged ports, and listen only on sockets bound there.
-  - Mitigates: `threat.inbound-route`, `threat.other-loopback-endpoint`, `threat.privilege-by-proxy` via `mitigation.endpoint-rules`
+  - Mitigates: `threat.family-confusion`, `threat.inbound-route`, `threat.other-loopback-endpoint`, `threat.privilege-by-proxy` via `mitigation.endpoint-rules`
   - Given Network::Loopback with ports 5432 and 8080, when the child connects to 127.0.0.1:5432 and 127.0.0.1:6379, then the first succeeds and the second is refused
   - Given Network::Loopback(Ports::Any), when the child binds 0.0.0.0, ::, or a privileged loopback port, or connects to a non-loopback address, then each is refused, while bind, listen and accept on 127.0.0.1 and ::1 succeed
-- **SR-006** (P1): Where the supervisor cannot be installed or cannot take the child's descriptors, the spawn MUST fail with a typed gap naming the cause before the program's first instruction, with no weaker enforcement in its place.
-  - Mitigates: `threat.supervisor-unavailable` via `mitigation.no-supervisor-is-a-gap`
+- **SR-006** (P1): Where the supervisor cannot be installed or cannot take the child's descriptors, the cage (where the cause shows at creation, such as a seccomp profile refusing pidfd_getfd) or the spawn MUST fail with a typed gap naming the cause before the program's first instruction, with no weaker enforcement in its place.
+  - Mitigates: `threat.confirmation-hang`, `threat.supervisor-unavailable` via `mitigation.no-supervisor-is-a-gap`
   - Given a simulated outer notification listener, when a run with a supervised network is spawned, then it fails with the gap and the program never runs
   - Given Cage::exec with Network::Proxy on T2, when it is called, then it fails before the cage is applied
-- **SR-007** (P2): The parent MUST hold each proxy listener of a run open until the run's last process has exited.
+  - Given a container under Docker's default seccomp profile without CAP_SYS_PTRACE, when a cage with a supervised network is created, then it fails with a gap naming pidfd_getfd and the remedy
+- **SR-007** (P2): The parent MUST keep each proxy listener of a T2 run bound, and serving, until the run's last process has exited, also when the run's handle is gone.
   - Mitigates: `threat.listener-port-reused` via `mitigation.listener-held-for-run`
-  - Given a run whose proxy serving has ended while the child lives, when another local process tries to bind the listener's port, then the bind fails and the child's connect is not served by it
+  - Given a run whose handle was detached while the child lives, when another local process tries to bind the listener's port, then the bind fails and the child's connect is not served by it
 - **SR-008** (P1): The supervisor MUST read at most the size of a socket address into a fixed buffer, MUST NOT panic on any input, and MUST confirm the notification is still valid after the read and before performing any call.
   - Mitigates: `threat.hostile-sockaddr`, `threat.stale-notification` via `mitigation.validated-notification`
   - Given arbitrary bytes and lengths as a socket address, when the parser runs (fuzz target), then it returns an address or a typed error and never panics
@@ -376,27 +384,32 @@ receipts.
 - **SR-009** (P2): A blocking connect MUST NOT delay the supervisor's answer to any other call of the run, and concurrent performed calls MUST be bounded per run; past the bound a call waits.
   - Mitigates: `threat.supervisor-flood` via `mitigation.bounded-workers`
   - Given a child holding 256 blocking connects to a full-backlog loopback listener, when another thread connects to the run's proxy, then it is answered without waiting for the others
-- **SR-010** (P1): The lowering table, the Network docs, the README tier matrix and R-36 MUST state the new support and mechanism per tier and ABI, the receipt's Linux entry MUST name the network mechanism, and each statement MUST be backed by a caged test on a T2 lane, including one in a container under Docker's default seccomp profile.
+- **SR-010** (P1): The lowering table, the Network docs, the README tier matrix and R-36 MUST state the new support and mechanism per tier and ABI, the receipt's Linux entry MUST name the network mechanism, and each statement MUST be backed by a caged test on a T2 lane, including containers under Docker's default seccomp profile without CAP_SYS_PTRACE (the typed gap) and with it (every canary).
   - Mitigates: `threat.report-disagrees` via `mitigation.kernel-checked-reports`
   - Given the lowering table, when the table test compares it with the lowering on every target and ABI, then net-proxy and net-loopback match their outcomes
   - Given a supervised run, when its receipt is read, then the network mechanism is supervisor and enforced_as_written is true
 - **SR-011** (P2): Every network call the supervisor refuses MUST be recorded as a violation with its operation, address and port when the run reports violations.
   - Mitigates: `threat.refusal-unrecorded` via `mitigation.refusals-recorded`
   - Given T2 with Network::Proxy and violation reporting, when the child connects to 203.0.113.7:443, then the violation names connect and 203.0.113.7:443
+- **SR-012** (P1): The supervisor MUST decide on an address exactly as the kernel will read it: the address family MUST be the socket's (connect MAY dissolve with AF_UNSPEC), bind with AF_UNSPEC MUST be refused, and only the IPv4-mapped form of an IPv6 address MUST count as IPv4.
+  - Mitigates: `threat.family-confusion`, `threat.inbound-route`, `threat.other-loopback-endpoint`, `threat.privilege-by-proxy` via `mitigation.endpoint-rules`
+  - Given Network::Loopback(Ports::Any) on T2, when the child binds an IPv4 socket with AF_UNSPEC, connects an IPv6 socket to ::127.0.0.1 and connects an IPv4 socket with an AF_INET6 address, then the bind and the first connect are refused with EPERM, the second fails with EAFNOSUPPORT, and no socket is bound or connected
+  - Given arbitrary addresses, when the endpoint rule decides them, then IPv4-mapped loopback is allowed exactly where 127.0.0.1 is, and every other IPv6 form of an IPv4 address is not loopback
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: On T2 lanes (stock Ubuntu and a Docker container), 0 of the
+- **SC-001**: On T2 lanes (stock Ubuntu and a Docker container with
+  `CAP_SYS_PTRACE`), 0 of the
   R-36 routes succeed from a proxy-only child, and an allowed fetch through
   the proxy succeeds; before this change a proxy-only cage could not be
   created on T2 at all.
 - **SC-002**: 0 forbidden connections in 100 000 iterations of each race
   canary (address flip, descriptor swap).
 - **SC-003**: A supervised `connect` to loopback adds no more than 100 µs at
-  the median over a native one (10 000 connects; to be measured), and a
+  the median over a native one (10 000 connects; measured: +64 µs), and a
   supervised run's spawn costs no more than 0.5 ms over the same spawn
   without it (median, 300 spawns).
 - **SC-004**: The `build` preset runs a test suite with a loopback server on
@@ -415,10 +428,10 @@ receipts.
 - `pidfd_getfd` and reading the child's memory need ptrace-attach rights
   over the child (`pidfd_getfd(2)`, `ptrace(2)`). The parent is the
   child's parent and the same user, which Yama `ptrace_scope` 1 permits; 2
-  and 3 do not (to be measured on the lanes).
-- Docker's default seccomp profile allows `seccomp`, `pidfd_open` and
-  `pidfd_getfd` (added to the profile in 2020); to be measured on a Docker
-  lane, as is the behaviour under other runtimes that run their own
-  notification listener (a gap there).
+  and 3 do not (the CI runners ship 1).
+- Docker's default seccomp profile allows `seccomp` and `pidfd_open`, and
+  `pidfd_getfd` only with `CAP_SYS_PTRACE` (measured: `EPERM` without it,
+  served with `--cap-add SYS_PTRACE`); runtimes that run their own
+  notification listener are a gap (an outer listener).
 - The change only adds support; no policy changes meaning except that the
   receipt gains one field (additive).

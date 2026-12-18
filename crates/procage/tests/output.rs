@@ -47,6 +47,12 @@ fn readonly(ws: &Path) -> Policy {
     // Tier T2 cannot keep trust-handoff paths out at all: waived there.
     #[cfg(target_os = "linux")]
     p.waive.insert(procage::policy::HardDenyClass::TrustHandoff);
+    // Below Landlock ABI 6 (the kernel matrix) signals cannot be scoped to
+    // the run; these tests are about running, not signals.
+    #[cfg(target_os = "linux")]
+    if procage::linux::probe().landlock_abi < 6 {
+        p.process.signals = procage::policy::Signals::SameUser;
+    }
     p
 }
 

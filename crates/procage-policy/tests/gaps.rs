@@ -30,7 +30,6 @@ fn every_gap_is_listed_and_no_plan_is_returned() {
         [
             (Construct::FsGlob, GapKind::Unsupported),
             (Construct::FsProtect, GapKind::Unsupported),
-            (Construct::NetLoopback, GapKind::Unsupported),
             // A glob read rule is taken to reach anything; no write rule
             // reaches the secrets, so T2 hides them piecewise (approximated).
             (Construct::HdSecrets, GapKind::Approximation),

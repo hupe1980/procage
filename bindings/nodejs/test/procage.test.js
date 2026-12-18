@@ -177,14 +177,17 @@ describe("policies", () => {
   });
 
   it("a gap throws with the gaps", () => {
-    let policy, construct;
+    // The other system's layer is an approximation either way.
+    const doc = Policy.preset("minimal", 4).toJSON();
+    let construct;
     if (MACOS) {
-      const doc = Policy.preset("minimal", 4).toJSON();
       doc.linux = { syscalls_deny: [], landlock_extra: [] };
-      [policy, construct] = [Policy.fromJSON(doc), "linux-layer"];
+      construct = "linux-layer";
     } else {
-      [policy, construct] = [Policy.preset("build", 4, { workspace: workspace() }), "net-loopback"];
+      doc.seatbelt = { rules: [] };
+      construct = "seatbelt-layer";
     }
+    const policy = Policy.fromJSON(doc);
     assert.throws(
       () => new Cage(policy, { acceptSpawnSnapshot: true }),
       (e) =>

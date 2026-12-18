@@ -30,7 +30,7 @@ procage is a Rust library that runs a child process in an OS sandbox. You descri
 - **Violations.** An opt-in [record](@/docs/violations.md) of what the sandbox denied, and which rule denied it.
 - **Explain and diff.** [Ask](@/docs/explain.md) which rule allows or denies reading, writing or executing a path, and what a policy change allows; the kernel checks every answer.
 - **Receipts.** Every finished run gives a [receipt](@/docs/receipts.md): policy digest, backend and tier, and everything accepted short of the policy.
-- **Egress allowlist.** With the `proxy` feature, a run reaches only the hosts an [allowlist](@/docs/proxy.md) names (macOS, Linux T1).
+- **Egress allowlist.** With the `proxy` feature, a run reaches only the hosts an [allowlist](@/docs/proxy.md) names (macOS and both Linux tiers).
 - **Async.** With the `tokio` feature, [`Cage::spawn_async`](@/docs/async.md) returns an awaitable child and a violation stream.
 - **Audits.** A protected file with a second name refuses the spawn; the opt-in [handoff audit](@/docs/audits.md) lists what a run left behind.
 - **Command line.** The optional [`procage` command](@/docs/cli.md) runs a command in a cage and shows what was denied, checks, explains and diffs policies, and prints the policy JSON Schema.

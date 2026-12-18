@@ -82,9 +82,12 @@ fn a_receipt_names_the_cage_and_the_exit() {
             tier,
             landlock_abi,
             kernel,
+            network,
             ..
         } => {
             assert!(tier == "T1" || tier == "T2", "{tier}");
+            let expected = if tier == "T1" { "namespace" } else { "filter" };
+            assert_eq!(network, expected, "no network: the namespace on T1");
             assert!(*landlock_abi >= 1);
             assert!(!kernel.is_empty() && kernel != "unknown");
         }

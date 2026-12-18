@@ -14,7 +14,7 @@ default:
 ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
-ci-all: ci kf-linux kf-linux-t1 linux linux-t1 linux-no-pidfd
+ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-t1 linux-no-pidfd
 
 fmt:
     cargo fmt --all
@@ -68,6 +68,8 @@ fuzz-all secs="60":
     just fuzz glob {{secs}}
     just fuzz format {{secs}}
     just fuzz lower {{secs}}
+    just fuzz elf {{secs}}
+    just fuzz sockaddr {{secs}}
     just fuzz host {{secs}} procage-proxy
     just fuzz bulk {{secs}} procage
 
@@ -311,13 +313,24 @@ kernel +kernels=kernels:
         .github/kernel-lane.sh {{kernels}}'
 
 # The Linux backend's tests in a container under Docker's default seccomp profile (tier T2).
+# That profile refuses pidfd_getfd without CAP_SYS_PTRACE: a supervised network is a gap here.
 linux tier="T2":
     @echo "==> gate: linux ({{tier}})"
     docker run --rm --user 65534:65534 \
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
-        -e PROCAGE_EXPECT_TIER={{tier}} \
+        -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=1 -e PROCAGE_EXPECT_NET_SUPERVISOR=0 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'
+
+# The supervised network (loopback, and proxy-only on T2) in a container under Docker's
+# default seccomp profile with CAP_SYS_PTRACE, which lets that profile allow pidfd_getfd.
+linux-egress tier="T2":
+    @echo "==> gate: linux-egress ({{tier}})"
+    docker run --rm --user 65534:65534 --cap-add SYS_PTRACE \
+        -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
+        -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=1 \
+        -v "$PWD":/src:ro -w /src {{rust_image}} \
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test receipts && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test proxy'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid, as in 0.8.0.

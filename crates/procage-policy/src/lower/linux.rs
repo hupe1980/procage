@@ -10,9 +10,9 @@ use super::{
 };
 use crate::linux::{
     AF_INET, AF_INET6, AF_NETLINK, AF_UNIX, AF_VSOCK, AccessFs, AccessNet, Action, ClassPaths,
-    Condition, Landlock, LandlockRule, LinuxNetwork, LinuxPlan, Mount, Namespaces, NetRule,
-    RuleTarget, Scopes, SeccompRule, Syscall, TERMINAL_ACCESS, TIOCLINUX, TIOCSTI, handled_fs,
-    handled_net, may_overlap, rights, scopes,
+    Condition, Landlock, LandlockRule, LinuxNetwork, LinuxPlan, MSG_FASTOPEN, Mount, Namespaces,
+    NetRule, RuleTarget, Scopes, SeccompRule, SupervisedNet, Syscall, TERMINAL_ACCESS, TIOCLINUX,
+    TIOCSTI, handled_fs, handled_net, may_overlap, rights, scopes,
 };
 use crate::name::Port;
 use crate::path::AbsPath;
@@ -57,6 +57,32 @@ fn supervise(syscall: Syscall) -> SeccompRule {
         action: Action::Supervise,
         reason: None,
     }
+}
+
+/// The rules of a supervised network: TCP stream sockets only (and Unix
+/// sockets with `unix`), `connect`, `bind` and `listen` decided and
+/// performed by the run's supervisor, TCP Fast Open sends refused.
+fn supervised_net(unix: bool) -> Vec<SeccompRule> {
+    let mut rules = vec![
+        deny_if(Syscall::Socket, Condition::SocketNotTcp { unix }),
+        supervise(Syscall::Connect),
+        supervise(Syscall::Bind),
+        supervise(Syscall::Listen),
+    ];
+    for (syscall, arg) in [
+        (Syscall::Sendto, 3),
+        (Syscall::Sendmsg, 2),
+        (Syscall::Sendmmsg, 3),
+    ] {
+        rules.push(deny_if(
+            syscall,
+            Condition::FlagsAny {
+                arg,
+                mask: MSG_FASTOPEN,
+            },
+        ));
+    }
+    rules
 }
 
 /// Why `Exec::Program` is an approximation on Linux.
@@ -401,50 +427,54 @@ pub(super) fn lower(
                 LinuxNetwork::NoNamespace
             }
         }
-        // Both need a relay into the network namespace (T1), which is not
-        // implemented, and T2 cannot restrict ports to loopback.
+        // The host's loopback, without a network namespace on either tier:
+        // the run's supervisor decides and performs every IP connect, bind
+        // and listen. Landlock handles TCP connect and bind with no port
+        // rule (from ABI 4), so none succeeds from the child's own context.
         Network::Loopback(ports) => {
-            ledger.outcome(Construct::NetLoopback, Outcome::Unsupported, None, "");
-            LinuxNetwork::LoopbackRelay {
-                ports: ports.clone(),
+            if ledger.outcome(Construct::NetLoopback, Outcome::Exact, None, "") {
+                seccomp.extend(supervised_net(!policy.ipc.unix_sockets.is_empty()));
+                landlock.handled_net = net_handled;
             }
+            if let Some(ns) = namespaces.as_mut() {
+                ns.net = false;
+            }
+            LinuxNetwork::Supervised(SupervisedNet::Loopback(ports.clone()))
         }
         // T1: the run's own network namespace, in which the backend's proxy
         // listeners are the only endpoints; Landlock allows connecting to
-        // their ports only (from ABI 4). T2 has no namespace, and port rules
-        // alone are no boundary (TCP Fast Open, MPTCP).
+        // their ports only (from ABI 4). T2 has no namespace: the run's
+        // supervisor lets the child connect to the run's listeners only.
+        Network::Proxy(_) if !t1 => {
+            if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
+                seccomp.extend(supervised_net(!policy.ipc.unix_sockets.is_empty()));
+                landlock.handled_net = net_handled;
+            }
+            LinuxNetwork::Supervised(SupervisedNet::Proxy)
+        }
         Network::Proxy(_) => {
             let ports: Vec<Port> = [super::PROXY_HTTP_PORT, super::PROXY_SOCKS_PORT]
                 .into_iter()
                 .filter_map(|p| Port::new(p).ok())
                 .collect();
-            if t1 {
-                if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
-                    let mut families = vec![AF_INET];
-                    if !policy.ipc.unix_sockets.is_empty() {
-                        families.push(AF_UNIX);
-                    }
-                    seccomp.push(deny_if(
-                        Syscall::Socket,
-                        Condition::SocketFamilyExcept(families),
-                    ));
-                    landlock.handled_net = net_handled;
-                    if net_handled.0 & AccessNet::CONNECT_TCP.0 != 0 {
-                        for &port in &ports {
-                            landlock.net_rules.push(NetRule {
-                                port,
-                                access: AccessNet::CONNECT_TCP,
-                            });
-                        }
+            if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
+                let mut families = vec![AF_INET];
+                if !policy.ipc.unix_sockets.is_empty() {
+                    families.push(AF_UNIX);
+                }
+                seccomp.push(deny_if(
+                    Syscall::Socket,
+                    Condition::SocketFamilyExcept(families),
+                ));
+                landlock.handled_net = net_handled;
+                if net_handled.0 & AccessNet::CONNECT_TCP.0 != 0 {
+                    for &port in &ports {
+                        landlock.net_rules.push(NetRule {
+                            port,
+                            access: AccessNet::CONNECT_TCP,
+                        });
                     }
                 }
-            } else {
-                ledger.outcome(
-                    Construct::NetProxy,
-                    Outcome::Unsupported,
-                    None,
-                    "tier T2 has no network namespace, and port rules alone are no boundary",
-                );
             }
             LinuxNetwork::ProxyBridge { ports }
         }
@@ -493,7 +523,7 @@ pub(super) fn lower(
                     });
                 }
             }
-        } else if t1 && policy.net == Network::Ip && abi < 6 {
+        } else if t1 && matches!(policy.net, Network::Ip | Network::Loopback(_)) && abi < 6 {
             ledger.outcome(
                 construct,
                 Outcome::Unsupported,
@@ -502,7 +532,8 @@ pub(super) fn lower(
             );
         } else if t1 {
             // Pathname sockets cross network namespaces; abstract ones do not
-            // (with `Network::Ip` there is none: the scope keeps them out).
+            // (with `Network::Ip` or `Network::Loopback` there is none: the scope
+            // keeps them out).
             if ledger.outcome(
                 construct,
                 Outcome::Approximated,
@@ -770,7 +801,10 @@ pub(super) fn lower(
     // `ipc.unix_sockets`, seccomp refuses Unix sockets, so the socket classes
     // hold without help; any other setting leaves Unix connects to the
     // backend.
-    let unix_off = matches!(policy.net, Network::None | Network::Proxy(_) | Network::Ip);
+    let unix_off = matches!(
+        policy.net,
+        Network::None | Network::Proxy(_) | Network::Ip | Network::Loopback(_)
+    );
     let unix_reachable = !unix_off || !policy.ipc.unix_sockets.is_empty();
     for &class in HardDenyClass::ALL {
         if policy.waive.contains(&class) {

@@ -40,6 +40,7 @@ just ci            # the local gates: fmt, clippy, tests, docs, cargo-deny, MSRV
 just test-outside  # the kernel facts, from a terminal outside any sandbox
 just escape        # the macOS escape suite
 just linux         # the Linux backend's tests in Docker, tier T2 (Docker's defaults)
+just linux-egress  # the same with CAP_SYS_PTRACE: loopback and proxy-only networking on T2
 just linux-t1      # the same with seccomp and AppArmor unconfined, tier T1
 just linux-no-pidfd # the Linux tests where seccomp refuses process file descriptors
 just kf-linux      # the Linux kernel facts in Docker (T2); kf-linux-t1 for T1
@@ -83,7 +84,7 @@ The bench also times `Cage::explain`'s evaluator: 0.56 ms per question for a
 
 ## Where they have run
 
-The evidence in the threat model was recorded on macOS 26.6.2 (25G83, arm64) and Linux 7.0.14-linuxkit (aarch64, Landlock ABI 8) in containers for tiers T1 and T2; lower ABIs are also exercised through `CageOptionsExt::with_landlock_abi`, and every ABI step on a real kernel in the kernel matrix below. CI runs the kernel facts, the escape suites and the explain oracle on every push, on GitHub's macOS 26 and 27 (arm64) runners and on Ubuntu 24.04 (x86_64 and arm64) and 26.04 (x86_64), each Linux runner as shipped (tier T2) and with Ubuntu's documented sysctl lifted (tier T1). Each lane asserts the macOS major version or tier and the architecture it expects; the [README](https://github.com/hupe1980/procage#%EF%B8%8F-platforms) lists the measured builds. macOS 15 is untested.
+The evidence in the threat model was recorded on macOS 26.6.2 (25G83, arm64) and Linux 7.0.14-linuxkit (aarch64, Landlock ABI 8) in containers for tiers T1 and T2; lower ABIs are also exercised through `CageOptionsExt::with_landlock_abi`, and every ABI step on a real kernel in the kernel matrix below. CI runs the kernel facts, the escape suites and the explain oracle on every push, on GitHub's macOS 26 and 27 (arm64) runners and on Ubuntu 24.04 (x86_64 and arm64) and 26.04 (x86_64), each Linux runner as shipped (tier T2) and with Ubuntu's documented sysctl lifted (tier T1), and in a container under Docker's default seccomp profile (tier T2) without and with `CAP_SYS_PTRACE`. The race canaries of R-36 flip a socket address and swap descriptors 100,000 times per run (`PROCAGE_RACE_ITERATIONS`). Each lane asserts the macOS major version or tier and the architecture it expects; the [README](https://github.com/hupe1980/procage#%EF%B8%8F-platforms) lists the measured builds. macOS 15 is untested.
 
 On Linux, CI also boots Ubuntu mainline kernels with virtme-ng, one job per Landlock ABI step: 5.15 (ABI 1), 6.6 (3), 6.8 (4), 6.12 (6), 7.0 (8), 7.1 (9), 7.2 (10) and 7.3 (11). Each runs the kernel facts with the expected ABI and every Linux suite. `just kernel` boots the same kernels locally under QEMU.
 

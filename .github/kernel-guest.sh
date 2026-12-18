@@ -5,7 +5,8 @@
 # runs; the exit status says whether any failed.
 set -u
 export PROCAGE_EXPECT_TIER=T1 PROCAGE_KF_EXPECT_TIER=T1 \
-    PROCAGE_KF_EXPECT_ABI="$PROCAGE_LANE_ABI"
+    PROCAGE_KF_EXPECT_ABI="$PROCAGE_LANE_ABI" PROCAGE_EXPECT_NET_SUPERVISOR=1 \
+    PROCAGE_RACE_ITERATIONS=$((100000 / ${PROCAGE_TIME_SCALE:-1}))
 echo "kernel: $(uname -r), $(date -u +%Y-%m-%d)"
 status=0
 run() {

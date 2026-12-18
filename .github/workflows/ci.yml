@@ -143,6 +143,8 @@ jobs:
       PROCAGE_KF_EXPECT_TIER: ${{ matrix.tier }}
       PROCAGE_KF_EXPECT_ARCH: ${{ matrix.arch }}
       PROCAGE_EXPECT_TIER: ${{ matrix.tier }}
+      # Yama ptrace_scope 1 lets the parent take its descendants' sockets.
+      PROCAGE_EXPECT_NET_SUPERVISOR: "1"
       # The R-33 race canary (SR-001): 10,000 swaps against T1 spawns.
       PROCAGE_RACE_ATTEMPTS: "10000"
     steps:
@@ -195,6 +197,23 @@ jobs:
           node-version: "22"
       - name: npm package, built and packed as the release does (escape subset and example)
         run: bindings/nodejs/build.sh all
+
+  container:
+    # Tier T2 in containers: Docker's default seccomp profile refuses
+    # pidfd_getfd (a supervised network is a gap), and allows it with
+    # CAP_SYS_PTRACE (the R-36 and loopback canaries run).
+    name: container (Docker default seccomp profile, T2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        with:
+          tool: just
+      - run: just linux
+      - run: just linux-egress
 
   kernels:
     name: kernel ${{ matrix.kernel }}

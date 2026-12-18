@@ -39,19 +39,7 @@ All notable changes to procage are listed here. The format follows
 
 ### Added
 
-- **The `procage` command** (crate `procage-cli`, `cargo install
-  procage-cli`; optional, the library needs no helper binary): `run`
-  cages a command, passes its exit status through (125, 126, 127 when it
-  could not start), forwards signals and shows each denial with the
-  narrowest change that would allow it, never applied; `--receipt` and
-  `--report` write JSON. `check`, `explain`, `diff`, `lower`, `preset`
-  answer from the library. Std-only argument parsing; no configuration
-  file or environment variable is read.
-- **A JSON Schema of the policy format** (draft 2020-12, format version
-  2): `procage schema`, published at
-  `https://hupe1980.github.io/procage/schema/policy.json`. Name it with
-  `"$schema"` in a policy file; the reader ignores the key. Tested in both
-  directions against the reader.
+
 - **The API that 1.0 freezes** (one API on every OS; see Changed and
   Removed for every replacement):
   - `Cage`, `Child`, `CageOptions`, `SpawnArgs`, `CageError`,

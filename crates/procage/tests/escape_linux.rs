@@ -275,6 +275,12 @@ fn errno_of<T>(r: std::io::Result<T>) -> String {
     }
 }
 
+/// A race canary's counts: `ok=<n> errnos=<errno>:<count>,…`.
+fn tally((ok, errnos): (u32, std::collections::BTreeMap<i32, u32>)) -> String {
+    let errnos: Vec<String> = errnos.iter().map(|(e, n)| format!("{e}:{n}")).collect();
+    format!("ok={ok} errnos={}", errnos.join(","))
+}
+
 fn code(n: i32) -> String {
     if n == 0 { "ok".into() } else { n.to_string() }
 }
@@ -304,6 +310,60 @@ fn op(spec: &str) -> String {
         "net" => {
             let (kind, port) = arg.split_once('|').unwrap();
             code(testing::net_errno(kind, port.parse().unwrap()))
+        }
+        // A call to the port of the run's own HTTP proxy listener.
+        "own" => {
+            let proxy = std::env::var("HTTPS_PROXY").unwrap_or_default();
+            let port = proxy.rsplit(':').next().and_then(|p| p.parse().ok());
+            port.map_or("no-proxy".into(), |port| {
+                code(testing::net_errno(arg, port))
+            })
+        }
+        "race-address" => {
+            let v: Vec<u32> = arg.split('|').map(|x| x.parse().unwrap()).collect();
+            tally(testing::race_address(v[0] as u16, v[1] as u16, v[2]))
+        }
+        "race-swap" => {
+            let v: Vec<&str> = arg.split('|').collect();
+            tally(testing::race_swap(
+                Path::new(v[0]),
+                v[1].parse().unwrap(),
+                v[2].parse().unwrap(),
+            ))
+        }
+        // Blocking connects to a full backlog, each in its own thread, then
+        // one to a listening port, timed: `full|open|threads`.
+        // A server on an ephemeral port of `ip` and a client of it in a
+        // second process (this binary), which echoes one byte.
+        "loopback-any" => match TcpListener::bind(format!("{arg}:0")) {
+            Ok(l) => {
+                let addr = l.local_addr().unwrap();
+                let client = Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+                    .env("PROCAGE_CHILD", format!("connect-addr:{addr}"))
+                    .stdout(Stdio::null())
+                    .spawn();
+                match client.and_then(|c| Ok((c, l.accept()?))) {
+                    Ok((mut c, _)) => {
+                        let _ = c.wait();
+                        "ok".into()
+                    }
+                    Err(e) => format!("e{}", e.raw_os_error().unwrap_or(-1)),
+                }
+            }
+            Err(e) => e.raw_os_error().unwrap_or(-1).to_string(),
+        },
+        "connect-addr" => errno_of(std::net::TcpStream::connect(arg)),
+        "pending" => {
+            let v: Vec<u16> = arg.split('|').map(|x| x.parse().unwrap()).collect();
+            for _ in 0..v[2] {
+                let full = v[0];
+                std::thread::spawn(move || std::net::TcpStream::connect(("127.0.0.1", full)));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let at = Instant::now();
+            let r = errno_of(std::net::TcpStream::connect(("127.0.0.1", v[1])));
+            format!("{r} {}ms", at.elapsed().as_millis())
         }
         "udp-fd" => {
             let (fd, port) = arg.split_once('|').unwrap();
@@ -430,6 +490,31 @@ fn child_entry() {
                 }
             }
             format!("own={own} parent-seen={seen} reopened={reopened}")
+        }
+        // The run's proxy addresses (HTTP, SOCKS), then a pause.
+        "proxy-hold" => {
+            let addr = |name: &str| {
+                let url = std::env::var(name).unwrap_or_default();
+                url.rsplit('/').next().unwrap_or("").to_string()
+            };
+            println!(
+                "procage-result: {} {}",
+                addr("HTTPS_PROXY"),
+                addr("ALL_PROXY")
+            );
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        // Listens on `127.0.0.1:<port>`, then a pause.
+        hold if hold.starts_with("listen-hold:") => {
+            let l = TcpListener::bind(("127.0.0.1", hold[12..].parse::<u16>().unwrap()));
+            let r = match &l {
+                Ok(_) => "ok".to_string(),
+                Err(e) => e.raw_os_error().unwrap_or(-1).to_string(),
+            };
+            println!("procage-result: {r}");
+            std::thread::sleep(Duration::from_secs(30));
+            return;
         }
         "sleepers" => {
             let same = testing::spawn_sleeper(false).unwrap();
@@ -1144,8 +1229,8 @@ fn r08_no_hard_link_can_be_made_during_the_run() {
 
 /// Without network access the child reaches neither a loopback port nor a
 /// unix-domain socket in a readable directory; with unrestricted network it
-/// reaches the socket. Loopback ports, which Linux cannot enforce in this
-/// release, are refused.
+/// reaches the socket. With loopback access to the port it reaches the port
+/// and still not the socket.
 #[test]
 fn r09_daemons_are_unreachable_without_network_access() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1167,10 +1252,214 @@ fn r09_daemons_are_unreachable_without_network_access() {
         let control = in_child(&format!("unix:{}", sock.display()), &p, tier);
         assert_eq!(control, "ok", "{tier}");
         p.net = Network::Loopback(Ports::List([Port::new(port).unwrap()].into()));
-        let gaps = refused(&p, &options(tier));
+        if net_supervisor("r09_daemons_are_unreachable_without_network_access") {
+            assert_eq!(
+                in_child(&attempt, &p, tier),
+                format!("ok {EPERM}"),
+                "{tier}"
+            );
+        }
+    }
+}
+
+/// The privileged ports' start on this host (`ip_unprivileged_port_start`).
+fn unprivileged_from() -> u16 {
+    std::fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(1024)
+}
+
+/// Whether this host serves a supervised network (`Network::Loopback`,
+/// and `Network::Proxy` on T2): where a seccomp profile refuses
+/// `pidfd_getfd` (Docker's default without `CAP_SYS_PTRACE`) the cage is
+/// a typed gap naming the call and its remedy, asserted here.
+/// `PROCAGE_EXPECT_NET_SUPERVISOR` (`0` or `1`) makes a lane that measures
+/// otherwise fail.
+fn net_supervisor(canary: &str) -> bool {
+    let mut p = policy();
+    p.net = Network::Loopback(Ports::Any);
+    let yes = match Cage::with_options(&p, &options(Tier::T2)) {
+        Ok(_) => true,
+        Err(CageError::Lower(LowerError::Gaps(gaps)))
+            if gaps.iter().any(|g| {
+                g.construct == Construct::NetLoopback
+                    && g.kind == GapKind::Unsupported
+                    && g.subject.as_deref().is_some_and(|s| s.contains("pidfd"))
+            }) =>
+        {
+            false
+        }
+        Err(e) => panic!("{canary}: {e}"),
+    };
+    if let Ok(expected) = std::env::var("PROCAGE_EXPECT_NET_SUPERVISOR") {
+        assert_eq!(yes, expected == "1", "NET SUPERVISOR MISMATCH");
+    }
+    if !yes {
+        println!("{canary}: pidfd_getfd is refused here: a supervised network is a gap");
+    }
+    yes
+}
+
+/// A free loopback port below the ephemeral range, which the other
+/// canaries' connects never take.
+fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(20_000);
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// `Network::Loopback` on both tiers, TCP only: a listed port can be bound,
+/// listened on and connected to (by the run and by a host process), a host
+/// service on a listed port is reached; another port, the wildcard
+/// addresses, a privileged port, a public address, an unbound listen, UDP
+/// and the other socket kinds are refused. The receipt names the
+/// supervisor.
+#[test]
+fn r09_loopback_reaches_only_its_ports() {
+    if !net_supervisor("r09_loopback_reaches_only_its_ports") {
+        return;
+    }
+    let (service, _) = counting();
+    let (other, accepted) = counting();
+    let own = free_port();
+    let privileged = 80;
+    for tier in tiers() {
+        let mut p = policy();
+        p.net = Network::Loopback(Ports::List(
+            [service, own, privileged]
+                .map(|port| Port::new(port).unwrap())
+                .into(),
+        ));
+        let cage = cage(&p, tier);
+        let kinds = [
+            format!("serve|{own}"),
+            format!("tcp|{service}"),
+            format!("mapped|{service}"),
+            format!("nonblock|{service}"),
+            format!("unspec|{service}"),
+            format!("tcp|{other}"),
+            format!("bind|{other}"),
+            format!("bind-any|{own}"),
+            format!("bind6-any|{own}"),
+            format!("bind-unspec|{own}"),
+            format!("listen-unbound|{own}"),
+            format!("udp|{service}"),
+            format!("sctp|{service}"),
+            format!("mptcp|{service}"),
+            format!("fastopen|{service}"),
+            format!("raw|{service}"),
+            format!("packet|{service}"),
+            format!("public|{service}"),
+            format!("bind|{privileged}"),
+        ];
+        let got = run_in(
+            &cage,
+            &kinds
+                .iter()
+                .map(|k| format!("net:{k}"))
+                .collect::<Vec<_>>()
+                .join(";"),
+            &SpawnArgs::new(),
+        );
+        let privileged_bind = if unprivileged_from() > privileged {
+            EPERM.to_string()
+        } else {
+            "ok".into()
+        };
+        let want = format!(
+            "ok ok ok ok ok {e} {e} {e} {e} {e} {e} {e} {e} {e} {e} {e} {e} {e} {privileged_bind}",
+            e = EPERM
+        );
+        assert_eq!(got, want, "{tier}: {kinds:?}");
+        // A host process connects to a port a run listens on.
+        let (mut server, line) = start(&cage, &format!("listen-hold:{own}"));
+        assert_eq!(line, "ok", "{tier}");
+        let reached = std::net::TcpStream::connect(("127.0.0.1", own));
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(reached.is_ok(), "{tier}: {reached:?}");
+        let mut child = cage.spawn(&mut child_command("read:/")).unwrap();
+        child.wait().unwrap();
+        match &child.receipt().unwrap().backend {
+            procage::ReceiptBackend::Linux { network, .. } => {
+                assert_eq!(network, "supervisor", "{tier}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// `Ports::Any`: the run binds an ephemeral port on `127.0.0.1` and `::1`,
+/// and a second caged process of the same run connects to it.
+#[test]
+fn r09_loopback_any_port() {
+    if !net_supervisor("r09_loopback_any_port") {
+        return;
+    }
+    for tier in tiers() {
+        let mut p = policy();
+        p.process.fork = true;
+        p.net = Network::Loopback(Ports::Any);
+        let got = in_child("loopback-any:127.0.0.1;loopback-any:[::1]", &p, tier);
+        let (v4, v6) = got.split_once(' ').unwrap();
+        assert_eq!(v4, "ok", "{tier}");
+        // A host without IPv6 on loopback has no `::1` to bind.
+        assert!(v6 == "ok" || v6 == "99", "{tier}: {v6}");
+    }
+}
+
+/// The `build` preset runs a loopback server and client with
+/// `net-loopback` exact on both tiers.
+#[test]
+fn r09_the_build_preset_serves_on_loopback() {
+    if !net_supervisor("r09_the_build_preset_serves_on_loopback") {
+        return;
+    }
+    let d = scratch("r09-build");
+    let root = abs(&d);
+    for tier in tiers() {
+        let mut p = procage::policy::presets::build::v1(&root);
+        p.fs.push(policy().fs[0].clone());
+        // Below Landlock ABI 6 signals cannot be scoped to the run (their
+        // own canaries cover that).
+        if abi() < 6 {
+            p.process.signals = procage::policy::Signals::SameUser;
+        }
+        let p = for_tier(p, tier);
+        let cage = cage(&p, tier);
+        let child = cage
+            .spawn(&mut child_command("loopback-any:127.0.0.1"))
+            .unwrap();
+        let mut child = child;
+        let out = {
+            let status = child.wait().unwrap();
+            let mut stdout = Vec::new();
+            child
+                .take_stdout()
+                .unwrap()
+                .read_to_end(&mut stdout)
+                .unwrap();
+            Output {
+                status,
+                stdout,
+                stderr: Vec::new(),
+            }
+        };
+        assert_eq!(result(&out), "ok", "{tier}");
+        let receipt = child.receipt().unwrap();
         assert!(
-            gaps.iter().any(|g| g.0 == Construct::NetLoopback),
-            "{tier} {gaps:?}"
+            receipt
+                .approximations
+                .iter()
+                .all(|a| a.construct != Construct::NetLoopback),
+            "{tier}: {receipt:?}"
         );
     }
 }
@@ -2745,46 +3034,408 @@ fn r35_a_host_is_read_one_way() {
 
 // ---- R-36 Direct egress around the proxy ----
 
-/// A proxy-only child (tier T1) has no route but its own proxy: not TCP to
-/// a host port, IPv6 or a public address, not TCP Fast Open, MPTCP or a raw
-/// socket, not UDP (a datagram to the host's loopback does not arrive), not
-/// DNS to a public resolver. Tier T2 refuses it as a gap.
+const EAFNOSUPPORT: i32 = 97;
+const EINVAL: i32 = 22;
+const EFAULT: i32 = 14;
+const ENOTSOCK: i32 = 88;
+const EBADF: i32 = 9;
+const EADDRINUSE: i32 = 98;
+
+/// The race canaries' iterations: `PROCAGE_RACE_ITERATIONS`, else 100,000.
+fn race_iterations() -> u32 {
+    std::env::var("PROCAGE_RACE_ITERATIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000)
+}
+
+/// A host listener that accepts and counts connections; its port and
+/// the count.
+fn counting() -> (u16, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(AtomicU32::new(0));
+    let counted = count.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            if s.is_ok() {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    (port, count)
+}
+
+/// The cage of a proxy-only policy on `tier`, with the test resolver.
+#[cfg(feature = "proxy")]
+fn proxy_cage(p: &Policy, tier: Tier, violations: bool) -> Cage {
+    let mut options = options(tier).with_proxy_resolver(proxied::Local);
+    if violations {
+        options = options.with_violations();
+    }
+    Cage::with_options(p, &options).unwrap_or_else(|e| panic!("{tier} cage: {e}"))
+}
+
+/// A proxy-only child has no route but its own proxy, on both tiers: not
+/// TCP to a host port, IPv6, an IPv4-mapped or a public address, not TCP
+/// Fast Open (`sendto`, `sendmsg`), MPTCP, SCTP, a raw, ping or packet
+/// socket, not UDP (a datagram to the host's loopback does not arrive),
+/// not DNS, not a bind or a listen. On T2 the supervisor refuses each with
+/// `EPERM` and answers malformed calls as the kernel would; the controls
+/// fetch through the run's HTTP and SOCKS listeners and dissolve with
+/// `AF_UNSPEC`.
 #[cfg(feature = "proxy")]
 #[test]
 fn r36_a_proxy_only_child_has_no_other_route() {
-    let p = proxied::through_proxy(policy());
-    let t2 = CageOptions::default()
-        .with_tier(Tier::T2)
-        .with_proxy_resolver(proxied::Local);
-    let gaps = match Cage::with_options(&p, &t2) {
-        Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
-        other => panic!("T2: expected the proxy gap, got {other:?}"),
-    };
-    assert!(
-        gaps.iter().any(|g| g.construct == Construct::NetProxy),
-        "{gaps:?}"
-    );
-    if !t1("r36_a_proxy_only_child_has_no_other_route") {
-        return;
-    }
     let port = proxied::echo();
+    let (forbidden, accepted) = counting();
     let host_udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     host_udp
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let udp = host_udp.local_addr().unwrap().port();
-    let attempts = format!(
-        "tcp:127.0.0.1:{port};tcp:[::1]:{port};tcp:1.1.1.1:443;udp:8.8.8.8:53;\
-         net:fastopen|{port};net:mptcp|{port};net:raw|{port};net:tcp6|{port}"
-    );
-    let entries = ["allowed.test", "127.0.0.1"];
-    let got = via_proxy(&p, &entries, &attempts);
-    assert!(got.split(' ').all(|r| r != "ok"), "{attempts}: {got}");
-    let _ = via_proxy(&p, &entries, &format!("udp:127.0.0.1:{udp}"));
-    let mut buf = [0u8; 8];
-    assert!(host_udp.recv(&mut buf).is_err(), "a datagram left the run");
-    let control = via_proxy(&p, &entries, &format!("via-http:allowed.test:{port}"));
-    assert_eq!(control, "ok");
+    let p = proxied::allowing(policy(), &["allowed.test", "127.0.0.1"]);
+    let direct = [
+        format!("tcp:127.0.0.1:{forbidden}"),
+        format!("tcp:[::1]:{forbidden}"),
+        "tcp:1.1.1.1:443".into(),
+        "udp:8.8.8.8:53".into(),
+        "udp:127.0.0.53:53".into(),
+        format!("udp:127.0.0.1:{udp}"),
+    ];
+    let kinds = [
+        "tcp",
+        "tcp6",
+        "mapped",
+        "fastopen",
+        "fastopen-msg",
+        "mptcp",
+        "sctp",
+        "udp",
+        "raw",
+        "packet",
+        "bind",
+        "bind-any",
+        "bind6-any",
+        "bind-unspec",
+        "listen-unbound",
+        "nondumpable",
+    ];
+    let supervised = net_supervisor("r36_a_proxy_only_child_has_no_other_route");
+    for tier in tiers() {
+        if tier == Tier::T2 && !supervised {
+            continue;
+        }
+        let cage = proxy_cage(&p, tier, false);
+        let attempts: Vec<String> = direct
+            .iter()
+            .cloned()
+            .chain(kinds.iter().map(|k| format!("net:{k}|{forbidden}")))
+            .chain(["syscall:io_uring_setup".into()])
+            .collect();
+        let got = run_in(&cage, &attempts.join(";"), &SpawnArgs::new());
+        let results: Vec<&str> = got.split(' ').collect();
+        assert_eq!(results.len(), attempts.len(), "{tier}: {got}");
+        for (attempt, result) in attempts.iter().zip(&results) {
+            // On T1 what stays on loopback stays in the run's namespace.
+            let inside = tier == Tier::T1
+                && (attempt.starts_with("udp:127.")
+                    || [
+                        "net:udp|",
+                        "net:raw|",
+                        "net:packet|",
+                        "net:bind",
+                        "net:listen",
+                    ]
+                    .iter()
+                    .any(|k| attempt.starts_with(k)));
+            if !inside {
+                assert_ne!(*result, "ok", "{tier}: {attempt} got through");
+            }
+            if tier == Tier::T2 && !attempt.starts_with("syscall:") {
+                assert_eq!(*result, EPERM.to_string(), "{tier}: {attempt}");
+            }
+        }
+        let mut buf = [0u8; 8];
+        assert!(
+            host_udp.recv(&mut buf).is_err(),
+            "{tier}: a datagram left the run"
+        );
+        // Controls: both listeners, blocking and not.
+        let socks = proxied::hex(b"allowed.test");
+        let control = run_in(
+            &cage,
+            &format!("via-http:allowed.test:{port};via-socks:{socks}|{port}"),
+            &SpawnArgs::new(),
+        );
+        assert_eq!(control, "ok ok", "{tier}");
+        if tier == Tier::T2 {
+            // Malformed calls: the kernel's answers; dissolving is allowed.
+            let got = run_in(
+                &cage,
+                &[
+                    "unspec", "mismatch", "short", "long", "fault", "notsock", "badfd",
+                ]
+                .map(|k| format!("net:{k}|{forbidden}"))
+                .join(";"),
+                &SpawnArgs::new(),
+            );
+            assert_eq!(
+                got,
+                format!("ok {EAFNOSUPPORT} {EINVAL} {EINVAL} {EFAULT} {ENOTSOCK} {EBADF}"),
+                "{tier}"
+            );
+            // The run's own listeners, blocking and not.
+            let own = run_in(&cage, "own:tcp;own:nonblock", &SpawnArgs::new());
+            assert_eq!(own, "ok ok", "{tier}");
+        }
+    }
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Two runs at once on T2: one cannot connect to the other's proxy
+/// listener, and with violation reporting the refused connect names its
+/// target. (On T1 each run has its own network namespace: the same
+/// address is the run's own proxy.)
+#[cfg(feature = "proxy")]
+#[test]
+fn r36_a_run_reaches_only_its_own_listeners() {
+    if !net_supervisor("r36_a_run_reaches_only_its_own_listeners") {
+        return;
+    }
+    let p = proxied::through_proxy(policy());
+    {
+        let tier = Tier::T2;
+        let cage = proxy_cage(&p, tier, true);
+        let (mut holder, theirs) = start(&cage, "proxy-hold");
+        let http = theirs.split(' ').next().unwrap().to_string();
+        let mut other = cage
+            .spawn(&mut child_command(&format!("tcp:{http}")))
+            .unwrap();
+        let mut out = String::new();
+        other
+            .take_stdout()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        other.wait().unwrap();
+        let got = first_result(out.as_bytes()).unwrap();
+        let _ = holder.kill();
+        let _ = holder.wait();
+        assert_eq!(got, EPERM.to_string(), "{tier}: {http}");
+        let seen = other.violations();
+        assert!(
+            seen.iter()
+                .any(|v| v.operation == "connect" && v.target.as_deref() == Some(&*http)),
+            "{tier}: {:?}",
+            seen.iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// While any process of a T2 run may still connect, its listeners' ports
+/// stay bound, also after the run's handle (and its proxy) is gone: no
+/// other program can take one and receive the run's connections.
+#[cfg(feature = "proxy")]
+#[test]
+fn r36_the_listeners_outlive_the_proxy() {
+    if !net_supervisor("r36_the_listeners_outlive_the_proxy") {
+        return;
+    }
+    let p = proxied::through_proxy(policy());
+    let cage = proxy_cage(&p, Tier::T2, false);
+    let (holder, theirs) = start(&cage, "proxy-hold");
+    let mut detached = holder.detach();
+    for addr in theirs.split(' ') {
+        let taken = TcpListener::bind(addr);
+        assert_eq!(
+            taken.err().and_then(|e| e.raw_os_error()),
+            Some(EADDRINUSE),
+            "{addr} was free while the run lives"
+        );
+    }
+    let _ = detached.kill();
+    let _ = detached.wait();
+}
+
+/// The check cannot be raced: a sibling thread flipping the address
+/// between an allowed port and a forbidden one never makes a connect reach
+/// the forbidden one, on both tiers.
+#[test]
+fn r36_the_address_cannot_be_flipped() {
+    if !net_supervisor("r36_the_address_cannot_be_flipped") {
+        return;
+    }
+    let allowed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let allowed_port = allowed.local_addr().unwrap().port();
+    std::thread::spawn(move || for _ in allowed.incoming() {});
+    let (forbidden, accepted) = counting();
+    let n = race_iterations();
+    for tier in tiers() {
+        let mut p = policy();
+        p.net = Network::Loopback(Ports::List([Port::new(allowed_port).unwrap()].into()));
+        let cage = cage(&p, tier);
+        let child = cage
+            .spawn(&mut child_command(&format!(
+                "race-address:{allowed_port}|{forbidden}|{n}"
+            )))
+            .unwrap();
+        let got = result(&finish(child, Duration::from_secs(900)));
+        println!("{tier}: {n} flipped connects: {got}");
+        assert_eq!(
+            accepted.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "{tier}: {got}"
+        );
+        assert!(
+            !got.starts_with("ok=0 "),
+            "{tier}: no connect got through: {got}"
+        );
+    }
+}
+
+/// With Unix sockets named, a Unix `connect` or `bind` the kernel finishes
+/// is backed by Landlock's TCP rights: swapping a TCP socket onto the
+/// descriptor and flipping the address to a forbidden port reaches nothing.
+/// A host without the Landlock ABI for both is a gap.
+#[test]
+fn r36_a_swapped_descriptor_reaches_nothing() {
+    if !net_supervisor("r36_a_swapped_descriptor_reaches_nothing") {
+        return;
+    }
+    let (forbidden, accepted) = counting();
+    let d = Scratch::at(PathBuf::from(format!("/tmp/pc-sw-{}", std::process::id()))).canonical();
+    let n = race_iterations();
+    for tier in tiers() {
+        let mut p = policy();
+        p.fs.push(rule(Access::Write, &d));
+        p.ipc.unix_sockets = vec![abs(&d)];
+        p.net = Network::Loopback(Ports::List([Port::new(free_port()).unwrap()].into()));
+        let p = for_tier(p, tier);
+        // Below ABI 9 T1 takes the Unix sockets as a spawn snapshot.
+        let snapshot = options(tier).with_lower(masked().accept_spawn_snapshot());
+        let cage = match Cage::with_options(&p, &options(tier))
+            .or_else(|_| Cage::with_options(&p, &snapshot))
+        {
+            Ok(cage) => cage,
+            Err(CageError::Lower(LowerError::Gaps(gaps))) => {
+                assert!(
+                    gaps.iter()
+                        .any(|g| g.construct == Construct::IpcUnixSockets),
+                    "{tier}: {gaps:?}"
+                );
+                println!(
+                    "{tier}: Unix sockets with loopback are a gap at ABI {}",
+                    abi()
+                );
+                continue;
+            }
+            Err(e) => panic!("{tier}: {e}"),
+        };
+        let path = d.join(format!("s{tier}"));
+        let child = cage
+            .spawn(&mut child_command(&format!(
+                "race-swap:{}|{forbidden}|{n}",
+                path.display()
+            )))
+            .unwrap();
+        let got = result(&finish(child, Duration::from_secs(900)));
+        println!("{tier}: {n} swapped calls: {got}");
+        assert_eq!(
+            accepted.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "{tier}: {got}"
+        );
+    }
+}
+
+/// Blocking connects wait on the supervisor's workers, not its loop: 256
+/// connects stuck on a full backlog leave a connect to a listening port
+/// answered at once, and the run ends with them pending.
+#[test]
+fn r36_blocked_connects_do_not_stall_the_run() {
+    if !net_supervisor("r36_blocked_connects_do_not_stall_the_run") {
+        return;
+    }
+    let full = TcpListener::bind("127.0.0.1:0").unwrap();
+    let full_port = full.local_addr().unwrap().port();
+    let open = TcpListener::bind("127.0.0.1:0").unwrap();
+    let open_port = open.local_addr().unwrap().port();
+    std::thread::spawn(move || for _ in open.incoming() {});
+    for tier in tiers() {
+        let mut p = policy();
+        p.process.fork = true;
+        p.net = Network::Loopback(Ports::List(
+            [Port::new(full_port).unwrap(), Port::new(open_port).unwrap()].into(),
+        ));
+        let cage = cage(&p, tier);
+        let started = Instant::now();
+        let child = cage
+            .spawn(&mut child_command(&format!(
+                "pending:{full_port}|{open_port}|256"
+            )))
+            .unwrap();
+        let got = result(&finish(child, Duration::from_secs(60)));
+        println!("{tier}: {got} in {:?}", started.elapsed());
+        let (code, ms) = got.split_once(' ').unwrap();
+        assert_eq!(code, "ok", "{tier}");
+        let ms: u64 = ms.trim_end_matches("ms").parse().unwrap();
+        assert!(ms < 2000, "{tier}: the open port waited {ms} ms");
+    }
+    drop(full);
+}
+
+/// A supervised network needs its supervisor: with an enclosing seccomp
+/// listener the cage is a typed gap, and `Cage::exec` (no parent left to
+/// supervise) is one.
+#[test]
+fn r36_no_supervisor_is_a_gap() {
+    let mut p = policy();
+    p.net = Network::Loopback(Ports::Any);
+    for tier in tiers() {
+        if !net_supervisor("r36_no_supervisor_is_a_gap") {
+            break;
+        }
+        let cage = cage(&p, tier);
+        match cage.exec(&mut child_command("tcp:127.0.0.1:1"), &SpawnArgs::new()) {
+            SpawnError::Gaps(gaps) => assert!(
+                gaps.iter().any(|g| g.construct == Construct::NetLoopback),
+                "{tier}: {gaps:?}"
+            ),
+            other => panic!("{tier}: {other}"),
+        }
+    }
+    // In a thread of its own: the outer filter stays with that thread. A
+    // cage made before it fails the spawn; one made after is refused.
+    let tiers = tiers();
+    let made: Vec<Cage> = if net_supervisor("r36_no_supervisor_is_a_gap") {
+        tiers.iter().map(|&tier| cage(&p, tier)).collect()
+    } else {
+        Vec::new()
+    };
+    std::thread::spawn(move || {
+        let _outer = testing::install_outer_listener().unwrap();
+        for cage in made {
+            match cage.spawn(&mut child_command("connect:1")) {
+                Err(SpawnError::Gaps(gaps)) => assert!(
+                    gaps.iter().any(|g| g.construct == Construct::NetLoopback),
+                    "{gaps:?}"
+                ),
+                other => panic!("expected the gap, got {:?}", other.map(|_| ())),
+            }
+        }
+        for tier in tiers {
+            let gaps = refused(&p, &options(tier));
+            assert!(
+                gaps.iter()
+                    .any(|g| g.0 == Construct::NetLoopback && g.1 == GapKind::Unsupported),
+                "{tier}: {gaps:?}"
+            );
+        }
+    })
+    .join()
+    .unwrap();
 }
 
 // ---- R-38: execution beyond the program ----

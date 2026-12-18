@@ -52,3 +52,10 @@ path = "fuzz_targets/elf.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sockaddr"
+path = "fuzz_targets/sockaddr.rs"
+test = false
+doc = false
+bench = false

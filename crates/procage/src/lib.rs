@@ -369,8 +369,11 @@ pub mod macos {
 ///
 /// **Limits:** no PID namespace or private `/proc`, so signal scoping needs
 /// Landlock ABI 6; with `Lifetime::Tree`, a descendant that double-forks and
-/// starts its own session outlives the run; no loopback networking (a gap on
-/// both tiers); `Network::Proxy` needs T1; on T2, Unix-socket restrictions
+/// starts its own session outlives the run; `Network::Loopback` (both tiers)
+/// and `Network::Proxy` on T2 need the run's seccomp supervisor, which takes
+/// the child's sockets with `pidfd_getfd` (a gap where a seccomp profile
+/// refuses it, such as Docker's default without `CAP_SYS_PTRACE`), and
+/// loopback is TCP only; on T2, Unix-socket restrictions
 /// need Landlock ABI 9, and protect (and hide inside a writable tree) are
 /// gaps; glob rules are gaps on both tiers; the probe is cached per process.
 #[cfg(target_os = "linux")]

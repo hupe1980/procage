@@ -76,28 +76,19 @@ impl Resolve for Local {
 }
 
 fn options() -> CageOptions {
-    #[cfg(target_os = "linux")]
-    let options = {
-        use procage::linux::CageOptionsExt;
-        CageOptions::default().with_tier(procage::policy::Tier::T1)
-    };
-    #[cfg(target_os = "macos")]
-    let options = CageOptions::default();
-    options.with_proxy_resolver(Local)
+    CageOptions::default().with_proxy_resolver(Local)
 }
 
-/// Whether this host can run the proxy tier (always on macOS; T1 on Linux).
+/// Whether this host can run a proxy-only cage (always on macOS; on Linux
+/// T1, and T2 where the run's supervisor may take the child's sockets).
 fn supported() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let t1 = procage::linux::probe().tier == Some(procage::policy::Tier::T1);
-        if !t1 {
-            println!("proxy-only cages need tier T1 on Linux; not applicable here");
+    match Cage::with_options(&policy(), &options()) {
+        Ok(_) => true,
+        Err(e) => {
+            println!("no proxy-only cage on this host: {e}");
+            false
         }
-        t1
     }
-    #[cfg(target_os = "macos")]
-    true
 }
 
 /// An echo host on loopback; its port.
@@ -385,22 +376,31 @@ fn a_run_reaches_only_its_own_listener() {
     assert_eq!(refused(&held), 0, "{held:#?}");
 }
 
+/// On T2 a proxy-only cage is served by the run's supervisor where the
+/// parent may take the child's sockets (`pidfd_getfd`); elsewhere it is a
+/// typed gap naming the call.
 #[cfg(target_os = "linux")]
 #[test]
-fn tier_t2_refuses_a_proxy_only_cage() {
+fn tier_t2_serves_a_proxy_only_cage_or_names_the_gap() {
     use procage::linux::CageOptionsExt;
     let opts = CageOptions::default()
         .with_tier(procage::policy::Tier::T2)
         .with_proxy_resolver(Local);
-    match Cage::with_options(&policy(), &opts) {
+    let served = match Cage::with_options(&policy(), &opts) {
+        Ok(_) => true,
         Err(procage::CageError::Lower(procage::policy::LowerError::Gaps(gaps))) => {
             assert!(
                 gaps.iter()
-                    .any(|g| g.construct == procage::policy::Construct::NetProxy),
+                    .any(|g| g.construct == procage::policy::Construct::NetProxy
+                        && g.subject.as_deref().is_some_and(|s| s.contains("pidfd"))),
                 "{gaps:?}"
             );
+            false
         }
-        other => panic!("expected the proxy gap, got {other:?}"),
+        Err(e) => panic!("{e}"),
+    };
+    if let Ok(expected) = std::env::var("PROCAGE_EXPECT_NET_SUPERVISOR") {
+        assert_eq!(served, expected == "1", "NET SUPERVISOR MISMATCH");
     }
 }
 

@@ -3,7 +3,9 @@
 //!
 //! - with violation reporting, every `EPERM` deny: `EPERM`, then records it;
 //! - under `Exec::Never`, `execve` and `execveat`: `CONTINUE` while the exec
-//!   sentinel is open, `EPERM` once it has hung up.
+//!   sentinel is open, `EPERM` once it has hung up;
+//! - under a supervised network (`Network::Proxy` on tier T2,
+//!   `Network::Loopback`), `connect`, `bind` and `listen`: see [`network`].
 //!
 //! The child hands over the listener (and with `Exec::Never` the read end of
 //! the sentinel, a pipe whose close-on-exec write end only the child holds)
@@ -17,11 +19,13 @@
 //! record is then complete. Without a supervisor the kernel answers
 //! `ENOSYS`, so a call stays refused.
 
+use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
+use procage_policy::linux::endpoint::{self, Addr, Call};
 use procage_policy::linux::{Action, SeccompRule, Syscall};
 
 use super::{seccomp, sys};
@@ -37,6 +41,37 @@ pub(crate) enum Started {
     Refused(i32),
     /// Nothing arrived from the child (the errno of the last receive).
     Missing(i32),
+    /// The supervised network cannot be served: the parent could not take
+    /// the child's descriptor or read its memory (the errno, and which).
+    /// The child was told and fails before its exec.
+    Unconfirmed(i32, &'static str),
+}
+
+/// A run's supervised network: what it allows, whether Unix `connect` and
+/// `bind` may be left to the kernel, the number of the child's end of the
+/// hand-over socket (for the confirmation), and what the supervisor keeps
+/// until no process of the run is left (the run's proxy).
+pub(crate) struct Net {
+    pub(crate) rule: endpoint::Rule,
+    /// The child's Landlock domain refuses its own TCP connect and bind.
+    pub(crate) backstop: bool,
+    pub(crate) child_socket: libc::c_int,
+    /// The run's proxy, put here once it serves: it serves, and its
+    /// listeners stay bound, while any process of the run may connect, so
+    /// a port it listens on is never another program's for this run.
+    pub(crate) keep: Keep,
+}
+
+/// What a supervisor keeps until no process of its run is left.
+pub(crate) type Keep = Arc<Mutex<Option<Box<dyn Send>>>>;
+
+/// Drops what a supervisor keeps, when the supervisor ends.
+struct Kept(Keep);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        drop(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
 }
 
 /// A supervisor waiting for the hand-over of a spawn in progress. Dropping
@@ -60,6 +95,7 @@ pub(crate) fn start(
     socket: OwnedFd,
     rules: Arc<[SeccompRule]>,
     record: Option<Sink>,
+    net: Option<Net>,
 ) -> std::io::Result<Pending> {
     let (wake_read, wake_write) = sys::pipe()?;
     let (tell, started) = mpsc::sync_channel(1);
@@ -75,7 +111,23 @@ pub(crate) fn start(
                 }
             }
             let (listener, sentinel) = match sys::receive(&socket) {
-                Ok(sys::HandOver::Listener(listener, sentinel)) => (listener, sentinel),
+                Ok(sys::HandOver::Listener {
+                    listener,
+                    sentinel,
+                    pid,
+                    at,
+                }) => {
+                    if let Some(net) = &net {
+                        // The child waits for this before its exec.
+                        let confirmed = confirm(pid, at, net.child_socket);
+                        let _ = sys::confirm(&socket, confirmed.map_err(|(e, _)| e));
+                        if let Err((errno, what)) = confirmed {
+                            let _ = tell.send(Started::Unconfirmed(errno, what));
+                            return;
+                        }
+                    }
+                    (listener, sentinel)
+                }
                 Ok(sys::HandOver::Refused(errno)) => {
                     let _ = tell.send(Started::Refused(errno));
                     return;
@@ -90,7 +142,13 @@ pub(crate) fn start(
             drop(tell);
             // Set however the thread ends, so no wait outlives it.
             let _set = SetOnDrop(&done);
-            supervise(&listener, sentinel.as_ref(), &rules, record.as_ref());
+            supervise(
+                Arc::new(listener),
+                sentinel.as_ref(),
+                &rules,
+                record.as_ref(),
+                net,
+            );
         })?;
     Ok(Pending {
         wake: Some(wake_write),
@@ -131,12 +189,36 @@ impl Drop for SetOnDrop<'_> {
     }
 }
 
+/// That the parent can take descriptors of process `pid` and read its
+/// memory: a duplicate of `fd` (the child's end of the hand-over socket)
+/// and the byte at `at`, which holds 1.
+fn confirm(pid: libc::pid_t, at: u64, fd: libc::c_int) -> Result<(), (i32, &'static str)> {
+    let pidfd = sys::pidfd_open(pid).map_err(|e| (e, "pidfd_open"))?;
+    drop(sys::pidfd_getfd(&pidfd, fd).map_err(|e| (e, "pidfd_getfd"))?);
+    let mut byte = [0u8; 1];
+    sys::read_memory(pid, at, &mut byte).map_err(|e| (e, "process_vm_readv"))?;
+    if byte[0] == 1 {
+        Ok(())
+    } else {
+        Err((libc::EPROTO, "process_vm_readv"))
+    }
+}
+
 fn supervise(
-    listener: &OwnedFd,
+    listener: Arc<OwnedFd>,
     sentinel: Option<&OwnedFd>,
     rules: &[SeccompRule],
     record: Option<&Sink>,
+    net: Option<Net>,
 ) {
+    // Ended when this returns (no process of the run is left), before the
+    // run's end is signalled: the proxy's refusals are in the record.
+    let _kept = net.as_ref().map(|net| Kept(net.keep.clone()));
+    let net = net.map(|net| Served {
+        workers: Workers::new(listener.clone()),
+        net,
+    });
+    let listener = &*listener;
     let numbered: Vec<(u32, &SeccompRule)> = rules
         .iter()
         .filter(|r| matches!(r.action, Action::Eperm | Action::Supervise))
@@ -159,6 +241,15 @@ fn supervise(
             .iter()
             .find(|(nr, r)| *nr == n.nr && r.condition.matches(&n.args))
             .map(|(_, r)| *r);
+        if let Some(call) = rule.and_then(network_call) {
+            match &net {
+                Some(served) => network(listener, &n, call, served, record),
+                None => {
+                    let _ = sys::answer_eperm(listener, n.id);
+                }
+            }
+            continue;
+        }
         // The run's own exec: the sentinel is open, so the program has not
         // started yet. Anything else is refused.
         if rule.is_some_and(|r| r.action == Action::Supervise)
@@ -180,31 +271,393 @@ fn supervise(
             .unwrap_or((n.pid, "?".to_string()));
         let _ = sys::answer_eperm(listener, n.id);
         let operation = rule.map_or_else(|| format!("syscall {}", n.nr), |r| r.syscall.to_string());
-        let violation = Violation {
+        push(
+            record,
             pid,
-            process: name,
-            kind: crate::ViolationKind::of(&operation),
+            name,
             operation,
-            target: rule.and_then(|r| target(&r.syscall, &n.args)),
-            denied_by: rule.map_or(DeniedBy::Unknown("unmatched".into()), |r| {
+            rule.and_then(|r| target(&r.syscall, &n.args)),
+            rule.map_or(DeniedBy::Unknown("unmatched".into()), |r| {
                 DeniedBy::from_reason(r.reason)
             }),
-            received: SystemTime::now(),
-            repeats: 1,
-        };
-        lock(record).push(violation);
+        );
     }
 }
 
-/// The process (thread group) of thread `tid` and its name.
-fn process_of(tid: u32) -> Option<(u32, String)> {
+/// Records one refused call.
+fn push(
+    record: &Sink,
+    pid: u32,
+    process: String,
+    operation: String,
+    target: Option<String>,
+    denied_by: DeniedBy,
+) {
+    lock(record).push(Violation {
+        pid,
+        process,
+        kind: crate::ViolationKind::of(&operation),
+        operation,
+        target,
+        denied_by,
+        received: SystemTime::now(),
+        repeats: 1,
+    });
+}
+
+/// The network call a supervised rule stands for.
+fn network_call(rule: &SeccompRule) -> Option<Call> {
+    if rule.action != Action::Supervise {
+        return None;
+    }
+    match rule.syscall {
+        Syscall::Connect => Some(Call::Connect),
+        Syscall::Bind => Some(Call::Bind),
+        Syscall::Listen => Some(Call::Listen),
+        _ => None,
+    }
+}
+
+/// A run's supervised network while it is served.
+struct Served {
+    net: Net,
+    workers: Workers,
+}
+
+/// What became of one supervised network call.
+enum Verdict {
+    /// Answered with this result (an error the kernel would give itself, or
+    /// the performed call's).
+    Answer(Result<i64, i32>),
+    /// Refused by the policy: `EPERM`, recorded with this target.
+    Refuse(String),
+    /// A Unix `connect` or `bind`, left to the kernel.
+    Continue,
+    /// Withdrawn meanwhile: nothing is performed, nothing answered.
+    Withdrawn,
+    /// A blocking connect handed to a worker, which answers.
+    Queued,
+}
+
+/// Decides and, where allowed, performs one `connect`, `bind` or `listen`
+/// of the run:
+///
+/// 1. the calling thread's process, and a duplicate of the socket it names
+///    (`pidfd_getfd`): the object checked is the object acted on;
+/// 2. its family, type and protocol, read from the duplicate. A Unix
+///    `connect` or `bind` resolves a path in the child's context and is
+///    left to the kernel (`CONTINUE`) only where the child's Landlock
+///    domain refuses its own TCP connect and bind, so a sibling thread that
+///    puts a TCP socket at the descriptor gains nothing; a Unix `listen` is
+///    performed. Any socket but TCP is refused;
+/// 3. the address, read once into the supervisor's memory (`listen`: the
+///    duplicate's own address), parsed and decided by the
+///    [`endpoint::Rule`];
+/// 4. the call still pending (`SECCOMP_IOCTL_NOTIF_ID_VALID`), the allowed
+///    call is performed on the duplicate with the supervisor's copy, and
+///    the kernel's result is the child's. A blocking `connect` runs on a
+///    worker, so it never delays another call of the run.
+///
+/// `CONTINUE` is never the answer to an IP call.
+fn network(
+    listener: &OwnedFd,
+    n: &sys::Notification,
+    call: Call,
+    served: &Served,
+    record: Option<&Sink>,
+) {
+    let verdict = decide(listener, n, call, served);
+    let refused = match verdict {
+        Verdict::Withdrawn | Verdict::Queued => return,
+        Verdict::Continue => {
+            let _ = sys::answer_continue(listener, n.id);
+            return;
+        }
+        Verdict::Answer(result) => {
+            let _ = sys::answer(listener, n.id, result);
+            return;
+        }
+        Verdict::Refuse(target) => target,
+    };
+    let _ = sys::answer_eperm(listener, n.id);
+    if let Some(record) = record {
+        let (pid, name) = process_of(n.pid).unwrap_or((n.pid, "?".to_string()));
+        let operation = match call {
+            Call::Connect => "connect",
+            Call::Bind => "bind",
+            _ => "listen",
+        };
+        push(
+            record,
+            pid,
+            name,
+            operation.into(),
+            Some(refused),
+            DeniedBy::NotGranted,
+        );
+    }
+}
+
+fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served) -> Verdict {
+    let pidfd = match process_fd(n.pid) {
+        Ok(pidfd) => pidfd,
+        Err(e) => {
+            return Verdict::Refuse(format!(
+                "a process the parent cannot open ({})",
+                std::io::Error::from_raw_os_error(e)
+            ));
+        }
+    };
+    let dup = match sys::pidfd_getfd(&pidfd, n.args[0] as i32) {
+        Ok(dup) => dup,
+        Err(libc::EBADF) => return Verdict::Answer(Err(libc::EBADF)),
+        Err(e) => {
+            return Verdict::Refuse(format!(
+                "a socket the parent cannot take ({})",
+                std::io::Error::from_raw_os_error(e)
+            ));
+        }
+    };
+    let (domain, kind, protocol) = match sys::socket_kind(&dup) {
+        Ok(k) => k,
+        Err(e) => return Verdict::Answer(Err(e)),
+    };
+    if domain == libc::AF_UNIX {
+        return match call {
+            Call::Connect | Call::Bind if served.net.backstop => {
+                if sys::notification_valid(listener, n.id) {
+                    Verdict::Continue
+                } else {
+                    Verdict::Withdrawn
+                }
+            }
+            Call::Connect | Call::Bind => {
+                Verdict::Refuse("AF_UNIX without Landlock's TCP rights".into())
+            }
+            _ => performed(listener, n, &dup, &sys::NetCall::Listen(n.args[1] as i32)),
+        };
+    }
+    let tcp = (domain == libc::AF_INET || domain == libc::AF_INET6)
+        && kind & 0xf == libc::SOCK_STREAM
+        && protocol == libc::IPPROTO_TCP;
+    if !tcp {
+        return Verdict::Refuse(format!("family {domain} type {kind} protocol {protocol}"));
+    }
+    let mut buf = [0u8; endpoint::MAX_LEN];
+    let len = match call {
+        Call::Listen => match sys::local_address(&dup) {
+            Ok((own, len)) => {
+                buf = own;
+                len
+            }
+            Err(e) => return Verdict::Answer(Err(e)),
+        },
+        _ => {
+            // As the kernel: a negative or oversized length is `EINVAL`.
+            let len = n.args[2] as i32;
+            let Some(len) = usize::try_from(len)
+                .ok()
+                .filter(|&l| l <= endpoint::MAX_LEN)
+            else {
+                return Verdict::Answer(Err(libc::EINVAL));
+            };
+            let Ok(tid) = libc::pid_t::try_from(n.pid) else {
+                return Verdict::Answer(Err(libc::EFAULT));
+            };
+            if let Err(e) = sys::read_memory(tid, n.args[1], &mut buf[..len]) {
+                return Verdict::Answer(Err(e));
+            }
+            len
+        }
+    };
+    let bytes = &buf[..len];
+    // As the kernel: the family first (a connect to `AF_UNSPEC` dissolves
+    // the association; a bind to it on an IPv4 socket is the wildcard),
+    // then the length the socket's own family needs.
+    let [a, b, ..] = *bytes else {
+        return Verdict::Answer(Err(libc::EINVAL));
+    };
+    let family = i32::from(u16::from_ne_bytes([a, b]));
+    let unspec = family == libc::AF_UNSPEC;
+    if family != domain && !(unspec && call == Call::Connect) {
+        if unspec && call == Call::Bind && domain == libc::AF_INET {
+            return Verdict::Refuse("AF_UNSPEC (the wildcard address)".into());
+        }
+        let needed = if domain == libc::AF_INET6 { 24 } else { 16 };
+        return Verdict::Answer(Err(if len < needed {
+            libc::EINVAL
+        } else {
+            libc::EAFNOSUPPORT
+        }));
+    }
+    let addr = match endpoint::parse(bytes) {
+        Ok(addr) => addr,
+        Err(endpoint::AddrError::Short) => return Verdict::Answer(Err(libc::EINVAL)),
+        Err(_) => return Verdict::Answer(Err(libc::EAFNOSUPPORT)),
+    };
+    if !served.net.rule.allows(call, &addr) {
+        return Verdict::Refuse(match addr {
+            Addr::Ip(a) => a.to_string(),
+            _ => "AF_UNSPEC".into(),
+        });
+    }
+    if !sys::notification_valid(listener, n.id) {
+        return Verdict::Withdrawn;
+    }
+    match call {
+        Call::Connect if !sys::nonblocking(&dup).unwrap_or(false) => {
+            served.workers.submit(Job {
+                id: n.id,
+                fd: dup,
+                addr: bytes.to_vec(),
+            });
+            Verdict::Queued
+        }
+        Call::Connect => performed(listener, n, &dup, &sys::NetCall::Connect(bytes)),
+        Call::Bind => performed(listener, n, &dup, &sys::NetCall::Bind(bytes)),
+        _ => performed(listener, n, &dup, &sys::NetCall::Listen(n.args[1] as i32)),
+    }
+}
+
+/// `call` performed on `fd` once the notification is confirmed pending.
+fn performed(
+    listener: &OwnedFd,
+    n: &sys::Notification,
+    fd: &OwnedFd,
+    call: &sys::NetCall<'_>,
+) -> Verdict {
+    if !sys::notification_valid(listener, n.id) {
+        return Verdict::Withdrawn;
+    }
+    Verdict::Answer(sys::perform(fd, call).map(|()| 0))
+}
+
+/// The most workers that perform a run's blocking connects at once.
+const MAX_WORKERS: usize = 512;
+
+/// A blocking connect, decided and confirmed pending, to perform.
+struct Job {
+    id: u64,
+    fd: OwnedFd,
+    addr: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    idle: usize,
+    total: usize,
+    closed: bool,
+}
+
+/// The workers of one run: started when a job finds no idle one, reused,
+/// at most [`MAX_WORKERS`]; a job past that waits for one. Each waiting
+/// job is a blocked thread of the child, so the child's own thread count
+/// bounds them first.
+struct Workers {
+    listener: Arc<OwnedFd>,
+    state: Arc<(Mutex<Queue>, Condvar)>,
+}
+
+impl Workers {
+    fn new(listener: Arc<OwnedFd>) -> Workers {
+        Workers {
+            listener,
+            state: Arc::default(),
+        }
+    }
+
+    fn submit(&self, job: Job) {
+        let (queue, wake) = &*self.state;
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.jobs.push_back(job);
+        if q.jobs.len() > q.idle && q.total < MAX_WORKERS {
+            let (listener, state) = (self.listener.clone(), self.state.clone());
+            let started = std::thread::Builder::new()
+                .name("procage-connect".into())
+                .stack_size(64 * 1024)
+                .spawn(move || work(&listener, &state));
+            if started.is_ok() {
+                q.total += 1;
+            } else if q.total == 0 {
+                // No worker at all: perform it here rather than never.
+                let job = q.jobs.pop_back();
+                drop(q);
+                if let Some(job) = job {
+                    run(&self.listener, job);
+                }
+                return;
+            }
+        }
+        wake.notify_one();
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        let (queue, wake) = &*self.state;
+        queue.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        wake.notify_all();
+    }
+}
+
+fn work(listener: &OwnedFd, state: &(Mutex<Queue>, Condvar)) {
+    let (queue, wake) = state;
+    loop {
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        let job = loop {
+            if let Some(job) = q.jobs.pop_front() {
+                break job;
+            }
+            if q.closed {
+                q.total -= 1;
+                return;
+            }
+            q.idle += 1;
+            q = wake.wait(q).unwrap_or_else(|e| e.into_inner());
+            q.idle -= 1;
+        };
+        drop(q);
+        run(listener, job);
+    }
+}
+
+fn run(listener: &OwnedFd, job: Job) {
+    let result = sys::perform(&job.fd, &sys::NetCall::Connect(&job.addr)).map(|()| 0);
+    let _ = sys::answer(listener, job.id, result);
+}
+
+/// A process file descriptor of the process of thread `tid`: the thread
+/// itself when it leads its process (`pidfd_open` refuses other threads
+/// before Linux 6.9), else the process `/proc` names. A thread that exited
+/// and whose id was reused is caught later: its notification is no longer
+/// valid, and nothing is performed.
+fn process_fd(tid: u32) -> Result<OwnedFd, i32> {
+    let tid = libc::pid_t::try_from(tid).map_err(|_| libc::ESRCH)?;
+    // A thread that does not lead its group: `EINVAL` before Linux 6.9,
+    // `ENOENT` after; its group's leader then.
+    match sys::pidfd_open(tid) {
+        Err(libc::EINVAL | libc::ENOENT) => {
+            let tgid = tgid_of(tid.unsigned_abs()).ok_or(libc::ESRCH)?;
+            sys::pidfd_open(libc::pid_t::try_from(tgid).map_err(|_| libc::ESRCH)?)
+        }
+        other => other,
+    }
+}
+
+fn tgid_of(tid: u32) -> Option<u32> {
     let status = std::fs::read_to_string(format!("/proc/{tid}/status")).ok()?;
-    let tgid: u32 = status
+    status
         .lines()
         .find_map(|l| l.strip_prefix("Tgid:"))?
         .trim()
         .parse()
-        .ok()?;
+        .ok()
+}
+
+/// The process (thread group) of thread `tid` and its name.
+fn process_of(tid: u32) -> Option<(u32, String)> {
+    let tgid = tgid_of(tid)?;
     let name = std::fs::read_to_string(format!("/proc/{tgid}/comm")).ok()?;
     Some((tgid, name.trim_end().to_string()))
 }

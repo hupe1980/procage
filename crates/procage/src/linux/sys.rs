@@ -737,9 +737,9 @@ impl Bridge {
 }
 
 /// The child's side of the run's supervisor: the notifying filter, its end
-/// of the socket pair, whether exec is supervised (`Exec::Never`), and a
-/// control buffer for the listener and the exec sentinel, all allocated in
-/// the parent.
+/// of the socket pair, whether exec is supervised (`Exec::Never`), whether
+/// the network is, and a control buffer for the listener and the exec
+/// sentinel, all allocated in the parent.
 pub(crate) struct Notify {
     pub(crate) filter: Vec<Insn>,
     pub(crate) socket: OwnedFd,
@@ -747,11 +747,15 @@ pub(crate) struct Notify {
     /// The plan supervises exec: the child makes the exec sentinel, and a
     /// refused listener fails the spawn (no filter without the exec rules).
     pub(crate) exec: bool,
+    /// The plan supervises the network: a refused listener fails the spawn,
+    /// and the child waits for the supervisor to confirm that it can take
+    /// the child's descriptors and read its memory before the exec.
+    pub(crate) network: bool,
 }
 
 impl Notify {
     /// The hand-over for `filter`, with the child's end `socket`.
-    pub(crate) fn new(filter: Vec<Insn>, socket: OwnedFd, exec: bool) -> Notify {
+    pub(crate) fn new(filter: Vec<Insn>, socket: OwnedFd, exec: bool, network: bool) -> Notify {
         // SAFETY: CMSG_SPACE only computes a size.
         let space = unsafe { libc::CMSG_SPACE(2 * std::mem::size_of::<c_int>() as u32) } as usize;
         Notify {
@@ -759,7 +763,40 @@ impl Notify {
             socket,
             control: vec![0; space],
             exec,
+            network,
         }
+    }
+}
+
+/// The hand-over message: `1`, the child's pid and the address of this
+/// message's first byte in the child (little-endian), with the listener
+/// (and the exec sentinel) attached; or `0` and the errno of a refused
+/// listener.
+const HAND_OVER_LEN: usize = 13;
+
+/// Installs `filter` with a listener, waiting killably once a call is
+/// received where the kernel offers it (Linux 5.19), else without.
+fn install_listener(filter: &mut [Insn]) -> Result<c_int, i32> {
+    let flags = libc::SECCOMP_FILTER_FLAG_NEW_LISTENER;
+    match install_filter(filter, flags | libc::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV) {
+        Err(libc::EINVAL) => install_filter(filter, flags),
+        other => other,
+    }
+}
+
+/// Waits for the supervisor's confirmation (network only): `1`, or `0` and
+/// the errno with which taking a descriptor or reading memory failed.
+fn confirmed(socket: c_int) -> Result<(), i32> {
+    let mut answer = [0u8; 5];
+    // SAFETY: recv into five bytes on this frame.
+    let n = unsafe { libc::recv(socket, answer.as_mut_ptr().cast(), answer.len(), 0) };
+    match (n, answer[0]) {
+        (5, 1) => Ok(()),
+        (5, 0) => Err(i32::from_le_bytes([
+            answer[1], answer[2], answer[3], answer[4],
+        ])),
+        (n, _) if n < 0 => Err(errno()),
+        _ => Err(libc::EPROTO),
     }
 }
 
@@ -1113,21 +1150,33 @@ impl ChildPlan {
             // could be answered, so the spawn fails.
             Some(notify) => {
                 let socket = notify.socket.as_raw_fd();
-                match install_filter(&mut notify.filter, libc::SECCOMP_FILTER_FLAG_NEW_LISTENER) {
+                match install_listener(&mut notify.filter) {
                     Ok(listener) => {
                         let mut ends = [-1 as c_int; 2];
+                        // The message on this frame, which stays until the
+                        // confirmation: the supervisor reads its first byte
+                        // from this process's memory.
+                        let mut message = [0u8; HAND_OVER_LEN];
+                        message[0] = 1;
+                        // SAFETY: getpid takes no arguments.
+                        message[1..5].copy_from_slice(&unsafe { libc::getpid() }.to_le_bytes());
+                        let at = message.as_ptr() as u64;
+                        message[5..].copy_from_slice(&at.to_le_bytes());
                         let sent = if notify.exec {
                             // SAFETY: pipe2 fills two descriptors on this frame.
                             match check_int(unsafe {
                                 libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC)
                             }) {
-                                Ok(()) => {
-                                    send(socket, &[1], &[listener, ends[0]], &mut notify.control)
-                                }
+                                Ok(()) => send(
+                                    socket,
+                                    &message,
+                                    &[listener, ends[0]],
+                                    &mut notify.control,
+                                ),
                                 Err(e) => Err(e),
                             }
                         } else {
-                            send(socket, &[1], &[listener], &mut notify.control)
+                            send(socket, &message, &[listener], &mut notify.control)
                         };
                         // SAFETY: closing the listener and the sentinel's read
                         // end this sequence created; the write end stays until
@@ -1139,8 +1188,15 @@ impl ChildPlan {
                             }
                         }
                         sent.map_err(|e| fail(steps::LISTENER, e))?;
+                        if notify.network {
+                            confirmed(socket).map_err(|e| fail(steps::LISTENER, e))?;
+                        }
+                        // The message lives until here.
+                        std::hint::black_box(&message);
                     }
-                    Err(refused) if notify.exec => return Err(fail(steps::LISTENER, refused)),
+                    Err(refused) if notify.exec || notify.network => {
+                        return Err(fail(steps::LISTENER, refused));
+                    }
                     Err(refused) => {
                         install_filter(&mut self.filter, 0).map_err(|e| fail(steps::SECCOMP, e))?;
                         let mut status = [0u8; 5];
@@ -1556,72 +1612,343 @@ pub(crate) fn udp_send_errno(fd: c_int, port: u16) -> i32 {
     if rc == -1 { errno() } else { 0 }
 }
 
-/// One direct route to `127.0.0.1:port` (for procage's tests): `fastopen`
-/// (TCP Fast Open data in `sendto`), `mptcp`, `raw` (an ICMP socket) or
-/// `tcp6` (`::1`); the errno, or 0 when it got through.
+/// One network call to `port` (for procage's tests); the errno, or 0 when
+/// it got through. The socket and the call:
+///
+/// - `tcp`, `tcp6` (`::1`), `mapped` (`::ffff:127.0.0.1`), `mptcp`,
+///   `sctp`, `udp`: a connect of that kind to loopback; `public`: to
+///   `1.1.1.1`;
+/// - `raw` (ICMP), `packet`: a socket of that kind (and a send);
+/// - `fastopen`, `fastopen-msg`: TCP Fast Open data in `sendto`, `sendmsg`;
+/// - `nonblock`: a non-blocking connect (`EINPROGRESS` counts as 0);
+/// - `nondumpable`: a connect after `PR_SET_DUMPABLE` 0;
+/// - `unspec`, `mismatch`, `short`, `long`, `fault`: a connect to
+///   `AF_UNSPEC`, an IPv6 address on an IPv4 socket, an 8-byte and a
+///   129-byte length, an address the process cannot read;
+/// - `notsock`, `badfd`: a connect on `/dev/null`, on a closed number;
+/// - `bind`, `bind-any`, `bind6-any`, `bind-unspec`: a bind to
+///   `127.0.0.1:port`, `0.0.0.0:port`, `[::]:port`, `AF_UNSPEC`;
+/// - `serve`: a bind to `127.0.0.1:port`, a listen and a connect to it;
+/// - `listen-unbound`: a listen on a socket never bound.
 pub(crate) fn net_errno(kind: &str, port: u16) -> i32 {
-    let v4 = libc::sockaddr_in {
+    let v4 = |ip: std::net::Ipv4Addr| libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
         sin_port: port.to_be(),
         sin_addr: libc::in_addr {
-            s_addr: u32::from(std::net::Ipv4Addr::LOCALHOST).to_be(),
+            s_addr: u32::from(ip).to_be(),
         },
         sin_zero: [0; 8],
     };
-    // SAFETY: an all-zero sockaddr_in6 is valid; the fields are set below.
-    let mut v6: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
-    v6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-    v6.sin6_port = port.to_be();
-    v6.sin6_addr.s6_addr = std::net::Ipv6Addr::LOCALHOST.octets();
+    let v6 = |ip: std::net::Ipv6Addr| {
+        // SAFETY: an all-zero sockaddr_in6 is valid; the fields are set below.
+        let mut a: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+        a.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+        a.sin6_port = port.to_be();
+        a.sin6_addr.s6_addr = ip.octets();
+        a
+    };
+    let loopback = v4(std::net::Ipv4Addr::LOCALHOST);
+    let any = v4(std::net::Ipv4Addr::UNSPECIFIED);
+    let loopback6 = v6(std::net::Ipv6Addr::LOCALHOST);
+    let any6 = v6(std::net::Ipv6Addr::UNSPECIFIED);
+    let mapped = v6(std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped());
+    // SAFETY: an all-zero sockaddr is valid; its family is AF_UNSPEC.
+    let unspec: libc::sockaddr_in = unsafe { std::mem::zeroed() };
     let (family, kind_, protocol) = match kind {
-        "fastopen" => (libc::AF_INET, libc::SOCK_STREAM, 0),
         "mptcp" => (libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_MPTCP),
+        "sctp" => (libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_SCTP),
+        "udp" => (libc::AF_INET, libc::SOCK_DGRAM, 0),
         "raw" => (libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP),
-        "tcp6" => (libc::AF_INET6, libc::SOCK_STREAM, 0),
+        "packet" => (libc::AF_PACKET, libc::SOCK_RAW, 0),
+        "tcp6" | "mapped" | "bind6-any" => (libc::AF_INET6, libc::SOCK_STREAM, 0),
+        "tcp" | "public" | "fastopen" | "fastopen-msg" | "nonblock" | "nondumpable" | "unspec"
+        | "mismatch" | "short" | "long" | "fault" | "notsock" | "badfd" | "bind" | "bind-any"
+        | "bind-unspec" | "serve" | "listen-unbound" => (libc::AF_INET, libc::SOCK_STREAM, 0),
         _ => return libc::EINVAL,
     };
+    if kind == "nondumpable"
+        && let Err(e) = prctl(libc::PR_SET_DUMPABLE, 0)
+    {
+        return e;
+    }
     // SAFETY: socket with integer arguments.
     let fd = unsafe { libc::socket(family, kind_ | libc::SOCK_CLOEXEC, protocol) };
     if fd < 0 {
         return errno();
     }
-    let len = |size: usize| size as libc::socklen_t;
-    // SAFETY: each call gets an address of the size it is told, and one
-    // byte from a local.
-    let rc = unsafe {
-        match kind {
-            "fastopen" => libc::sendto(
-                fd,
-                b"x".as_ptr().cast(),
-                1,
-                libc::MSG_FASTOPEN,
-                (&raw const v4).cast(),
-                len(std::mem::size_of::<libc::sockaddr_in>()),
-            ) as c_int,
-            "raw" => libc::sendto(
-                fd,
-                [8u8, 0, 0xf7, 0xff, 0, 0, 0, 0].as_ptr().cast(),
-                8,
-                0,
-                (&raw const v4).cast(),
-                len(std::mem::size_of::<libc::sockaddr_in>()),
-            ) as c_int,
-            "tcp6" => libc::connect(
-                fd,
-                (&raw const v6).cast(),
-                len(std::mem::size_of::<libc::sockaddr_in6>()),
-            ),
-            _ => libc::connect(
-                fd,
-                (&raw const v4).cast(),
-                len(std::mem::size_of::<libc::sockaddr_in>()),
-            ),
-        }
+    let size4 = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    let size6 = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+    let connect = |fd: c_int, addr: *const libc::sockaddr, len: libc::socklen_t| {
+        // SAFETY: connect reads at most `len` bytes from `addr`; an address
+        // the process cannot read is the point of `fault`.
+        let rc = unsafe { libc::connect(fd, addr, len) };
+        if rc < 0 { errno() } else { 0 }
     };
-    let result = if rc < 0 { errno() } else { 0 };
+    let bind = |fd: c_int, addr: *const libc::sockaddr, len: libc::socklen_t| {
+        // SAFETY: bind reads `len` bytes from `addr`, a local of that size.
+        let rc = unsafe { libc::bind(fd, addr, len) };
+        if rc < 0 { errno() } else { 0 }
+    };
+    let listen = |fd: c_int| {
+        // SAFETY: listen with integer arguments.
+        let rc = unsafe { libc::listen(fd, 8) };
+        if rc < 0 { errno() } else { 0 }
+    };
+    let result = match kind {
+        "fastopen" => {
+            // SAFETY: one byte from a static, an address of the size given.
+            let rc = unsafe {
+                libc::sendto(
+                    fd,
+                    b"x".as_ptr().cast(),
+                    1,
+                    libc::MSG_FASTOPEN,
+                    (&raw const loopback).cast(),
+                    size4,
+                )
+            };
+            if rc < 0 { errno() } else { 0 }
+        }
+        "fastopen-msg" => {
+            let mut byte = *b"x";
+            let mut iov = libc::iovec {
+                iov_base: byte.as_mut_ptr().cast(),
+                iov_len: 1,
+            };
+            // SAFETY: an all-zero msghdr is valid; the fields are set below.
+            let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+            msg.msg_name = (&raw const loopback).cast_mut().cast();
+            msg.msg_namelen = size4;
+            msg.msg_iov = &raw mut iov;
+            msg.msg_iovlen = 1;
+            // SAFETY: the message points at locals that outlive the call.
+            let rc = unsafe { libc::sendmsg(fd, &raw const msg, libc::MSG_FASTOPEN) };
+            if rc < 0 { errno() } else { 0 }
+        }
+        "raw" => {
+            // SAFETY: an ICMP echo request from a local, an address of the
+            // size given.
+            let rc = unsafe {
+                libc::sendto(
+                    fd,
+                    [8u8, 0, 0xf7, 0xff, 0, 0, 0, 0].as_ptr().cast(),
+                    8,
+                    0,
+                    (&raw const loopback).cast(),
+                    size4,
+                )
+            };
+            if rc < 0 { errno() } else { 0 }
+        }
+        "packet" => 0,
+        "tcp6" => connect(fd, (&raw const loopback6).cast(), size6),
+        "mapped" => connect(fd, (&raw const mapped).cast(), size6),
+        "public" => {
+            let public = v4(std::net::Ipv4Addr::new(1, 1, 1, 1));
+            connect(fd, (&raw const public).cast(), size4)
+        }
+        "nonblock" => {
+            // SAFETY: fcntl with integer arguments on our socket.
+            unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) };
+            match connect(fd, (&raw const loopback).cast(), size4) {
+                libc::EINPROGRESS => 0,
+                e => e,
+            }
+        }
+        "unspec" => connect(fd, (&raw const unspec).cast(), size4),
+        "mismatch" => connect(fd, (&raw const loopback6).cast(), size6),
+        "short" => connect(fd, (&raw const loopback).cast(), 8),
+        "long" => {
+            let buf = [0u8; 129];
+            connect(fd, buf.as_ptr().cast(), 129)
+        }
+        "fault" => connect(fd, 8 as *const libc::sockaddr, size4),
+        "notsock" => match std::fs::File::open("/dev/null") {
+            Ok(null) => connect(null.as_raw_fd(), (&raw const loopback).cast(), size4),
+            Err(e) => e.raw_os_error().unwrap_or(libc::EIO),
+        },
+        "badfd" => connect(1000, (&raw const loopback).cast(), size4),
+        "bind" => bind(fd, (&raw const loopback).cast(), size4),
+        "bind-any" => bind(fd, (&raw const any).cast(), size4),
+        "bind6-any" => bind(fd, (&raw const any6).cast(), size6),
+        "bind-unspec" => bind(fd, (&raw const unspec).cast(), size4),
+        "serve" => match bind(fd, (&raw const loopback).cast(), size4) {
+            0 => match listen(fd) {
+                0 => {
+                    // SAFETY: socket with integer arguments.
+                    let c = unsafe {
+                        libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0)
+                    };
+                    let rc = if c < 0 {
+                        errno()
+                    } else {
+                        connect(c, (&raw const loopback).cast(), size4)
+                    };
+                    if c >= 0 {
+                        // SAFETY: closing the socket this function created.
+                        unsafe { libc::close(c) };
+                    }
+                    rc
+                }
+                e => e,
+            },
+            e => e,
+        },
+        "listen-unbound" => listen(fd),
+        _ => connect(fd, (&raw const loopback).cast(), size4),
+    };
     // SAFETY: closing the socket this function created.
     unsafe { libc::close(fd) };
     result
+}
+
+/// What a race canary's connects gave: how many got through, and the
+/// errnos of the others, each with its count.
+pub(crate) type RaceTally = (u32, std::collections::BTreeMap<i32, u32>);
+
+/// A sockaddr a sibling thread changes while `connect` reads it: 16 bytes
+/// as atomics, so the flips are defined behaviour for this process; the
+/// kernel reads whatever is there.
+struct Flipping([std::sync::atomic::AtomicU16; 14]);
+
+impl Flipping {
+    /// An IPv4 address `127.0.0.1:port`, room for a Unix path after it.
+    fn v4(port: u16) -> Flipping {
+        let f = Flipping(Default::default());
+        f.set_v4(port);
+        f
+    }
+
+    fn set_v4(&self, port: u16) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let [a, b, c, d] = std::net::Ipv4Addr::LOCALHOST.octets();
+        self.0[0].store(libc::AF_INET as u16, Relaxed);
+        self.0[1].store(port.to_be(), Relaxed);
+        self.0[2].store(u16::from_ne_bytes([a, b]), Relaxed);
+        self.0[3].store(u16::from_ne_bytes([c, d]), Relaxed);
+        for w in &self.0[4..] {
+            w.store(0, Relaxed);
+        }
+    }
+
+    /// A Unix path (at most 25 bytes).
+    fn set_unix(&self, path: &[u8]) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut bytes = [0u8; 26];
+        bytes[..path.len().min(25)].copy_from_slice(&path[..path.len().min(25)]);
+        self.0[0].store(libc::AF_UNIX as u16, Relaxed);
+        for (i, pair) in bytes.chunks(2).enumerate() {
+            self.0[1 + i].store(u16::from_ne_bytes([pair[0], pair[1]]), Relaxed);
+        }
+    }
+
+    fn as_ptr(&self) -> *const libc::sockaddr {
+        self.0.as_ptr().cast()
+    }
+}
+
+/// Counts one call's result.
+fn tally(t: &mut RaceTally, rc: c_int) {
+    if rc == 0 {
+        t.0 += 1;
+    } else {
+        *t.1.entry(errno()).or_default() += 1;
+    }
+}
+
+/// Race canary (for procage's tests): `iterations` blocking connects of a
+/// fresh TCP socket to `127.0.0.1:allowed` while a sibling thread flips
+/// the port in the address between `allowed` and `forbidden`.
+pub(crate) fn race_address(allowed: u16, forbidden: u16, iterations: u32) -> RaceTally {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let addr = Flipping::v4(allowed);
+    let stop = AtomicBool::new(false);
+    let mut t = RaceTally::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (a, f) = (allowed.to_be(), forbidden.to_be());
+            while !stop.load(Relaxed) {
+                addr.0[1].store(f, Relaxed);
+                std::hint::spin_loop();
+                addr.0[1].store(a, Relaxed);
+            }
+        });
+        for _ in 0..iterations {
+            let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+            // SAFETY: socket with integer arguments.
+            let fd = unsafe { libc::socket(libc::AF_INET, kind, 0) };
+            if fd < 0 {
+                tally(&mut t, -1);
+                continue;
+            }
+            let size = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            // SAFETY: the address is 28 bytes of atomics that outlive the
+            // call; connect reads 16 of them.
+            let rc = unsafe { libc::connect(fd, addr.as_ptr(), size) };
+            tally(&mut t, rc);
+            // SAFETY: closing the socket this loop created.
+            unsafe { libc::close(fd) };
+        }
+        stop.store(true, Relaxed);
+    });
+    t
+}
+
+/// Race canary (for procage's tests): `iterations` connects, binds and
+/// listens on descriptor `N`, while one sibling thread puts a Unix socket
+/// and a TCP socket in turn at `N` and another flips the address between
+/// the Unix `path` and `127.0.0.1:forbidden`.
+pub(crate) fn race_swap(path: &[u8], forbidden: u16, iterations: u32) -> RaceTally {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let new = |family: c_int| {
+        // SAFETY: socket with integer arguments.
+        unsafe { libc::socket(family, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) }
+    };
+    let (unix, tcp, slot) = (new(libc::AF_UNIX), new(libc::AF_INET), new(libc::AF_UNIX));
+    if unix < 0 || tcp < 0 || slot < 0 {
+        let mut t = RaceTally::default();
+        tally(&mut t, -1);
+        return t;
+    }
+    let addr = Flipping::v4(forbidden);
+    addr.set_unix(path);
+    let stop = AtomicBool::new(false);
+    let mut t = RaceTally::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Relaxed) {
+                // SAFETY: dup3 onto a descriptor this function owns.
+                unsafe { libc::dup3(tcp, slot, libc::O_CLOEXEC) };
+                // SAFETY: as above.
+                unsafe { libc::dup3(unix, slot, libc::O_CLOEXEC) };
+            }
+        });
+        scope.spawn(|| {
+            while !stop.load(Relaxed) {
+                addr.set_v4(forbidden);
+                addr.set_unix(path);
+            }
+        });
+        let size = 28 as libc::socklen_t;
+        for i in 0..iterations {
+            // SAFETY: the address is 28 bytes of atomics that outlive the
+            // call; the descriptor may be either socket, which is the point.
+            let rc = unsafe {
+                match i % 3 {
+                    0 => libc::connect(slot, addr.as_ptr(), size),
+                    1 => libc::bind(slot, addr.as_ptr(), size),
+                    _ => libc::listen(slot, 1),
+                }
+            };
+            tally(&mut t, rc);
+        }
+        stop.store(true, Relaxed);
+    });
+    for fd in [unix, tcp, slot] {
+        // SAFETY: closing the sockets this function created.
+        unsafe { libc::close(fd) };
+    }
+    t
 }
 
 // ------------------------------------------------------------------ listener
@@ -1656,8 +1983,14 @@ pub(crate) fn socket_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
 
 /// What the child sent before its exec.
 pub(crate) enum HandOver {
-    /// The seccomp listener, and the exec sentinel when exec is supervised.
-    Listener(OwnedFd, Option<OwnedFd>),
+    /// The seccomp listener, the exec sentinel when exec is supervised, the
+    /// child's pid and the address of a byte in its memory that holds 1.
+    Listener {
+        listener: OwnedFd,
+        sentinel: Option<OwnedFd>,
+        pid: libc::pid_t,
+        at: u64,
+    },
     /// No listener: the errno the kernel gave; the plain filter is in force.
     Refused(i32),
 }
@@ -1665,7 +1998,7 @@ pub(crate) enum HandOver {
 /// Reads the child's message from the parent's end, without waiting (it
 /// was sent before the exec that the spawn waited for).
 pub(crate) fn receive(socket: &OwnedFd) -> Result<HandOver, i32> {
-    let mut bytes = [0u8; 5];
+    let mut bytes = [0u8; HAND_OVER_LEN];
     let mut iov = libc::iovec {
         iov_base: bytes.as_mut_ptr().cast(),
         iov_len: bytes.len(),
@@ -1714,7 +2047,21 @@ pub(crate) fn receive(socket: &OwnedFd) -> Result<HandOver, i32> {
     let mut fds = fds.into_iter();
     let (fd, sentinel) = (fds.next(), fds.next());
     match (bytes[0], fd) {
-        (1, Some(fd)) => Ok(HandOver::Listener(fd, sentinel)),
+        (1, Some(listener)) if n as usize == HAND_OVER_LEN => Ok(HandOver::Listener {
+            listener,
+            sentinel,
+            pid: i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]),
+            at: u64::from_le_bytes([
+                bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12],
+            ]),
+        }),
+        // A proxy listener (the T1 bridge): one byte.
+        (1, Some(listener)) => Ok(HandOver::Listener {
+            listener,
+            sentinel,
+            pid: 0,
+            at: 0,
+        }),
         (0, None) if n == 5 => Ok(HandOver::Refused(i32::from_le_bytes([
             bytes[1], bytes[2], bytes[3], bytes[4],
         ]))),
@@ -1794,28 +2141,17 @@ pub(crate) fn receive_notification(listener: &OwnedFd) -> Result<Notification, i
 /// else: no value, no flags (`SECCOMP_USER_NOTIF_FLAG_CONTINUE` would let the
 /// call run). `ENOENT`: the caller was interrupted and the call withdrawn.
 pub(crate) fn answer_eperm(listener: &OwnedFd, id: u64) -> Result<(), i32> {
-    let mut resp = libc::seccomp_notif_resp {
-        id,
-        val: 0,
-        error: -libc::EPERM,
-        flags: 0,
-    };
-    // SAFETY: the ioctl reads the structure on this frame.
-    let rc = unsafe {
-        libc::ioctl(
-            listener.as_raw_fd(),
-            libc::SECCOMP_IOCTL_NOTIF_SEND,
-            &raw mut resp,
-        )
-    };
-    if rc != 0 { Err(errno()) } else { Ok(()) }
+    answer(listener, id, Err(libc::EPERM))
 }
 
 /// Answers notification `id`: the call runs (`SECCOMP_USER_NOTIF_FLAG_CONTINUE`).
-/// Used only for the exec of a supervised run that its own child sequence
-/// issues before the program starts (the exec sentinel is still open): no
-/// code of the program runs yet, so no argument can change under the
-/// check, and none is checked.
+/// Used only where re-reading the arguments cannot matter: the exec of a
+/// supervised run that its own child sequence issues before the program
+/// starts (the exec sentinel is still open: no code of the program runs
+/// yet, and no argument is checked), and a Unix socket's `connect` or
+/// `bind` under a supervised network whose Landlock domain refuses the
+/// child's own TCP connect and bind (a socket swapped in gains nothing).
+/// Never for an IP decision.
 pub(crate) fn answer_continue(listener: &OwnedFd, id: u64) -> Result<(), i32> {
     let mut resp = libc::seccomp_notif_resp {
         id,
@@ -1916,6 +2252,181 @@ pub(crate) fn probe_listener() -> Result<(), i32> {
         libc::waitpid(pid, &raw mut status, 0);
     }
     if code == 0 { Ok(()) } else { Err(code) }
+}
+
+// ------------------------------------------------------------------ network
+
+/// `pidfd_getfd(pidfd, fd, 0)`: a duplicate of descriptor `fd` of the
+/// process (the same open file description), close-on-exec.
+pub(crate) fn pidfd_getfd(pidfd: &OwnedFd, fd: c_int) -> Result<OwnedFd, i32> {
+    // SAFETY: pidfd_getfd with integer arguments.
+    let rc = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_raw_fd(), fd, 0u32) };
+    let fd = c_int::try_from(check(rc)?).map_err(|_| libc::EBADF)?;
+    // SAFETY: the kernel just created this descriptor for us.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Reads `buf.len()` bytes at `addr` in the memory of thread `tid`
+/// (`process_vm_readv`, once): `EFAULT` unless every byte was read.
+pub(crate) fn read_memory(tid: libc::pid_t, addr: u64, buf: &mut [u8]) -> Result<(), i32> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    let local = libc::iovec {
+        iov_base: buf.as_mut_ptr().cast(),
+        iov_len: buf.len(),
+    };
+    let remote = libc::iovec {
+        iov_base: addr as usize as *mut libc::c_void,
+        iov_len: buf.len(),
+    };
+    // SAFETY: one local iovec over `buf`, which the call fills; the remote
+    // iovec names memory of the other process, which the kernel checks.
+    let n = unsafe { libc::process_vm_readv(tid, &raw const local, 1, &raw const remote, 1, 0) };
+    match usize::try_from(n) {
+        Ok(n) if n == buf.len() => Ok(()),
+        Ok(_) => Err(libc::EFAULT),
+        Err(_) => Err(errno()),
+    }
+}
+
+fn sockopt_int(fd: &OwnedFd, option: c_int) -> Result<c_int, i32> {
+    let mut value: c_int = 0;
+    let mut len = std::mem::size_of::<c_int>() as libc::socklen_t;
+    // SAFETY: getsockopt writes one int and its length on this frame.
+    let rc = unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            option,
+            (&raw mut value).cast(),
+            &raw mut len,
+        )
+    };
+    check_int(rc).map(|()| value)
+}
+
+/// The socket's family, type and protocol (`SO_DOMAIN`, `SO_TYPE`,
+/// `SO_PROTOCOL`); `ENOTSOCK` for another kind of file.
+pub(crate) fn socket_kind(fd: &OwnedFd) -> Result<(c_int, c_int, c_int), i32> {
+    Ok((
+        sockopt_int(fd, libc::SO_DOMAIN)?,
+        sockopt_int(fd, libc::SO_TYPE)?,
+        sockopt_int(fd, libc::SO_PROTOCOL)?,
+    ))
+}
+
+/// The socket's own address (`getsockname`): its bytes and length.
+pub(crate) fn local_address(fd: &OwnedFd) -> Result<([u8; 128], usize), i32> {
+    let mut buf = [0u8; 128];
+    let mut len = buf.len() as libc::socklen_t;
+    // SAFETY: getsockname writes at most `len` bytes into `buf` on this
+    // frame and the length into `len`.
+    let rc = unsafe { libc::getsockname(fd.as_raw_fd(), buf.as_mut_ptr().cast(), &raw mut len) };
+    check_int(rc).map(|()| (buf, (len as usize).min(buf.len())))
+}
+
+/// Whether the open file description is non-blocking.
+pub(crate) fn nonblocking(fd: &OwnedFd) -> Result<bool, i32> {
+    // SAFETY: fcntl F_GETFL with no argument.
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 {
+        return Err(errno());
+    }
+    Ok(flags & libc::O_NONBLOCK != 0)
+}
+
+/// A socket call the supervisor performs on a duplicate.
+pub(crate) enum NetCall<'a> {
+    Connect(&'a [u8]),
+    Bind(&'a [u8]),
+    Listen(c_int),
+}
+
+/// Performs `call` on `fd` with the supervisor's own copy of the address:
+/// the kernel's result.
+pub(crate) fn perform(fd: &OwnedFd, call: &NetCall<'_>) -> Result<(), i32> {
+    let len = |a: &[u8]| a.len() as libc::socklen_t;
+    // SAFETY: each address is a buffer of the supervisor's of the length
+    // given; listen takes integers.
+    let rc = unsafe {
+        match call {
+            NetCall::Connect(addr) => {
+                libc::connect(fd.as_raw_fd(), addr.as_ptr().cast(), len(addr))
+            }
+            NetCall::Bind(addr) => libc::bind(fd.as_raw_fd(), addr.as_ptr().cast(), len(addr)),
+            NetCall::Listen(backlog) => libc::listen(fd.as_raw_fd(), *backlog),
+        }
+    };
+    check_int(rc)
+}
+
+/// Answers notification `id` with `result`: the call returns the value, or
+/// fails with the errno. Never `CONTINUE`.
+pub(crate) fn answer(listener: &OwnedFd, id: u64, result: Result<i64, i32>) -> Result<(), i32> {
+    let (val, error) = match result {
+        Ok(val) => (val, 0),
+        Err(errno) => (0, -errno),
+    };
+    let mut resp = libc::seccomp_notif_resp {
+        id,
+        val,
+        error,
+        flags: 0,
+    };
+    // SAFETY: the ioctl reads the structure on this frame.
+    let rc = unsafe {
+        libc::ioctl(
+            listener.as_raw_fd(),
+            libc::SECCOMP_IOCTL_NOTIF_SEND,
+            &raw mut resp,
+        )
+    };
+    if rc != 0 { Err(errno()) } else { Ok(()) }
+}
+
+/// Sends the confirmation the child waits for: `1`, or `0` and `errno`.
+pub(crate) fn confirm(socket: &OwnedFd, result: Result<(), i32>) -> Result<(), i32> {
+    let mut message = [0u8; 5];
+    match result {
+        Ok(()) => message[0] = 1,
+        Err(errno) => message[1..].copy_from_slice(&errno.to_le_bytes()),
+    }
+    // SAFETY: send five bytes from this frame.
+    let n = unsafe {
+        libc::send(
+            socket.as_raw_fd(),
+            message.as_ptr().cast(),
+            message.len(),
+            libc::MSG_NOSIGNAL,
+        )
+    };
+    if n == 5 { Ok(()) } else { Err(errno()) }
+}
+
+/// Whether this process may take descriptors with `pidfd_getfd` (its own,
+/// so no access check applies): `Err` with the errno when a seccomp filter
+/// (Docker's default profile without `CAP_SYS_PTRACE`) or the kernel
+/// (`ENOSYS` before Linux 5.6) refuses the call.
+pub(crate) fn probe_getfd() -> Result<(), i32> {
+    // SAFETY: getpid has no arguments and cannot fail.
+    let pidfd = pidfd_open(unsafe { libc::getpid() })?;
+    pidfd_getfd(&pidfd, pidfd.as_raw_fd()).map(drop)
+}
+
+/// `ptrace_scope` of the Yama LSM (`None` without Yama).
+pub(crate) fn yama_ptrace_scope() -> Option<u8> {
+    std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+}
+
+/// The host's first unprivileged port (1024 when unreadable).
+pub(crate) fn unprivileged_port_start() -> u16 {
+    std::fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(1024)
 }
 
 /// Whether notification `id` is still pending (its caller still blocked).

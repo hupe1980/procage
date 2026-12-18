@@ -31,7 +31,7 @@ be `pathlib.Path`.
 `agent_workspace` lets the command read and write the workspace, run the
 system's programs and nothing else: no network, no secrets of the user's
 home, no writes outside the workspace. Other presets: `minimal`,
-`agent_readonly`, `build` (adds loopback networking; macOS only). Any
+`agent_readonly`, `build` (adds TCP on loopback). Any
 policy can also be loaded from procage's policy format (version 2; a
 proxy policy's `net.proxy` is its allowlist, for example
 `{"proxy": ["crates.io", "*.crates.io"]}`) with `Policy.from_json`.

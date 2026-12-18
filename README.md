@@ -116,7 +116,7 @@ procage check policy.json --target linux-t2   # what a host cannot enforce, and 
   allow it on the next spawn, marking those that lift a protection.
 - 🌐 **Egress through an allowlist.** `Network::Proxy(allowlist)`: a run
   reaches the hosts the policy names through a proxy of its own, and no
-  other route (macOS, Linux T1). One canonical host parser, checked
+  other route (macOS and both Linux tiers). One canonical host parser, checked
   resolution, no allow-all.
 - ⚡ **One API, every OS; async too.** `Cage`, `Child` and their errors
   are the same on macOS and Linux; `cage.output(cmd)` runs a command to
@@ -158,8 +158,10 @@ mainline kernels 5.15 to 7.3 (Landlock ABI 1 to 11). Untested: macOS 15
 and earlier (on 15.8.2 the developer tools fail under base V2 and later),
 Intel Macs.
 
-**Known limits:** no Linux PID namespace, no loopback
-networking on Linux and no proxy-only networking on tier T2, Landlock's
+**Known limits:** no Linux PID namespace; loopback networking on Linux is
+TCP only; loopback and proxy-only networking on tier T2 need `pidfd_getfd`,
+which Docker's default seccomp profile allows only with `--cap-add
+SYS_PTRACE` (without it the cage is a typed gap saying so); Landlock's
 file and network denials are not reported, allows on a case-sensitive macOS
 volume are refused, and Linux case-folding directories are untested.
 

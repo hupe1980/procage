@@ -52,7 +52,7 @@ An empty list, `*` and a wildcard over one label (`*.com`) are refused when the 
 |---|---|
 | macOS | The profile allows outbound connections to the run's proxy ports only: loopback ports of the run's own, passed as profile parameters. Every other address, UDP and DNS included, is denied. |
 | Linux T1 | The child runs in a network namespace of its own. Before it is restricted it brings up the namespace's loopback, listens there on the proxy ports, and hands the listeners to the parent, which serves them. They are the only endpoints the child can reach; Landlock allows connecting to those ports only (ABI 4+), and seccomp allows only IP sockets (and Unix sockets if `ipc.unix_sockets` names paths). |
-| Linux T2 | No network namespace, and port rules alone are no boundary (TCP Fast Open, MPTCP): `Network::Proxy` is a capability gap. |
+| Linux T2 | No network namespace, and port rules alone are no boundary (TCP Fast Open, MPTCP). The run's [seccomp supervisor](@/docs/linux.md#loopback-and-proxy-only-networking) decides every `connect`, `bind` and `listen` and performs the allowed ones itself on a duplicate of the child's socket: the child connects to its run's own listeners (fresh loopback ports per run, bound until no process of the run is left) and nothing else; it cannot bind or listen on an IP socket, and only TCP stream sockets exist. Needs `pidfd_getfd`: in Docker, `--cap-add SYS_PTRACE` (otherwise a capability gap that says so). |
 
 A run cannot reach another run's proxy: on macOS its profile names only its own ports, on Linux the other run's listeners are in another namespace.
 

@@ -153,12 +153,15 @@ class Policies(unittest.TestCase):
         self.assertEqual(json.loads(again.to_json()), json.loads(p.to_json()))
 
     def test_a_gap_raises_with_the_gaps(self) -> None:
+        # The other system's layer is an approximation either way.
+        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
         if MACOS:
-            doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
             doc["linux"] = {"syscalls_deny": [], "landlock_extra": []}
-            policy, construct = procage.Policy.from_json(json.dumps(doc)), "linux-layer"
+            construct = "linux-layer"
         else:
-            policy, construct = procage.Policy.preset("build", 4, workspace=workspace()), "net-loopback"
+            doc["seatbelt"] = {"rules": []}
+            construct = "seatbelt-layer"
+        policy = procage.Policy.from_json(json.dumps(doc))
         with self.assertRaises(procage.CapabilityGapError) as caught:
             procage.Cage(policy, accept_spawn_snapshot=True)
         self.assertIsInstance(caught.exception, procage.Error)

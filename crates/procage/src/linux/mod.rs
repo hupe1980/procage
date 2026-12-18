@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use procage_policy::linux::{Action, RuleTarget, SeccompRule};
+use procage_policy::linux::{Action, LinuxNetwork, RuleTarget, SeccompRule, SupervisedNet};
 use procage_policy::{
     Construct, Degradation, LinuxPlan, LowerError, Plan, Policy, Relax, Relaxed, Target, Tier, Tty,
     lift, lower,
@@ -163,6 +163,10 @@ pub struct Cage {
     /// `Exec::Never` with a supervisor: every spawn installs the filter with
     /// a listener and the exec sentinel.
     supervised_exec: bool,
+    /// A supervised network (`Network::Proxy` on T2, `Network::Loopback`):
+    /// every spawn installs the filter with a listener and the supervisor
+    /// decides and performs the run's `connect`, `bind` and `listen`.
+    net: Option<CageNet>,
     /// With supervised exec: the filter without the exec rules, for
     /// [`Cage::exec_session`] once the approximation is accepted.
     unsupervised: Option<Arc<[seccomp::Insn]>>,
@@ -272,6 +276,36 @@ impl Cage {
         let Plan::Linux(mut plan) = lower(policy, target, &options.lower)? else {
             unreachable!("lowering for Linux yields a Linux plan");
         };
+        // A supervised network needs the run's supervisor, with no
+        // approximation: an enclosing listener, or Yama forbidding every
+        // descriptor access, is a gap now (other refusals fail the spawn).
+        let net = match &plan.network {
+            LinuxNetwork::Supervised(supervised) => {
+                let unsupervisable = match sys::probe_listener() {
+                    Err(errno) => Some(format!(
+                        "no seccomp listener: {}",
+                        io::Error::from_raw_os_error(errno)
+                    )),
+                    Ok(()) if sys::yama_ptrace_scope() == Some(3) => {
+                        Some("Yama ptrace_scope 3 forbids taking the child's descriptors".into())
+                    }
+                    Ok(()) => sys::probe_getfd().err().map(getfd_refused),
+                };
+                if let Some(why) = unsupervisable {
+                    return Err(CageError::Lower(LowerError::Gaps(vec![net_gap(
+                        supervised, target, why,
+                    )])));
+                }
+                let tcp = procage_policy::linux::AccessNet::CONNECT_TCP.0
+                    | procage_policy::linux::AccessNet::BIND_TCP.0;
+                Some(CageNet {
+                    supervised: supervised.clone(),
+                    backstop: plan.landlock.handled_net.0 & tcp == tcp,
+                    unprivileged_from: sys::unprivileged_port_start(),
+                })
+            }
+            _ => None,
+        };
         // `Exec::Never` counts the run's exec in a supervisor, which needs a
         // seccomp listener; an enclosing filter that already has one makes
         // the kernel refuse it. Then only Landlock applies, accepted by name.
@@ -287,7 +321,7 @@ impl Cage {
                     ),
                 )])));
             }
-            plan.seccomp.retain(|r| r.action != Action::Supervise);
+            plan.seccomp.retain(|r| !is_exec_supervision(r));
             plan.degradations.push(Degradation {
                 construct: Construct::ExecNever,
                 target,
@@ -303,7 +337,7 @@ impl Cage {
         let unsupervised_rules: Vec<_> = plan
             .seccomp
             .iter()
-            .filter(|r| r.action != Action::Supervise)
+            .filter(|r| !is_exec_supervision(r))
             .cloned()
             .collect();
         let unsupervised = if supervised_exec {
@@ -381,6 +415,7 @@ impl Cage {
             notifying,
             exec_filter,
             supervised_exec,
+            net,
             unsupervised,
             runtime,
             declared,
@@ -509,26 +544,59 @@ impl Cage {
         // supervisor answers under `Exec::Never`.
         let filter = match &self.notifying {
             Some(filter) => Some(filter),
-            None if self.supervised_exec => Some(&self.filter),
+            None if self.supervised_exec || self.net.is_some() => Some(&self.filter),
             None => None,
         };
+        // A proxy-only run on T2: fresh listeners on the host's loopback,
+        // the only endpoints its supervisor lets it connect to.
+        #[cfg(feature = "proxy")]
+        let run_listeners = match (&self.proxied, &self.net) {
+            (Some(proxied), Some(net)) if net.supervised == SupervisedNet::Proxy => {
+                let mut listeners = Vec::new();
+                for &(protocol, _) in proxied.protocols() {
+                    let listener =
+                        std::net::TcpListener::bind("127.0.0.1:0").map_err(SpawnError::Io)?;
+                    listeners.push((protocol, listener));
+                }
+                let addrs = listeners
+                    .iter()
+                    .map(|(p, l)| Ok((*p, l.local_addr()?)))
+                    .collect::<io::Result<Vec<_>>>()
+                    .map_err(SpawnError::Io)?;
+                crate::proxied::set_env(command, &addrs);
+                Some(listeners)
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "proxy"))]
+        let run_listeners: Option<Vec<((), std::net::TcpListener)>> = None;
         let record = self.notifying.as_ref().map(|_| {
             Arc::new(std::sync::Mutex::new(crate::violation::Record::new(
                 Coverage::SystemCalls,
             )))
         });
+        let keep = supervisor::Keep::default();
         let (pending, notify) = match filter {
             Some(filter) => {
                 let (parent_end, child_end) = sys::socket_pair().map_err(SpawnError::Io)?;
                 let rules: Arc<[_]> = self.plan.seccomp.clone().into();
-                let pending =
-                    supervisor::start(parent_end, rules, record.clone()).map_err(SpawnError::Io)?;
+                let net = match &self.net {
+                    Some(net) => {
+                        let listeners: Vec<_> =
+                            run_listeners.iter().flatten().map(|(_, l)| l).collect();
+                        Some(self.run_net(net, &child_end, &listeners, &keep)?)
+                    }
+                    None => None,
+                };
+                let pending = supervisor::start(parent_end, rules, record.clone(), net)
+                    .map_err(SpawnError::Io)?;
                 (
                     Some(pending),
                     Some(sys::Notify::new(
                         filter.to_vec(),
                         child_end,
                         self.supervised_exec,
+                        self.net.is_some(),
                     )),
                 )
             }
@@ -536,7 +604,7 @@ impl Cage {
         };
         #[cfg(feature = "proxy")]
         let (bridge_end, bridge) = match &self.proxied {
-            Some(proxied) => {
+            Some(proxied) if self.plan.namespaces.as_ref().is_some_and(|ns| ns.net) => {
                 let (parent_end, child_end) = sys::socket_pair().map_err(SpawnError::Io)?;
                 let ports: Vec<u16> = proxied.protocols().iter().map(|&(_, p)| p).collect();
                 let addrs: Vec<_> = proxied
@@ -549,7 +617,7 @@ impl Cage {
                 crate::proxied::set_env(command, &addrs);
                 (Some(parent_end), Some(sys::Bridge::new(ports, child_end)))
             }
-            None => (None, None),
+            _ => (None, None),
         };
         #[cfg(not(feature = "proxy"))]
         let bridge = None;
@@ -571,6 +639,47 @@ impl Cage {
             _installed: installed,
             #[cfg(feature = "proxy")]
             bridge_end,
+            #[cfg(feature = "proxy")]
+            run_listeners,
+            keep,
+            net: self
+                .net
+                .as_ref()
+                .map(|n| (n.supervised.clone(), self.target())),
+        })
+    }
+
+    /// The target the cage was lowered for.
+    fn target(&self) -> Target {
+        Target::Linux {
+            tier: self.plan.tier,
+            landlock_abi: self.plan.landlock_abi,
+        }
+    }
+
+    /// What a run's supervisor needs for its network: the rule with this
+    /// run's listeners, the backstop, the child's end of the hand-over
+    /// socket, and where the run's proxy is kept until the run is over.
+    fn run_net(
+        &self,
+        net: &CageNet,
+        child_end: &std::os::fd::OwnedFd,
+        listeners: &[&std::net::TcpListener],
+        keep: &supervisor::Keep,
+    ) -> Result<supervisor::Net, SpawnError> {
+        let mut addrs = Vec::new();
+        for listener in listeners {
+            addrs.push(listener.local_addr().map_err(SpawnError::Io)?);
+        }
+        Ok(supervisor::Net {
+            rule: procage_policy::linux::endpoint::Rule {
+                net: net.supervised.clone(),
+                listeners: addrs,
+                unprivileged_from: net.unprivileged_from,
+            },
+            backstop: net.backstop,
+            child_socket: child_end.as_raw_fd(),
+            keep: keep.clone(),
         })
     }
 
@@ -587,17 +696,21 @@ impl Cage {
             pty,
             #[cfg(feature = "proxy")]
             bridge_end,
+            #[cfg(feature = "proxy")]
+            run_listeners,
+            #[cfg(feature = "proxy")]
+            keep,
             ..
         } = launch;
         let reporting = supervise(pending, record);
         #[cfg(feature = "proxy")]
-        let proxy_run = match (&self.proxied, bridge_end) {
-            (Some(proxied), Some(socket)) => {
+        let proxy_run = match (&self.proxied, bridge_end, run_listeners) {
+            (Some(proxied), Some(socket), _) => {
                 // The child sent one listener per protocol before its exec.
                 let mut listeners = Vec::new();
                 for &(protocol, _) in proxied.protocols() {
-                    if let Ok(sys::HandOver::Listener(fd, _)) = sys::receive(&socket) {
-                        listeners.push((protocol, std::net::TcpListener::from(fd)));
+                    if let Ok(sys::HandOver::Listener { listener, .. }) = sys::receive(&socket) {
+                        listeners.push((protocol, std::net::TcpListener::from(listener)));
                     }
                 }
                 let record = match &reporting {
@@ -605,6 +718,20 @@ impl Cage {
                     _ => None,
                 };
                 proxied.serve(listeners, record)
+            }
+            // T2: the run's own listeners, the only endpoints its
+            // supervisor lets it connect to. The supervisor keeps the proxy
+            // while any process of the run is left (the child may outlive
+            // this handle).
+            (Some(proxied), None, Some(listeners)) => {
+                let record = match &reporting {
+                    child::Reporting::On { record, .. } => Some(record.clone()),
+                    _ => None,
+                };
+                if let Some(run) = proxied.serve(listeners, record) {
+                    *keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(run));
+                }
+                None
             }
             _ => None,
         };
@@ -700,6 +827,14 @@ impl Cage {
         }
         if self.declared().contains(TMPDIR_GRANT) {
             return SpawnError::Grant(GrantError::TmpdirWithExec);
+        }
+        // No parent is left to decide and perform the network calls.
+        if let Some(net) = &self.net {
+            return SpawnError::Gaps(vec![net_gap(
+                &net.supervised,
+                self.target(),
+                "Cage::exec leaves no parent to supervise the network".into(),
+            )]);
         }
         let threads = sys::thread_count();
         if self.plan.namespaces.is_some() && threads > 1 {
@@ -1016,12 +1151,65 @@ fn supervise(
             "no listener arrived from the child ({})",
             io::Error::from_raw_os_error(errno)
         )),
+        // The child was told and did not run: `Launch::abandon` reports it.
+        supervisor::Started::Unconfirmed(errno, what) => child::Reporting::Unavailable(format!(
+            "{what} failed ({})",
+            io::Error::from_raw_os_error(errno)
+        )),
     }
 }
 
 /// Whether `rules` hand `execve` to the run's supervisor (`Exec::Never`).
 fn supervises_exec(rules: &[SeccompRule]) -> bool {
-    rules.iter().any(|r| r.action == Action::Supervise)
+    rules.iter().any(is_exec_supervision)
+}
+
+/// Whether `rule` hands an exec to the run's supervisor (the network's
+/// supervised calls are not exec rules).
+fn is_exec_supervision(rule: &SeccompRule) -> bool {
+    rule.action == Action::Supervise
+        && matches!(
+            rule.syscall,
+            procage_policy::linux::Syscall::Execve | procage_policy::linux::Syscall::Execveat
+        )
+}
+
+/// Why a supervised network is a gap when `pidfd_getfd` fails with
+/// `errno`, with the remedy where there is one.
+fn getfd_refused(errno: i32) -> String {
+    let error = io::Error::from_raw_os_error(errno);
+    match errno {
+        libc::EPERM => format!(
+            "pidfd_getfd: {error}: a seccomp profile refuses it (Docker's and containerd's \
+             default profiles allow it only with CAP_SYS_PTRACE: run the container with \
+             --cap-add SYS_PTRACE, or with a profile that allows pidfd_getfd)"
+        ),
+        libc::ENOSYS => format!("pidfd_getfd: {error}: the kernel is older than Linux 5.6"),
+        _ => format!("pidfd_getfd: {error}"),
+    }
+}
+
+/// A cage's supervised network: what it allows, whether Landlock backs
+/// the Unix `connect` and `bind` the kernel answers, and the host's first
+/// unprivileged port.
+#[derive(Debug, Clone)]
+struct CageNet {
+    supervised: SupervisedNet,
+    backstop: bool,
+    unprivileged_from: u16,
+}
+
+/// The gap of a supervised network this host or entry point cannot serve.
+fn net_gap(net: &SupervisedNet, target: Target, why: String) -> procage_policy::CapabilityGap {
+    procage_policy::CapabilityGap {
+        construct: match net {
+            SupervisedNet::Loopback(_) => Construct::NetLoopback,
+            _ => Construct::NetProxy,
+        },
+        target,
+        kind: procage_policy::GapKind::Unsupported,
+        subject: Some(why),
+    }
 }
 
 /// Why an unsupervised `Exec::Never` is an approximation, for receipts.
@@ -1116,9 +1304,21 @@ pub(crate) struct Launch {
     pty: Option<crate::Pty>,
     /// Held until the spawn returned.
     _installed: crate::unix::Installed,
-    /// The parent's end of the proxy listeners' socket pair.
+    /// The parent's end of the proxy listeners' socket pair (T1).
     #[cfg(feature = "proxy")]
     bridge_end: Option<std::os::fd::OwnedFd>,
+    /// The run's own proxy listeners (T2).
+    #[cfg(feature = "proxy")]
+    run_listeners: Option<Vec<(procage_proxy::Protocol, std::net::TcpListener)>>,
+    /// Where the supervisor keeps the run's proxy (T2).
+    #[cfg_attr(
+        not(feature = "proxy"),
+        expect(dead_code, reason = "only the proxy is kept")
+    )]
+    keep: supervisor::Keep,
+    /// The supervised network, with the cage's target, for the gap of a
+    /// spawn its supervisor could not serve.
+    net: Option<(SupervisedNet, Target)>,
 }
 
 impl Launch {
@@ -1132,6 +1332,30 @@ impl Launch {
 
     /// The spawn failed: no process is left behind.
     pub(crate) fn abandon(self, e: std::io::Error) -> SpawnError {
+        // A supervised network the supervisor could not serve: the child
+        // was told and failed before its exec. That is the host's gap.
+        if let (Some((net, target)), Some(pending)) = (&self.net, self.pending) {
+            let started = pending.started();
+            let decoded = self.mounts.decode(e);
+            let why = match (started, &decoded) {
+                (supervisor::Started::Unconfirmed(errno, what), _) => {
+                    format!("{what}: {}", io::Error::from_raw_os_error(errno))
+                }
+                (supervisor::Started::Refused(errno), _)
+                | (
+                    _,
+                    &SpawnError::Apply {
+                        step: Step::Listener,
+                        errno,
+                    },
+                ) => format!(
+                    "no seccomp listener: {}",
+                    io::Error::from_raw_os_error(errno)
+                ),
+                _ => return decoded,
+            };
+            return SpawnError::Gaps(vec![net_gap(net, *target, why)]);
+        }
         self.mounts.decode(e)
     }
 }
@@ -1377,10 +1601,39 @@ pub mod testing {
         sys::tty_ioctl_errno(fd, Some(byte))
     }
 
-    /// One direct route to `127.0.0.1:port`: `fastopen`, `mptcp`, `raw` or
-    /// `tcp6` (`::1`); the errno, or 0 when it got through.
+    /// One network call to `port` on loopback, by `kind` (`tcp`, `tcp6`,
+    /// `mapped`, `mptcp`, `sctp`, `udp`, `raw`, `packet`, `fastopen`,
+    /// `fastopen-msg`, `nonblock`, `nondumpable`, `unspec`, `mismatch`,
+    /// `short`, `long`, `fault`, `notsock`, `badfd`, `bind`, `bind-any`,
+    /// `bind6-any`, `bind-unspec`, `serve`, `listen-unbound`); the errno,
+    /// or 0 when it got through.
     pub fn net_errno(kind: &str, port: u16) -> i32 {
         sys::net_errno(kind, port)
+    }
+
+    /// Race canary: `iterations` blocking connects to `127.0.0.1:allowed`
+    /// while a sibling thread flips the port in the address to
+    /// `forbidden`. How many connects got through, and the others' errnos
+    /// with their counts.
+    pub fn race_address(
+        allowed: u16,
+        forbidden: u16,
+        iterations: u32,
+    ) -> (u32, std::collections::BTreeMap<i32, u32>) {
+        sys::race_address(allowed, forbidden, iterations)
+    }
+
+    /// Race canary: `iterations` connects, binds and listens on one
+    /// descriptor while sibling threads swap a Unix and a TCP socket onto
+    /// it and flip the address between the Unix `path` (at most 25 bytes)
+    /// and `127.0.0.1:forbidden`. Counted as [`race_address`].
+    pub fn race_swap(
+        path: &std::path::Path,
+        forbidden: u16,
+        iterations: u32,
+    ) -> (u32, std::collections::BTreeMap<i32, u32>) {
+        use std::os::unix::ffi::OsStrExt;
+        sys::race_swap(path.as_os_str().as_bytes(), forbidden, iterations)
     }
 
     /// Sends one byte on the UDP socket `fd` to `127.0.0.1:port`; the
@@ -1475,6 +1728,12 @@ fn facts(
             landlock_abi: plan.landlock_abi,
             errata: probe().errata,
             kernel,
+            network: match &plan.network {
+                LinuxNetwork::Supervised(_) => "supervisor",
+                LinuxNetwork::Isolated | LinuxNetwork::ProxyBridge { .. } => "namespace",
+                _ => "filter",
+            }
+            .into(),
         },
         crate::receipt::approximations(&plan.degradations),
         relaxed,

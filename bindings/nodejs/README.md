@@ -27,8 +27,8 @@ console.log(done.exitCode, done.stdout, done.violations);
 `agent_workspace` lets the command read and write the workspace (the
 policy's `workdir`, where its runs start; `policy.workspace` reads it), run the system's programs and nothing else: no
 network, no secrets of the user's home, no writes outside the workspace.
-Other presets: `minimal`, `agent_readonly`, `build` (adds loopback
-networking; macOS only). Any policy can also be loaded from procage's
+Other presets: `minimal`, `agent_readonly`, `build` (adds TCP on
+loopback). Any policy can also be loaded from procage's
 policy format (version 2; a proxy policy's `net.proxy` is its allowlist,
 for example `{ proxy: ["registry.npmjs.org"] }`) with `Policy.fromJSON`.
 
