@@ -1,0 +1,26 @@
+procage explain: why the caged command may or may not read, write or
+execute a path, by which rule, and the narrowest policy edit that would
+allow a denied one
+
+Usage: procage explain (-p POLICY | --preset NAME@V [--workspace DIR])
+                       [OPTIONS] read|write|exec PATH
+
+Options:
+  -p, --policy FILE      A policy file; - for stdin
+  --preset NAME@V        A frozen preset (with --workspace DIR)
+  --target T             Answer for T with PATH as written (made canonical
+                         for T); without it, this host resolves PATH as a
+                         spawn would
+  --grant NAME=PATH      Bind a grant as a spawn would
+  --relax NAME           Accept a relaxation (see procage help run)
+  --accept CONSTRUCT     Accept an approximation (see procage help run)
+  --json                 One JSON document on standard output
+  -h, --help             Print this help
+
+The answer follows the lowered policy; procage's oracle tests check it
+against the kernel for read, write and exec.
+
+Exit status:
+  0  allowed
+  1  denied
+  2  an error, or not modelled

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: The policy has a versioned JSON format that refuses unknown fields and versions, but there is no JSON Schema for it and no way to try a policy without writing Rust, Python or Node.js. Comparable sandboxes ship a command (Anthropic's sandbox-runtime `srt`, `codex sandbox`, nono). A `procage` command should check a policy on this host, run a command under it and show what was denied with the suggested change, explain a decision, diff two policies, print the lowered profile or plan, and print the JSON Schema. It must not weaken the claim that the library needs no sandbox helper binary, and it lets harnesses in other languages (Go, shell) cage a command.
 
@@ -79,17 +79,25 @@ crate only where it brings real value), recorded here.
   tests is a dev-dependency only; it is never in the published crates'
   dependency graph. The schema is documentation and editor support: the
   library's reader stays the only authority on what a policy is.
+  *(Amended in the plan, 2026-12-18: the files live in the command's
+  crate, `crates/procage-cli/schema/`, not the policy crate's. A packaged
+  crate can embed only files inside its own directory, the command is the
+  one program that embeds them, and its tests hold both the validator and
+  every preset; the policy crate keeps no schema-only dev-dependency.)*
 - Q: Which versions does the schema cover? → A: Every version the reader
-  accepts. Today that is version 1; when a later change adds version 2,
-  that change adds its schema file and extends the umbrella schema, and a
-  test fails if the reader accepts a version the schema does not cover.
+  accepts. Today that is version 2 (spec 055 made the format a hard cut
+  to version 2; version 1 is no longer read); when a later change adds
+  version 3, that change adds its schema file and extends the umbrella
+  schema, and a test fails if the reader accepts a version the schema does
+  not cover.
 - Q: How does an editor find the schema? → A: The policy format accepts
   an optional top-level `"$schema"` string and ignores its value; the
   writer does not emit it. This is the only unknown-to-meaning key the
   format accepts, and it cannot carry a restriction. The schema is
   published at a stable address on the documentation site and printed by
-  `procage schema`. (A policy that uses `"$schema"` is refused by readers
-  older than this change; the changelog says so.)
+  `procage schema`. (Delivered by spec 055, which already ships this
+  reader rule with its tests; this change only publishes the schema the
+  key points to.)
 - Q: Exit codes? → A: The conventions of `env`, `timeout` and `diff`.
   `run`: the child's exit code; 128 + the signal number if a signal ended
   it; 125 if procage could not start the command under the cage (invalid
@@ -112,7 +120,8 @@ crate only where it brings real value), recorded here.
   approval. Applying a change is the user's edit.
 - Q: Can flags change the policy? → A: A few, for trying things quickly:
   `--read PATH`, `--write PATH`, `--grant NAME=PATH` (binds a grant the
-  policy declares) and `--allow-host HOST` (a proxy allowlist; requires a
+  policy declares) and `--allow-host HOST` (adds to the policy's proxy
+  allowlist, `net.proxy`, which spec 055 moved into the policy; requires a
   proxy network setting). Every flag that adds to the policy is shown in
   the summary, changes the policy digest in the receipt, and is printed
   in the effective policy by `--dry-run`, so a user can move it into a
@@ -122,6 +131,50 @@ crate only where it brings real value), recorded here.
   Prebuilt binaries (release assets, Homebrew) wait until a user asks;
   `cargo install` works wherever the library builds. Windows follows the
   Windows backend.
+
+### Session 2026-12-18 (plan)
+
+Questions the plan met, decided by the same scope rule:
+
+- Q: How is a signal passed on without `unsafe` in the command? → A: It
+  cannot be: the standard library can neither wait for a signal nor send
+  one (`ChildExt::send_signal` is unstable). The command gets one small
+  `sys` module that catches the three signals with a handler that writes
+  their number to a pipe (no mask is blocked, so the command starts with
+  the signal state it would have without procage), reads them on a
+  thread and sends them to the run's process group, and the constitution names
+  it (2.5.0, principle IV). A signal-handling crate would still leave the
+  sending `unsafe` and add crates.
+- Q: What does a second signal do? → A: The first `SIGINT`, `SIGTERM` or
+  `SIGHUP` is passed to the command's process group; a second one ends
+  the run at once (`Child::kill`). When the command exits, every process
+  left in the run is ended. If procage had to end the run, it exits
+  128 + the number of the first signal it received; otherwise the
+  command's own status passes through.
+- Q: How does `explain` state a remedy? → A: As the policy edit the
+  library computes (add or remove a file-system rule, waive a class,
+  accept a construct), written as policy JSON, plus the `run` flag where
+  one exists (`--read`, `--write`). `--relax waive:CLASS` is not a
+  remedy: it only answers a capability gap. (The first draft of the
+  contract showed it as one.)
+- Q: `procage schema --version N` clashes with the global `--version`. →
+  A: The format version is a positional argument: `procage schema [N]`.
+- Q: May a preset be named without a version? → A: No. Presets are
+  versioned and frozen; `NAME@V` is required, and the error names the
+  newest version. A preset that takes a workspace requires
+  `--workspace DIR` (relative paths are resolved; `.` is fine): the
+  command never grants the current directory on its own.
+- Q: What does `diff` do on a target where a policy has capability gaps?
+  → A: Without `--target` it compares on every target where both
+  policies lower and lists the others as not compared, with the reason;
+  it exits 2 only when no target could be compared. With `--target`, a
+  target that cannot be compared is an error (exit 2).
+- Q: What does `check` do on this host? → A: It builds the cage the way
+  `run` does (`Cage::fit`), so every host refusal (an already sandboxed
+  parent, a profile over its limits) is the answer a run would get; with
+  `--target` it lowers without probing. Either way it lists each gap with
+  the `--relax` or `--accept` argument that accepts it and, on Linux, what
+  would lift it.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -350,15 +403,19 @@ branches on its exit status and reads the report's JSON.
   policy version the reader accepts; tests MUST show that every policy the
   library writes validates and every fixture the schema rejects the
   reader refuses; `procage schema` MUST print it and the documentation site
-  MUST publish it at a stable address per release.
+  MUST publish it at a stable address per format version (the site is
+  rebuilt with each release; a test keeps its copy identical to the
+  crate's).
 - **FR-015**: The policy reader MUST accept an optional top-level
   `"$schema"` string and ignore it; the writer MUST NOT emit it.
 - **FR-016**: The command MUST read no configuration file and no
   environment variable that changes a policy or an option.
 - **FR-017**: Human output MUST escape control characters in any text
   that comes from the child.
-- **FR-018**: The command MUST add no runtime dependency beyond the
-  library and `serde_json`.
+- **FR-018**: The command MUST add no crate to the published dependency
+  graph beyond the library's own graph and `serde_json`. *(Amended in the
+  plan: it names `libc` directly, a crate the library already depends on,
+  for `O_NOFOLLOW` and for passing signals on; the graph is unchanged.)*
 - **FR-019**: The README, the site and the release workflow MUST describe
   the command as optional and keep the statement that the library needs
   no helper binary; the release MUST publish `procage-cli` with the
@@ -386,7 +443,7 @@ branches on its exit status and reads the report's JSON.
 - **SR-002** (P1): run MUST NOT apply a relaxation or accept an approximation that is not named with --relax or --accept, and every rule added by --read, --write, --grant or --allow-host MUST appear in the summary, the report and --dry-run output, and in the policy whose digest the receipt holds.
   - Mitigates: `threat.silent-weakening` via `mitigation.named-consent-only`
   - Given a policy with a gap on this host, when run is called without --relax, then nothing runs, exit 125, and the gap with its accepting argument is listed
-  - Given --write /tmp/x on a policy file, when run --dry-run is called and then run, then the printed policy holds the rule, the summary lists it, and the receipt digest equals the digest of the printed policy
+  - Given --write /tmp/x on a policy file, when run --dry-run is called and then run, then the printed policy holds the rule, the summary lists it, and the receipt digest equals the digest of the printed policy with the relaxations the report lists (none unless named with --relax) applied
 - **SR-003** (P1): Human output MUST escape control characters in every child-chosen text (paths, process names, operations) before writing it to the terminal.
   - Mitigates: `threat.terminal-escape` via `mitigation.escape-child-text`
   - Given a caged command that is denied a path containing ESC [2K and a carriage return, when the summary is printed, then the bytes appear escaped and no line of the summary is overwritten
@@ -404,16 +461,18 @@ branches on its exit status and reads the report's JSON.
   - Given commands exiting 0, 1, 3, 125 and 255 and one killed by SIGTERM, when each is run, then procage exits 0, 1, 3, 125, 255 and 143, and the report's started field is true for all
   - Given a gap, a missing program and a non-executable file, when run is called, then the exit statuses are 125, 127 and 126 and started is false
 - **SR-008** (P2): On SIGINT, SIGTERM or SIGHUP run MUST pass the signal to the command, end every process of the run, write the receipt and report, and exit as specified.
-  - Mitigates: `threat.run-outlives-interrupt` via `mitigation.forward-and-end`
+  - Mitigates: `threat.run-outlives-interrupt`, `threat.signal-mask-leaks` via `mitigation.forward-and-end`
   - Given a command that forks a descendant ignoring SIGINT, when run receives SIGINT, then no process of the run remains, the receipt is written and the exit status is 130
+  - Given a caged command that traps SIGTERM and exits 7, when procage receives SIGTERM once, then the command's trap runs and procage exits 7
+  - Given a caged command that ignores SIGINT, when procage receives SIGINT twice, then the run ends after the second and procage exits 130
 - **SR-009** (P2): The schema MUST accept every policy the library writes and every version the reader accepts, every invalid fixture MUST be refused by both, the command MUST validate only with the reader, and the reader MUST accept only a string $schema key in addition to the format's fields, ignore its value and never emit it.
   - Mitigates: `threat.schema-drift`, `threat.schema-key-loophole` via `mitigation.schema-two-way-tests`
   - Given every preset version, the fixtures and generated policies, when they are validated against the schema, then all pass
   - Given invalid fixtures (unknown field, version 0 and 99, relative path), when they are validated and read, then both refuse them
   - Given a policy with $schema set to a number or with a second unknown key, when it is read, then it is refused; with a string $schema it is read and written back without it
-- **SR-010** (P1): The procage-cli crate MUST add no runtime dependency beyond the procage library and serde_json; the schema validator MUST be a dev-dependency only.
+- **SR-010** (P1): The procage-cli crate MUST add no crate to the published dependency graph beyond the procage library's own graph and serde_json; the schema validator MUST be a dev-dependency only.
   - Mitigates: `threat.new-dependency` via `mitigation.std-only`
-  - Given the published dependency graph of procage-cli, when the dependency gate runs, then it lists only procage, its dependencies and serde_json
+  - Given the published dependency graph of procage-cli, when the dependency gate runs, then every crate in it is procage, a crate of procage's own normal graph, or serde_json
 - **SR-011** (P1): The release workflow MUST publish procage-cli together with the library; the first publish MUST use a token scoped to that crate that is revoked once Trusted Publishing is configured; the docs MUST name the exact install command.
   - Mitigates: `threat.crate-name-squat`, `threat.first-publish-token` via `mitigation.reserve-and-scope`
   - Given the first release with the command, when it is published, then procage-cli exists on crates.io from this repository, the token is revoked, and later releases publish it through Trusted Publishing

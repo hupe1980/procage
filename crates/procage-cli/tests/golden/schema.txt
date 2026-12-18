@@ -1,0 +1,17 @@
+procage schema: print the JSON Schema (2020-12) of the policy format
+
+Usage: procage schema [VERSION]
+
+Without VERSION: the schema that accepts every format version this build
+reads, with each version's schema bundled, so it validates offline. With
+VERSION (2): that version's schema.
+
+Point an editor at it with "$schema" in a policy file; the reader ignores
+the key:
+  { "$schema": "https://hupe1980.github.io/procage/schema/policy.json",
+    "version": 2, ... }
+
+The schema is editor support; the library's reader decides what a policy
+is (procage check).
+
+Exit status: 0 printed, 2 an unknown version

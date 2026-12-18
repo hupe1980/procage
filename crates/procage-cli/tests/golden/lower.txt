@@ -1,0 +1,12 @@
+procage lower: print what a policy lowers to: the Seatbelt profile for
+macOS, the plan for Linux. Diagnostic output; it may change in any release.
+
+Usage: procage lower (POLICY | -p POLICY | --preset NAME@V [--workspace DIR])
+                     [--target T] [--accept CONSTRUCT]...
+
+Options:
+  --target T             macos, linux-t1, linux-t2[:ABI]; default: this host
+  --accept CONSTRUCT     Accept an approximation (see procage help run)
+  -h, --help             Print this help
+
+Exit status: 0 printed, 2 an error (an invalid policy, a capability gap)

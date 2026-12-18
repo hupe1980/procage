@@ -56,7 +56,9 @@ suite: one canary per escape class in `crates/procage/THREAT_MODEL.md`.
 ### IV. Syscalls only between fork and exec; unsafe in `sys` only
 
 `unsafe_code` is forbidden everywhere except `procage::macos::sys`,
-`procage::linux::sys` and `procage::windows::sys`, and every `unsafe` block
+`procage::linux::sys`, `procage::windows::sys` and the `procage` command's
+`sys` module (`procage-cli`: catching and sending signals in its own
+process; never code between `fork` and `exec`), and every `unsafe` block
 carries a `SAFETY:` comment.
 
 On Windows there is no `fork`, and no procage code runs in the child.
@@ -195,4 +197,10 @@ to `specs/archive/`, and new numbers count the archive. Evidence: 41 shipped
 records beside one active one made the index hard to read. Affects every
 shipped specification (moved, status lines corrected).
 
-**Version**: 2.4.1 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-12-18
+2.5.0 (2026-12-18) allows `unsafe` in the `sys` module of the `procage`
+command (crate `procage-cli`), for its own signal handling only. Evidence:
+the command must pass `SIGINT`, `SIGTERM` and `SIGHUP` on to the run it
+cages, and the standard library can neither wait for a signal nor send one
+(`ChildExt::send_signal` is unstable in Rust 1.100). Affects spec 059-cli.
+
+**Version**: 2.5.0 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-12-18

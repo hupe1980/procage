@@ -1,0 +1,18 @@
+procage diff: what NEW allows that OLD does not, and the reverse, per
+target, from the lowered plans
+
+Usage: procage diff OLD NEW [OPTIONS]
+
+Options:
+  OLD, NEW               Policy files; one may be - for stdin
+  --target T             Compare on T (repeatable); default: macos,
+                         linux-t1 and linux-t2, skipping a target where a
+                         policy does not lower (listed as not compared)
+  --accept CONSTRUCT     Accept an approximation (see procage help run)
+  --json                 One JSON document on standard output
+  -h, --help             Print this help
+
+Exit status:
+  0  no difference
+  1  differences
+  2  an error, or no target could be compared (with --target: any)

@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "fs": [
+    {"access": "read", "target": {"subpath": "/"}},
+    {"access": "write", "target": {"subpath": "/work"}},
+    {"access": "exec", "target": {"literal": "/usr/bin/make"}},
+    {"access": "hide", "target": {"subpath": "/work/.env"}},
+    {"access": "read", "target": {"glob": "/opt/**/*.so"}},
+    {"access": "read", "target": {"literal": [47, 111, 112, 116, 47, 255]}}
+  ],
+  "net": {"loopback": {"list": [8080, 9090]}},
+  "process": {"exec": "granted", "fork": true, "signals": "same-user", "lifetime": "tree"},
+  "ipc": {"posix_shm": true, "sysv": false, "unix_sockets": ["/tmp/agent.sock"]},
+  "env": {"passthrough": {"deny": ["AWS_SECRET_ACCESS_KEY"]}},
+  "limits": {"nproc": 512, "cpu_seconds": 600, "fsize_bytes": null, "nofile": 4096, "core_bytes": 0},
+  "tty": "new-pty",
+  "base": "v4",
+  "preset": {"name": "custom", "version": 1},
+  "workdir": "/work",
+  "waive": ["persistence"],
+  "accept": ["grant-tmpdir", "fs-hide"],
+  "grants": [{"name": "tmpdir", "access": "write"}, {"name": "cache_2", "access": "read"}],
+  "seatbelt": {"rules": [
+    {"effect": "allow", "ops": ["mach-lookup"], "filters": [{"global-name": "com.apple.system.logger"}]},
+    {"effect": "deny", "ops": ["network-outbound"], "filters": [{"remote-loopback": "any"}, "target-others"]},
+    {"effect": "allow", "ops": ["file-read-data"], "filters": [{"extension": "cache_2"}, {"unix-socket": "/tmp/x.sock"}]}
+  ]},
+  "linux": {"syscalls_deny": ["acct", "ptrace"], "landlock_extra": [["/srv", "read"]]}
+}

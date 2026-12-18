@@ -1,0 +1,17 @@
+{
+  "$schema": "https://hupe1980.github.io/procage/schema/policy.json",
+  "version": 2,
+  "fs": [{"access": "write", "target": {"subpath": "/work"}},
+         {"access": "protect", "target": {"subpath": "/work/.git"}}],
+  "net": {"proxy": ["crates.io", "*.crates.io"]},
+  "workdir": "/work",
+  "process": {"exec": "granted", "fork": true, "signals": "self-and-children"},
+  "ipc": {"posix_shm": false, "sysv": false},
+  "env": {"allowlist": ["PATH", "HOME"]},
+  "limits": {"nproc": null, "cpu_seconds": null, "fsize_bytes": null, "nofile": 1024, "core_bytes": 0},
+  "tty": "none",
+  "waive": [],
+  "grants": [{"name": "scratch", "access": "write"}],
+  "seatbelt": null,
+  "linux": null
+}

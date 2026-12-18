@@ -1,0 +1,835 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hupe1980.github.io/procage/schema/policy-v2.json",
+  "title": "procage policy, format version 2",
+  "description": "A procage sandbox policy as the library's reader reads it (format version 2). Editor support: the reader is the authority (procage check). Missing sections take the deny-everything defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema an editor validates against; read and ignored, never written."
+    },
+    "version": {
+      "const": 2
+    },
+    "fs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fs_rule"
+      },
+      "description": "File-system rules."
+    },
+    "net": {
+      "$ref": "#/$defs/network"
+    },
+    "process": {
+      "$ref": "#/$defs/process"
+    },
+    "ipc": {
+      "$ref": "#/$defs/ipc"
+    },
+    "env": {
+      "$ref": "#/$defs/env"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "tty": {
+      "enum": [
+        "none",
+        "inherit",
+        "new-pty"
+      ]
+    },
+    "base": {
+      "enum": [
+        "none",
+        "v1",
+        "v2",
+        "v3",
+        "v4"
+      ],
+      "description": "The base profile (the system's own needs)."
+    },
+    "preset": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "workdir": {
+      "description": "Where a command that names no directory starts; a read, write or exec rule must cover it.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/path"
+        }
+      ]
+    },
+    "waive": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/class"
+      },
+      "description": "Hard-deny classes waived (each lifts a protection)."
+    },
+    "accept": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/construct"
+      },
+      "description": "Approximations the policy accepts by construct name."
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/grant"
+      },
+      "description": "Named paths bound per spawn."
+    },
+    "seatbelt": {
+      "$ref": "#/$defs/seatbelt"
+    },
+    "linux": {
+      "$ref": "#/$defs/linux"
+    }
+  },
+  "$defs": {
+    "path": {
+      "description": "An absolute, canonical path: `/` or `/`-separated components, none empty, `.` or `..`, no NUL, no trailing slash. A string when the bytes are UTF-8, otherwise an array of byte values.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^(/|(/([^/.\\x00][^/\\x00]*|\\.[^/.\\x00][^/\\x00]*|\\.\\.[^/\\x00]+))+)$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "prefixItems": [
+            {
+              "const": 47
+            }
+          ],
+          "minItems": 1
+        }
+      ]
+    },
+    "glob": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "A path glob: `*` within a component, `**` across components, `?`, `{a,b}`; the reader checks the syntax."
+    },
+    "access": {
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "protect",
+        "hide"
+      ],
+      "description": "read; write (includes read); exec; protect (read-only inside a writable tree); hide (neither read nor written)."
+    },
+    "fs_target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "subpath": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "subpath"
+          ],
+          "additionalProperties": false,
+          "description": "This path and everything below it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "literal": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "literal"
+          ],
+          "additionalProperties": false,
+          "description": "Exactly this path."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "glob": {
+              "$ref": "#/$defs/glob"
+            }
+          },
+          "required": [
+            "glob"
+          ],
+          "additionalProperties": false,
+          "description": "Paths the glob matches."
+        }
+      ]
+    },
+    "fs_rule": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "target": {
+          "$ref": "#/$defs/fs_target"
+        }
+      },
+      "required": [
+        "access",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "ports": {
+      "oneOf": [
+        {
+          "const": "any"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/port"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "list"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "network": {
+      "description": "none (default), loopback ports, the run's egress proxy with an allowlist, IP networking, or all networking.",
+      "oneOf": [
+        {
+          "enum": [
+            "none",
+            "ip",
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "loopback": {
+              "$ref": "#/$defs/ports"
+            }
+          },
+          "required": [
+            "loopback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "proxy": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "description": "Allowlist entries: host names, `*.domain`, IP addresses or ranges, optionally with `:port`; the reader checks each."
+            }
+          },
+          "required": [
+            "proxy"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "process": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exec": {
+          "enum": [
+            "granted",
+            "any",
+            "never",
+            "program"
+          ]
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "signals": {
+          "enum": [
+            "self-and-children",
+            "same-user",
+            "none"
+          ]
+        },
+        "lifetime": {
+          "enum": [
+            "run",
+            "tree"
+          ]
+        }
+      }
+    },
+    "ipc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "posix_shm": {
+          "type": "boolean"
+        },
+        "sysv": {
+          "type": "boolean"
+        },
+        "unix_sockets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        }
+      }
+    },
+    "env": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "allowlist": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "allowlist"
+          ],
+          "additionalProperties": false,
+          "description": "Only these variables pass."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "passthrough": {
+              "type": "object",
+              "properties": {
+                "deny": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "deny"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "passthrough"
+          ],
+          "additionalProperties": false,
+          "description": "Every variable passes except these."
+        }
+      ]
+    },
+    "limit": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nproc": {
+          "$ref": "#/$defs/limit"
+        },
+        "cpu_seconds": {
+          "$ref": "#/$defs/limit"
+        },
+        "fsize_bytes": {
+          "$ref": "#/$defs/limit"
+        },
+        "nofile": {
+          "$ref": "#/$defs/limit"
+        },
+        "core_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "class": {
+      "enum": [
+        "fcntl-modify",
+        "privilege",
+        "service-handoff",
+        "process-access",
+        "rename-anchors",
+        "terminal-injection",
+        "kernel-surface",
+        "namespaces",
+        "socket-families",
+        "secrets",
+        "trust-handoff",
+        "persistence",
+        "container-engines"
+      ]
+    },
+    "construct": {
+      "enum": [
+        "fs-read-subpath",
+        "fs-write-subpath",
+        "fs-exec-subpath",
+        "fs-literal",
+        "fs-glob",
+        "fs-protect",
+        "fs-hide",
+        "grant",
+        "grant-tmpdir",
+        "net-none",
+        "net-loopback",
+        "net-proxy",
+        "net-ip",
+        "net-all",
+        "exec-any",
+        "exec-never",
+        "exec-program",
+        "fork-denied",
+        "lifetime-run",
+        "lifetime-tree",
+        "signals-self-and-children",
+        "signals-same-user",
+        "signals-none",
+        "posix-shm",
+        "sysv-ipc",
+        "ipc-unix-sockets",
+        "seatbelt-layer",
+        "linux-layer",
+        "hygiene",
+        "base-v1",
+        "base-v2",
+        "base-v3",
+        "base-v4",
+        "tty-new-pty",
+        "proc-other-processes",
+        "hd-fcntl-modify",
+        "hd-privilege",
+        "hd-service-handoff",
+        "hd-process-access",
+        "hd-rename-anchors",
+        "hd-terminal-injection",
+        "hd-kernel-surface",
+        "hd-namespaces",
+        "hd-socket-families",
+        "hd-secrets",
+        "hd-trust-handoff",
+        "hd-persistence",
+        "hd-container-engines"
+      ]
+    },
+    "grant_name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,32}$"
+    },
+    "grant": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/grant_name"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        }
+      },
+      "required": [
+        "name",
+        "access"
+      ],
+      "additionalProperties": false
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "seatbelt_filter": {
+      "oneOf": [
+        {
+          "enum": [
+            "target-self",
+            "target-children",
+            "target-others"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "literal": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "literal"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "subpath": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "subpath"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "glob": {
+              "$ref": "#/$defs/glob"
+            }
+          },
+          "required": [
+            "glob"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "extension": {
+              "$ref": "#/$defs/grant_name"
+            }
+          },
+          "required": [
+            "extension"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "global-name": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "required": [
+            "global-name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "global-name-prefix": {
+              "$ref": "#/$defs/name"
+            }
+          },
+          "required": [
+            "global-name-prefix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "remote-loopback": {
+              "$ref": "#/$defs/ports"
+            }
+          },
+          "required": [
+            "remote-loopback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "local-loopback": {
+              "$ref": "#/$defs/ports"
+            }
+          },
+          "required": [
+            "local-loopback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "unix-socket": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "unix-socket"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "seatbelt_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect",
+        "ops",
+        "filters"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "file*",
+              "file-read*",
+              "file-read-data",
+              "file-read-metadata",
+              "file-read-xattr",
+              "file-write*",
+              "file-write-create",
+              "file-write-data",
+              "file-write-unlink",
+              "file-write-mode",
+              "file-write-owner",
+              "file-write-flags",
+              "file-write-times",
+              "file-write-xattr",
+              "file-write-acl",
+              "file-write-setugid",
+              "file-write-finderinfo",
+              "file-ioctl",
+              "file-link",
+              "file-lock",
+              "file-map-executable",
+              "file-mknod",
+              "file-mount",
+              "file-unmount",
+              "file-clone",
+              "file-search",
+              "file-test-existence",
+              "file-issue-extension",
+              "file-chroot",
+              "file-revoke",
+              "fs-rename",
+              "network*",
+              "network-outbound",
+              "network-inbound",
+              "network-bind",
+              "system-socket",
+              "socket-ioctl",
+              "mach*",
+              "mach-lookup",
+              "mach-register",
+              "mach-bootstrap",
+              "mach-cross-domain-lookup",
+              "mach-priv-host-port",
+              "mach-priv-task-port",
+              "mach-task-name",
+              "mach-task-inspect",
+              "mach-task-read",
+              "mach-issue-extension",
+              "process*",
+              "process-exec*",
+              "process-exec",
+              "process-exec-interpreter",
+              "process-fork",
+              "process-info*",
+              "process-info-listpids",
+              "process-info-pidinfo",
+              "process-info-pidfdinfo",
+              "process-info-rusage",
+              "process-info-codesignature",
+              "process-info-setcontrol",
+              "process-codesigning*",
+              "signal",
+              "iokit*",
+              "iokit-open",
+              "iokit-open-user-client",
+              "iokit-open-service",
+              "iokit-get-properties",
+              "iokit-set-properties",
+              "ipc*",
+              "ipc-posix*",
+              "ipc-posix-shm*",
+              "ipc-posix-shm-read-data",
+              "ipc-posix-shm-read-metadata",
+              "ipc-posix-shm-write-create",
+              "ipc-posix-shm-write-data",
+              "ipc-posix-shm-write-unlink",
+              "ipc-posix-sem*",
+              "ipc-sysv*",
+              "ipc-sysv-msg",
+              "ipc-sysv-sem",
+              "ipc-sysv-shm",
+              "sysctl*",
+              "sysctl-read",
+              "sysctl-write",
+              "nvram*",
+              "user-preference*",
+              "user-preference-read",
+              "user-preference-write",
+              "managed-preference-read",
+              "appleevent-send",
+              "lsopen",
+              "darwin-notification-post",
+              "distributed-notification-post",
+              "pseudo-tty",
+              "hid-control",
+              "device-camera",
+              "device-microphone",
+              "dynamic-code-generation",
+              "load-unsigned-code",
+              "system*",
+              "system-fsctl",
+              "system-fcntl",
+              "system-info",
+              "system-privilege",
+              "system-mac-syscall",
+              "system-sched",
+              "system-set-time",
+              "system-audit",
+              "system-reboot",
+              "system-kext*",
+              "job-creation",
+              "qtn-user"
+            ]
+          },
+          "minItems": 1
+        },
+        "filters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/seatbelt_filter"
+          }
+        }
+      }
+    },
+    "seatbelt": {
+      "description": "Raw Seatbelt rules (macOS).",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rules"
+          ],
+          "properties": {
+            "rules": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/seatbelt_rule"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "linux": {
+      "description": "Raw Linux additions.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "syscalls_deny",
+            "landlock_extra"
+          ],
+          "properties": {
+            "syscalls_deny": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,32}$"
+              }
+            },
+            "landlock_extra": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "$ref": "#/$defs/path"
+                  },
+                  {
+                    "enum": [
+                      "read",
+                      "write",
+                      "exec"
+                    ]
+                  }
+                ],
+                "items": false,
+                "minItems": 2
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

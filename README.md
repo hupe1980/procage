@@ -73,6 +73,14 @@ const policy = Policy.preset("agent_readonly", 4, { workspace: "/Users/me/projec
 const done = await run(policy, ["make"]);
 ```
 
+From the shell (`cargo install procage-cli`; optional, the library needs
+no helper binary):
+
+```sh
+procage run --preset agent_readonly@4 --workspace . -- make
+procage check policy.json --target linux-t2   # what a host cannot enforce, and why
+```
+
 📖 [Documentation](https://hupe1980.github.io/procage) ·
 🔐 [Threat model](crates/procage/THREAT_MODEL.md) ·
 📐 [Design records](specs/README.md) ·

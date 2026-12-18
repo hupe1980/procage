@@ -89,7 +89,11 @@ package-docs:
     echo "==> gate: package-docs"
     cargo package -p procage --allow-dirty --list | grep -qx THREAT_MODEL.md \
         || { echo "THREAT_MODEL.md is not in the package" >&2; exit 1; }
-    cargo package -p procage -p procage-policy -p procage-proxy --allow-dirty --no-verify --quiet
+    for file in schema/policy.json schema/policy-v2.json README.md; do
+        cargo package -p procage-cli --allow-dirty --list | grep -qx "$file" \
+            || { echo "procage-cli: $file is not in the package" >&2; exit 1; }
+    done
+    cargo package -p procage -p procage-policy -p procage-proxy -p procage-cli --allow-dirty --no-verify --quiet
     version=$(cargo pkgid -p procage | sed 's/.*[#@]//')
     policy=$(cargo pkgid -p procage-policy | sed 's/.*[#@]//')
     proxy=$(cargo pkgid -p procage-proxy | sed 's/.*[#@]//')
@@ -138,6 +142,15 @@ features:
         cargo check -q -p procage $features
         cargo check -q -p procage $features --target aarch64-unknown-linux-gnu
     done
+    # The command adds serde_json to the library's graph and nothing else;
+    # the schema validator is a test dependency only.
+    extra=$(comm -13 <(cargo tree -p procage -e normal --target all --prefix none | sed 's/ (\*)//' | sort -u) \
+        <(cargo tree -p procage-cli -e normal --target all --prefix none | sed 's/ (\*)//' | sort -u) \
+        | awk '{print $1}' | grep -vx -e procage-cli -e serde_json || true)
+    if [[ -n "$extra" ]]; then
+        echo "procage-cli adds crates to the library's graph: $extra" >&2; exit 1
+    fi
+    cargo check -q -p procage-cli --target aarch64-unknown-linux-gnu
     # Without the proxy feature a proxy policy builds no cage.
     cargo test -q --locked -p procage --no-default-features --test portable
 
@@ -304,7 +317,7 @@ linux tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid, as in 0.8.0.
@@ -364,4 +377,4 @@ linux-t1 tier="T1":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'

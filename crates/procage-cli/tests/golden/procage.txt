@@ -1,0 +1,26 @@
+procage: try, check and script a sandbox policy from the shell
+
+Usage: procage <COMMAND> [ARGS]
+
+Commands:
+  run       Run a command in a cage; show what was denied and why
+  check     Is a policy valid, and can this host (or a target) enforce it?
+  explain   Why a path is allowed or denied, and the edit that changes it
+  diff      What one policy allows that another does not, per target
+  lower     Print the Seatbelt profile or the Linux plan (diagnostic)
+  schema    Print the policy format's JSON Schema
+  preset    List the presets, or print one as a policy file
+  help      Print help for a command
+
+Examples:
+  procage run --preset agent_workspace@4 --workspace . -- make test
+  procage check policy.json --target linux-t2
+  procage explain -p policy.json write ~/.ssh/config
+  procage diff old.json new.json
+
+The command is optional: the procage library needs no helper binary. It
+reads no configuration file and no environment variable; everything comes
+from its arguments and the files they name.
+
+Run 'procage help <COMMAND>' for its options and exit codes.
+Docs: https://hupe1980.github.io/procage/docs/cli/

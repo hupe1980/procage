@@ -95,6 +95,8 @@ jobs:
         run: cargo test --locked -p procage --test escape_macos
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
+      - name: The procage command (caged runs, the schema against the reader)
+        run: cargo test --locked -p procage-cli
       - name: Escape suite on base V4 with violation reporting
         run: cargo test --locked -p procage --test escape_macos
         env:
@@ -170,6 +172,8 @@ jobs:
         run: cargo test --locked -p procage --test escape_linux
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
+      - name: The procage command (caged runs, the schema against the reader)
+        run: cargo test --locked -p procage-cli
       # The examples build here; the README's quick start also runs here
       # (verbatim, no option, on both tiers), the others run on macOS.
       - name: Examples build, and the quick start runs

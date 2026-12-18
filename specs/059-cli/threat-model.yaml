@@ -150,21 +150,40 @@ threatspec:
   - entity: Policy schema
     reason: modelled as asset.schema
   extends: null
-  generated: '2026-12-18T18:13:36Z'
+  generated: '2026-12-18T23:03:08Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Constitution Check: 5c6ea09ad8c52069
+      Design: e3b0c44298fc1c14
+      Design › 1. Crate layout — `crates/procage-cli/`: 3f3f78f08b30b2ac
+      Design › 2. Parsing — `args.rs`: 4e2522e8ab2dc670
+      Design › 3. Policy source — `source.rs`: 478edf089b52bc3b
+      Design › 4. Targets, gaps and their arguments — `target.rs`: 575606db7d600024
+      Design › 5. `run` — `run.rs`: 6cb1036482ca6e97
+      Design › 6. `check`, `explain`, `diff`, `lower` — analysis: 4b18b4256ab5ec16
+      Design › 7. Output — `out.rs`: 772a69f3631cc5a8
+      Design › 8. The schema — `schema/`: 63a413aee8a748ac
+      Design › 9. Docs and CI: 383aa48f02fa4a9e
+      'Implementation Plan: the `procage` command and the policy JSON Schema': 9410e5757ebdeea0
+      Phases: ef243269f50d677e
+      Summary: 0d7ca8635ac6ba5f
+      Technical Context: 39b1eb2c0d189e36
+    sha256: 7e47c2db7e2a7161e424921855dc6191a2dedfc20ed8a315105e15f33ea67368
   - path: spec.md
     sections:
       Assumptions: bc5b78570546fc0e
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 9d62fcde46ea8be7
+      Clarifications › Session 2026-12-18: e6fc585595ca7ed8
+      Clarifications › Session 2026-12-18 (plan): 003c586aff4f2284
       Context: 2d19e4494328c79a
-      'Feature Specification: A `procage` command — try, debug and script a policy without writing code; a published JSON Schema': cb51fc15edf30dde
+      'Feature Specification: A `procage` command — try, debug and script a policy without writing code; a published JSON Schema': 586a2993c9f7ccd5
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 7e6090b1a9173646
+      Requirements › Functional Requirements: 131aea5397dec610
       Requirements › Key Entities: a2a7b8e9da9c9073
       Success Criteria: e3b0c44298fc1c14
       Success Criteria › Measurable Outcomes: a1b53f28b0065941
@@ -175,7 +194,7 @@ threatspec:
       'User Scenarios & Testing › User Story 3 - Ask why, and what a change allows (Priority: P2)': f80eb0ff00f3d119
       'User Scenarios & Testing › User Story 4 - An editor checks a policy as it is written (Priority: P2)': 3597ebaaaba54b73
       'User Scenarios & Testing › User Story 5 - Cage a command from any language (Priority: P3)': 0be269a421add69f
-    sha256: de1f7f420fa5cdb865f81918a57f51aa405000e3990ddebae9eea0486593e663
+    sha256: 3431e5d641844b7316312cd42403dd789ab4cddac7af0fc1bb8e69f23674234e
   surfaces:
   - external-input
   - persistent-store
@@ -421,7 +440,7 @@ threats:
     source: spec.md#FR-016
     assets:
     - asset.effective-policy
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.cli
@@ -465,7 +484,7 @@ threats:
     source: spec.md#Clarifications
     assets:
     - asset.exit-outcome
-    status: open
+    status: mitigated
     actor: actor.user
     elements:
     - flow.summary
@@ -508,7 +527,7 @@ threats:
     source: spec.md#Context
     assets:
     - asset.helper-claim
-    status: open
+    status: mitigated
     actor: actor.user
     elements:
     - component.library
@@ -551,7 +570,7 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.exit-outcome
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.policy-reader
@@ -573,7 +592,7 @@ threats:
     assets:
     - asset.user-files
     - asset.effective-policy
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.policy-read
@@ -595,7 +614,7 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.user-files
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.report-writer
@@ -618,7 +637,7 @@ threats:
     source: spec.md#FR-007
     assets:
     - asset.exit-outcome
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.run
@@ -640,7 +659,7 @@ threats:
     assets:
     - asset.schema
     - asset.effective-policy
-    status: open
+    status: mitigated
     actor: actor.user
     elements:
     - component.schema
@@ -662,13 +681,36 @@ threats:
     source: spec.md#FR-015
     assets:
     - asset.effective-policy
-    status: open
+    status: mitigated
     actor: actor.user
     elements:
     - component.policy-reader
     profile: stride
     severity: low
     technique: injection
+- id: threat.signal-mask-leaks
+  name: A signal mask procage sets to receive signals on a thread is inherited by the caged command, so the forwarded
+    SIGINT or SIGTERM never reaches it and the run cannot be interrupted
+  description: 'closest technique: an availability failure caused by procage itself, not by an attacker; the unsafe
+    signal code in the command''s sys module is the element'
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-696
+  risk:
+    impact: 50
+    likelihood: 40
+  attributes:
+    source: plan.md#5-run--runrs
+    assets:
+    - asset.exit-outcome
+    status: mitigated
+    actor: actor.user
+    elements:
+    - component.run
+    profile: stride
+    severity: medium
+    technique: resource-exhaustion
 - id: threat.silent-weakening
   name: 'The command runs a weaker cage than asked: it applies a relaxation or approximation on its own, or a flag
     adds rules the summary and the receipt do not show'
@@ -683,7 +725,7 @@ threats:
     source: spec.md#FR-004
     assets:
     - asset.effective-policy
-    status: open
+    status: mitigated
     actor: actor.user
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -707,7 +749,7 @@ threats:
     assets:
     - asset.effective-policy
     - asset.terminal-summary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.violations
@@ -729,7 +771,7 @@ threats:
     source: spec.md#FR-017
     assets:
     - asset.terminal-summary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - flow.violations
@@ -744,12 +786,13 @@ mitigations:
   attributes:
     threats:
     - threat.terminal-escape
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-003
     touchpoints:
-    - component.report-writer
+    - crates/procage-cli/src/out.rs
+    - crates/procage-cli/src/run.rs
 - id: mitigation.exit-table
   name: The exit code table (passthrough, 128+N, 125, 126, 127; 0/1/2) is fixed, tested per case, and the report
     says whether the command started
@@ -757,50 +800,54 @@ mitigations:
   attributes:
     threats:
     - threat.exit-confusion
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-007
     touchpoints:
-    - component.run
-    - component.analysis
+    - crates/procage-cli/src/main.rs
+    - crates/procage-cli/src/run.rs
 - id: mitigation.explicit-inputs
   name: The command reads no configuration file and no environment variable that changes a policy or option
   riskReduction: 95
   attributes:
     threats:
     - threat.ambient-config
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-006
     touchpoints:
-    - component.cli
+    - crates/procage-cli/src/args.rs
+    - crates/procage-cli/src/source.rs
 - id: mitigation.forward-and-end
-  name: SIGINT, SIGTERM and SIGHUP are passed to the command, then the run is ended through the library and the
-    files are written before exit
+  name: SIGINT, SIGTERM and SIGHUP are caught by a handler that only writes their number to a pipe, read by one
+    thread; no mask is blocked, so the command starts with its usual signal state; the first signal is passed to
+    the run's process group, a second ends the run through the library; the files are written before exit
   riskReduction: 80
   attributes:
     threats:
     - threat.run-outlives-interrupt
-    status: required
+    - threat.signal-mask-leaks
+    status: verified
     kind: preventive
     requirements:
     - SR-008
     touchpoints:
-    - component.run
+    - crates/procage-cli/src/sys.rs
+    - crates/procage-cli/src/run.rs
 - id: mitigation.input-cap
   name: Policy input is read up to 1 MiB and refused beyond
   riskReduction: 90
   attributes:
     threats:
     - threat.oversized-input
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-012
     touchpoints:
-    - component.policy-reader
+    - crates/procage-cli/src/source.rs
 - id: mitigation.named-consent-only
   name: No relaxation or approximation without --relax or --accept; every rule a flag adds is listed in the summary,
     the report and --dry-run, and is in the policy the receipt's digest names
@@ -808,12 +855,14 @@ mitigations:
   attributes:
     threats:
     - threat.silent-weakening
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
     touchpoints:
-    - component.run
+    - crates/procage-cli/src/run.rs
+    - crates/procage-cli/src/source.rs
+    - crates/procage-cli/src/target.rs
 - id: mitigation.no-library-dependency
   name: No library or binding code path starts or looks up the binary; docs describe it as optional and keep the
     no-helper claim
@@ -821,25 +870,29 @@ mitigations:
   attributes:
     threats:
     - threat.helper-claim-erodes
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-013
     touchpoints:
-    - component.library
+    - crates/procage/src
+    - bindings
+    - README.md
+    - site/content/docs/cli.md
 - id: mitigation.report-open-first
-  name: Report and receipt files are created (mode 0600) before the command starts without following a link, kept
-    closed to the child, written after it ends; a path the policy lets the child write is refused
+  name: Report and receipt files are created (mode 0600) before the command starts with O_NOFOLLOW and O_CLOEXEC,
+    refused unless regular files, kept closed to the child, written after it ends; a path the cage lets the child
+    write is refused
   riskReduction: 90
   attributes:
     threats:
     - threat.report-path-redirect
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
     touchpoints:
-    - component.report-writer
+    - crates/procage-cli/src/run.rs
 - id: mitigation.reserve-and-scope
   name: The release workflow publishes procage-cli with the library; its first publish uses a token scoped to that
     crate and revoked after Trusted Publishing is set; docs give the exact install line
@@ -853,7 +906,8 @@ mitigations:
     requirements:
     - SR-011
     touchpoints:
-    - component.release
+    - .github/workflows/release.yml
+    - crates/procage-cli/README.md
 - id: mitigation.schema-two-way-tests
   name: Tests check the schema against the reader in both directions and per version; the command validates only
     with the reader; the $schema key is a string, ignored, never emitted, and the only key added
@@ -862,16 +916,18 @@ mitigations:
     threats:
     - threat.schema-drift
     - threat.schema-key-loophole
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-009
     touchpoints:
-    - component.schema
-    - component.policy-reader
+    - crates/procage-cli/schema/policy-v2.json
+    - crates/procage-cli/schema/policy.json
+    - crates/procage-cli/tests/schema.rs
+    - crates/procage-policy/src/format.rs
 - id: mitigation.std-only
-  name: No runtime dependency beyond the library and serde_json; the schema validator is a dev-dependency; the dependency
-    gate checks the graph
+  name: No crate beyond the library's own graph and serde_json (libc is the library's); the schema validator is
+    a dev-dependency; the dependency gate checks the graph
   riskReduction: 85
   attributes:
     threats:
@@ -881,7 +937,8 @@ mitigations:
     requirements:
     - SR-010
     touchpoints:
-    - component.cli
+    - crates/procage-cli/Cargo.toml
+    - justfile
 - id: mitigation.suggest-show-only
   name: Suggestions are printed as the library phrases them, weakening ones marked, under a heading that names the
     child as their source; nothing applies them
@@ -889,12 +946,12 @@ mitigations:
   attributes:
     threats:
     - threat.suggestion-bait
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-004
     touchpoints:
-    - component.report-writer
+    - crates/procage-cli/src/run.rs
 - id: mitigation.writable-policy-warning
   name: run asks explain whether the child may write the policy file and warns in the summary and the report when
     it may
@@ -902,12 +959,12 @@ mitigations:
   attributes:
     threats:
     - threat.policy-self-widening
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-005
     touchpoints:
-    - component.run
+    - crates/procage-cli/src/run.rs
 requirements:
 - id: SR-001
   statement: run MUST open the receipt and report files before the command starts, with mode 0600 and without following
@@ -940,7 +997,7 @@ requirements:
     when: run is called without --relax
   - given: --write /tmp/x on a policy file
     then: the printed policy holds the rule, the summary lists it, and the receipt digest equals the digest of the
-      printed policy
+      printed policy with the relaxations the report lists (none unless named with --relax) applied
     when: run --dry-run is called and then run
   tasks: []
 - id: SR-003
@@ -1012,6 +1069,12 @@ requirements:
   - given: a command that forks a descendant ignoring SIGINT
     then: no process of the run remains, the receipt is written and the exit status is 130
     when: run receives SIGINT
+  - given: a caged command that traps SIGTERM and exits 7
+    then: the command's trap runs and procage exits 7
+    when: procage receives SIGTERM once
+  - given: a caged command that ignores SIGINT
+    then: the run ends after the second and procage exits 130
+    when: procage receives SIGINT twice
   tasks: []
 - id: SR-009
   statement: The schema MUST accept every policy the library writes and every version the reader accepts, every
@@ -1032,14 +1095,14 @@ requirements:
     when: it is read
   tasks: []
 - id: SR-010
-  statement: The procage-cli crate MUST add no runtime dependency beyond the procage library and serde_json; the
-    schema validator MUST be a dev-dependency only.
+  statement: The procage-cli crate MUST add no crate to the published dependency graph beyond the procage library's
+    own graph and serde_json; the schema validator MUST be a dev-dependency only.
   priority: P1
   mitigations:
   - mitigation.std-only
   acceptance:
   - given: the published dependency graph of procage-cli
-    then: it lists only procage, its dependencies and serde_json
+    then: every crate in it is procage, a crate of procage's own normal graph, or serde_json
     when: the dependency gate runs
   tasks: []
   method: ci
@@ -1079,5 +1142,187 @@ requirements:
     when: they are searched for spawning or locating procage
   tasks: []
   method: review
-verification: []
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::report_files_are_safe_from_the_child
+  result: pass
+  verdict: verified
+  justification: A report path inside the writable workspace exits 125 and nothing runs; a link at the path is refused
+    with its target unchanged; a link swapped in while the command runs does not redirect the write (the file was
+    opened before the start); a directory is refused. crates/procage-cli/tests/run.rs::additions_are_listed_and_in_the_receipts_digest
+    checks mode 0600. Passed on macOS, Linux T2 and T1 (just linux, just linux-t1).
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::additions_are_listed_and_in_the_receipts_digest
+  result: pass
+  verdict: verified
+  justification: '--write is in the --dry-run policy, the summary and the receipt digest (the printed policy with
+    the relaxations the report lists; none on macOS). a_command_that_did_not_start_is_125_126_or_127 runs a policy
+    with a gap without --relax: exit 125, the gap and its accepting argument listed, the marker not created. Passed
+    on macOS, T2 and T1.'
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::denials_are_escaped_and_suggestions_marked
+  result: pass
+  verdict: verified
+  justification: A denied path with ESC [2K and CR appears as x\x1b[2K\x0dforged and procage's summary holds no
+    raw ESC or CR (macOS; Linux reports system calls, not paths). The escaping function is unit-tested for C0, DEL,
+    C1 and backslash in crates/procage-cli/src/out.rs.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::denials_are_escaped_and_suggestions_marked
+  result: pass
+  verdict: verified
+  justification: 'A protect-rule denial prints ''suggestion [weakens]: leave out the protect rule'', a missing write
+    grant prints ''suggestion: allow writing'', and the policy file is byte-identical after the run (macOS, where
+    file denials are reported).'
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::a_policy_the_child_may_rewrite_is_called_out
+  result: pass
+  verdict: verified
+  justification: A policy file inside the writable workspace gives the summary warning and policy_writable_by_child
+    true in the report; outside it, neither. Passed on macOS, T2 and T1.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: test
+  evidence: crates/procage-cli/tests/cli.rs::no_file_or_variable_changes_the_effective_policy
+  result: pass
+  verdict: verified
+  justification: Files named like settings in the working directory and HOME and PROCAGE_* variables leave the --dry-run
+    policy byte-identical. The source reads std::env only for args (no env::var call in crates/procage-cli/src).
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2cb7a420f774e6ee0fbffa4791a71f4e29efde674508c9861aebe37785167b94
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::the_commands_status_passes_through
+  result: pass
+  verdict: verified
+  justification: Exit codes 0, 1, 3, 125, 255 pass through with started true; a SIGTERM-killed command gives 143
+    and signal 15. a_command_that_did_not_start_is_125_126_or_127 gives 127, 126 and 125 with started false. crates/procage-cli/tests/cli.rs
+    covers check, explain and diff 0/1/2 and usage errors 2.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: crates/procage-cli/tests/run.rs::an_interrupt_is_passed_on_and_ends_the_run
+  result: pass
+  verdict: verified
+  justification: 'SIGINT with a descendant ignoring it: exit 130, no process of the run left, receipt written with
+    signal 2. the_command_receives_the_signal_and_a_second_one_ends_the_run: the command''s own TERM trap runs and
+    its status 7 passes through (no inherited mask); a command ignoring SIGINT survives the first and the second
+    ends the run with 130. Passed on macOS, T2 and T1.'
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2fc1667a58d2f658e74ff99fe8d4a9e7bf6d9e784968cbd1f601e999f68439a7
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-009.2026-12-18
+  requirement: SR-009
+  method: test
+  evidence: crates/procage-cli/tests/schema.rs::valid_fixtures_pass_both
+  result: pass
+  verdict: verified
+  justification: Every preset version, every reference policy and mutated documents the reader accepts validate;
+    the 20 invalid fixtures fail in both the schema and the reader; the schema's property names equal the writer's
+    keys; every version the reader accepts has a schema; the bundle validates offline; the site copies are identical.
+    $schema handling is the reader's (crates/procage-policy/tests/format.rs).
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 13dcfe0eb79e81abfd3b4a9da7a55ac8675c5858a261bcaf0d3ed4629a1aa2f6
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-010.2026-12-18
+  requirement: SR-010
+  method: ci
+  evidence: specs/059-cli/security/records/SR-010-20261218T230850Z.json
+  result: pending
+  verdict: pending-ci
+  justification: Locally the features gate compares procage-cli's normal graph (all targets) with procage's and
+    finds only procage-cli and serde_json added; boon is a dev-dependency. No CI run is on record yet.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: eb0edd8e0aee93db95a9a8a5245270dacdcabc223940366a530e38dbf85b79e6
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-011.2026-12-18
+  requirement: SR-011
+  method: ci
+  evidence: specs/059-cli/security/records/SR-011-20261218T230852Z.json
+  result: pending
+  verdict: pending-ci
+  justification: Locally procage-cli packages with its schema and README, and the release workflow lists it after
+    procage with the first-publish token rule in a comment; the site page and both READMEs name 'cargo install procage-cli'.
+    The publish itself, the token revocation and Trusted Publishing happen at the first release.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: df671eab177931f0b5f940c13b2cd902c4cca098bc3fb0d7ac36a56c2c42a997
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-012.2026-12-18
+  requirement: SR-012
+  method: test
+  evidence: crates/procage-cli/tests/cli.rs::check_stops_reading_after_one_mebibyte
+  result: pass
+  verdict: verified
+  justification: 'An endless stream on standard input: check - exits 2 naming the 1 MiB limit; the reader takes
+    at most 1 MiB + 1 byte (source.rs read_document).'
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2cb7a420f774e6ee0fbffa4791a71f4e29efde674508c9861aebe37785167b94
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
+- id: verification.sr-013.2026-12-18
+  requirement: SR-013
+  method: review
+  evidence: crates/procage-cli/tests/cli.rs::the_library_never_starts_the_command
+  result: pass
+  verdict: verified
+  justification: The test searches the library, policy, proxy and binding sources for spawning or locating a procage
+    binary and finds nothing; the library's suites ran without the binary installed (just ci, just linux). README
+    and site/content/docs/cli.md call the command optional and keep the no-helper-binary claim.
+  verified_at: '2026-12-18T23:09:24Z'
+  commit: b7209e3
+  evidence_sha256: 2cb7a420f774e6ee0fbffa4791a71f4e29efde674508c9861aebe37785167b94
+  worktree: modified
+  worktree_digest: sha256:d4ffdf6d5c19c6439dc803e3ab55a03db588898456eeda0b19437ea9f9aa5d7b
 decisions: []

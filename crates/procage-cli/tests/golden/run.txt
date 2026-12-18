@@ -1,0 +1,52 @@
+procage run: run a command in a cage, pass its status through, and show
+what the cage denied with the change that would allow each denial
+
+Usage: procage run (-p POLICY | --preset NAME@V [--workspace DIR])
+                   [OPTIONS] -- COMMAND [ARG]...
+
+Policy:
+  -p, --policy FILE      A policy file (format version 2); - for stdin
+  --preset NAME@V        A frozen preset, e.g. agent_workspace@4
+  --workspace DIR        The preset's workspace (. for this directory)
+
+Additions (each listed after the run and in the report):
+  --read PATH            Let the command read PATH and below
+  --write PATH           Let the command read and write PATH and below
+  --allow-host HOST      Add HOST to the policy's proxy allowlist
+  --grant NAME=PATH      Bind a grant the policy declares
+
+Consent (nothing is weakened unless named):
+  --relax NAME           Accept a relaxation where the host cannot enforce:
+                         leave-out-protect, leave-out-hide, no-unix-sockets,
+                         signals-same-user, no-loopback, waive:CLASS
+  --accept CONSTRUCT     Accept an approximation by construct name, or
+                         spawn-snapshot for every spawn-snapshot construct
+
+Run:
+  -C, --cwd DIR          The command's directory (default: the policy's
+                         workdir, else this directory)
+  --no-violations        Do not record denials
+  --receipt FILE         Write the run's receipt (JSON) to FILE
+  --report FILE          Write the run report (JSON) to FILE
+  -q, --quiet            No summary after the run
+  --dry-run              Print the effective policy as JSON; run nothing
+  -h, --help             Print this help
+
+The summary goes to standard error after the command exits. The command's
+standard input, output and error are yours. FILE must be a path the cage
+does not let the command write; it is opened before the command starts,
+without following a link, with mode 0600.
+
+Signals: the first SIGINT, SIGTERM or SIGHUP is passed to the command; a
+second one ends the run at once. When the command exits, every process
+left in the run is ended.
+
+Exit status:
+  the command's own status (0-255)
+  128+N  the command was ended by signal N (or procage ended the run after
+         receiving signal N)
+  125    procage could not start the command under the cage (usage, an
+         invalid policy, a capability gap, an unsafe report path)
+  126    the program cannot be executed (not executable, or the policy
+         does not let the command execute it)
+  127    the program was not found

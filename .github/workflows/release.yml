@@ -51,8 +51,11 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           # A new crate's first version needs an API token: Trusted
-          # Publishing is configured per existing crate.
-          for crate in procage-policy procage-proxy procage; do
+          # Publishing is configured per existing crate. procage-cli's first
+          # version is published by hand with a token scoped to that crate
+          # (publish-new), revoked once Trusted Publishing is configured for
+          # it; from then on this loop publishes it.
+          for crate in procage-policy procage-proxy procage procage-cli; do
             version=$(cargo pkgid -p "$crate" | sed 's/.*[#@]//')
             status=$(curl -s -o /dev/null -w '%{http_code}' -A 'procage-release (github.com/hupe1980/procage)' \
               "https://crates.io/api/v1/crates/$crate/$version")

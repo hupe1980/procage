@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hupe1980.github.io/procage/schema/policy.json",
+  "title": "procage policy",
+  "description": "A procage sandbox policy in any format version this release reads. `procage schema` prints it with each version's schema bundled.",
+  "type": "object",
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "enum": [
+        2
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "policy-v2.json"
+    }
+  ]
+}
