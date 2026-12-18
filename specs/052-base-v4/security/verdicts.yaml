@@ -32,7 +32,7 @@ verdicts:
   - requirement: SR-006
     verdict: pending-ci
     method: ci
-    evidence: ".github/workflows/ci.yml"
+    evidence: "specs/052-base-v4/security/records/SR-006-20261218T185350Z.json"
     result: pending
     justification: "The workflow has a weekly schedule and the V4 test prints the macOS version, build and ten largest entries (seen locally on 27.2.1, 26B131). No CI run is on record yet, and the 26.6, 27.0 and 27.3 measurements are a release gate (T023). Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records."
   - requirement: SR-007

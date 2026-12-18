@@ -80,12 +80,12 @@ flowchart LR
 | ID | Threat | Category | Technique | Severity | Status | Mitigations | Mappings | Source |
 |---|---|---|---|---|---|---|---|---|
 | `threat.point-release-drift` | A macOS point release (27.3's consent change, a later one) adds probes or changes how a quiet rule or consent applies to caged children, and no lane runs it, so records flood again or tools fail unnoticed | Denial of Service | operational-degradation | **medium** | open | `mitigation.release-watch` |  | spec.md#Context |
-| `threat.preset-version-mismatch` | Preset or binding version 4 resolves to another base (the preset builder's catch-all maps every version above 2 to V3; a binding table misses version 4), so a caller gets a base other than the one named | Tampering | broken-access-control | **medium** | open | `mitigation.exact-versions` |  | spec.md#FR-006 |
-| `threat.v4-loosens` | V4 allows something V3 refuses (a quiet rule written as allow, a changed V2 rule), or V1-V3 or presets v1-v3 change silently, so caged code reaches more of the host | Elevation of Privilege | broken-access-control | **medium** | open | `mitigation.strip-equals-v3` |  | spec.md#FR-001 |
-| `threat.bound-masks-regression` | The split bound counts a denial as hard-deny tier by its target text rather than by the rule that refused it, so a flood outside the tier passes the 90 % bound and the test output misstates V4's effect | Tampering | output-integrity | **low** | open | `mitigation.tier-by-rule` |  | spec.md#FR-007 |
-| `threat.info-type-misread` | libsandbox ignores or widens the info-type filter on some release, so the quiet free-space rule silences every system-info denial, or the profile fails to compile and spawns fail | Repudiation | missing-audit-trail | **low** | open | `mitigation.info-type-fact` |  | spec.md#FR-003 |
-| `threat.quiet-hides-attack` | A V4 quiet rule covers a security-relevant target (the LaunchServices handoff, a data class, the user's files, or every system-info type through a broad rule), so caged code's attempts on it go unreported | Repudiation | missing-audit-trail | **low** | open | `mitigation.quiet-list-rules` |  | spec.md#Clarifications |
-| `threat.quiet-overrides-allow` | A V4 quiet deny placed after the allows refuses access the caller's policy grants (a read grant covering the CoreDevice bundle, a layer allow of system-info) | Denial of Service | broken-access-control | **low** | open | `mitigation.quiet-first` |  | spec.md#Edge-Cases |
+| `threat.preset-version-mismatch` | Preset or binding version 4 resolves to another base (the preset builder's catch-all maps every version above 2 to V3; a binding table misses version 4), so a caller gets a base other than the one named | Tampering | broken-access-control | **medium** | mitigated | `mitigation.exact-versions` |  | spec.md#FR-006 |
+| `threat.v4-loosens` | V4 allows something V3 refuses (a quiet rule written as allow, a changed V2 rule), or V1-V3 or presets v1-v3 change silently, so caged code reaches more of the host | Elevation of Privilege | broken-access-control | **medium** | mitigated | `mitigation.strip-equals-v3` |  | spec.md#FR-001 |
+| `threat.bound-masks-regression` | The split bound counts a denial as hard-deny tier by its target text rather than by the rule that refused it, so a flood outside the tier passes the 90 % bound and the test output misstates V4's effect | Tampering | output-integrity | **low** | mitigated | `mitigation.tier-by-rule` |  | spec.md#FR-007 |
+| `threat.info-type-misread` | libsandbox ignores or widens the info-type filter on some release, so the quiet free-space rule silences every system-info denial, or the profile fails to compile and spawns fail | Repudiation | missing-audit-trail | **low** | mitigated | `mitigation.info-type-fact` |  | spec.md#FR-003 |
+| `threat.quiet-hides-attack` | A V4 quiet rule covers a security-relevant target (the LaunchServices handoff, a data class, the user's files, or every system-info type through a broad rule), so caged code's attempts on it go unreported | Repudiation | missing-audit-trail | **low** | mitigated | `mitigation.quiet-list-rules` |  | spec.md#Clarifications |
+| `threat.quiet-overrides-allow` | A V4 quiet deny placed after the allows refuses access the caller's policy grants (a read grant covering the CoreDevice bundle, a layer allow of system-info) | Denial of Service | broken-access-control | **low** | mitigated | `mitigation.quiet-first` |  | spec.md#Edge-Cases |
 
 ### Techniques evaluated without findings
 
@@ -133,17 +133,17 @@ flowchart LR
 
 | ID | Mitigation | Kind | Threats | Requirements | Touchpoints | Status |
 |---|---|---|---|---|---|---|
-| `mitigation.exact-versions` | The preset builder and both bindings map each version explicitly with no catch-all; an unknown version is an error; a test asserts each preset vN lowers with Base VN | preventive | `threat.preset-version-mismatch` | SR-005 | `crates/procage-policy/src/presets.rs`, `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs`, `crates/procage-policy/tests/presets.rs`, `bindings/python/tests/test_procage.py`, `bindings/nodejs/test/procage.test.js` | required |
-| `mitigation.info-type-fact` | A kernel fact (KF-M31) on every macOS lane: the info-type filter compiles, the vfs.disk-space query statfs makes is refused (rounded) without a log line, and a quiet rule of another information type leaves it logged; if any supported release fails it, the free-space rule is left out of V4 before release | detective | `threat.info-type-misread` | SR-003 | `crates/procage-policy/src/sbpl.rs`, `crates/procage-kernel-facts/src/bin/kf-probe/macos.rs`, `crates/procage-kernel-facts/tests/kernel_facts.rs` | required |
-| `mitigation.quiet-first` | V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer and reads the CoreDevice bundle | preventive | `threat.quiet-overrides-allow` | SR-004 | `crates/procage-policy/src/lower/macos.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | required |
-| `mitigation.quiet-list-rules` | A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target, under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices lookup and another system-info type still reported | preventive | `threat.quiet-hides-attack` | SR-002 | `crates/procage-policy/src/base.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | required |
+| `mitigation.exact-versions` | The preset builder and both bindings map each version explicitly with no catch-all; an unknown version is an error; a test asserts each preset vN lowers with Base VN | preventive | `threat.preset-version-mismatch` | SR-005 | `crates/procage-policy/src/presets.rs`, `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs`, `crates/procage-policy/tests/presets.rs`, `bindings/python/tests/test_procage.py`, `bindings/nodejs/test/procage.test.js` | verified |
+| `mitigation.info-type-fact` | A kernel fact (KF-M31) on every macOS lane: the info-type filter compiles, the vfs.disk-space query statfs makes is refused (rounded) without a log line, and a quiet rule of another information type leaves it logged; if any supported release fails it, the free-space rule is left out of V4 before release | detective | `threat.info-type-misread` | SR-003 | `crates/procage-policy/src/sbpl.rs`, `crates/procage-kernel-facts/src/bin/kf-probe/macos.rs`, `crates/procage-kernel-facts/tests/kernel_facts.rs` | verified |
+| `mitigation.quiet-first` | V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer and reads the CoreDevice bundle | preventive | `threat.quiet-overrides-allow` | SR-004 | `crates/procage-policy/src/lower/macos.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | verified |
+| `mitigation.quiet-list-rules` | A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target, under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices lookup and another system-info type still reported | preventive | `threat.quiet-hides-attack` | SR-002 | `crates/procage-policy/src/base.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | verified |
 | `mitigation.release-watch` | V4 measured on 26.6, 27.0, 27.2.1 and 27.3 before release; weekly scheduled macOS CI; the V4 test prints the macOS version, build and ten largest remaining entries on every run | detective | `threat.point-release-drift` | SR-006 | `.github/workflows/ci.yml`, `crates/procage/tests/spawn_macos.rs`, `specs/052-base-v4/research.md` | required |
-| `mitigation.strip-equals-v3` | For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every macOS lane; Linux lowers V4 as V2 | preventive | `threat.v4-loosens` | SR-001 | `crates/procage-policy/tests/base.rs`, `crates/procage-policy/tests/presets.rs`, `crates/procage-policy/src/lower/linux.rs`, `crates/procage/tests/escape_macos.rs`, `justfile` | required |
-| `mitigation.tier-by-rule` | The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never by target text, and prints both counts | preventive | `threat.bound-masks-regression` | SR-007 | `crates/procage/tests/spawn_macos.rs` | required |
+| `mitigation.strip-equals-v3` | For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every macOS lane; Linux lowers V4 as V2 | preventive | `threat.v4-loosens` | SR-001 | `crates/procage-policy/tests/base.rs`, `crates/procage-policy/tests/presets.rs`, `crates/procage-policy/src/lower/linux.rs`, `crates/procage/tests/escape_macos.rs`, `justfile` | verified |
+| `mitigation.tier-by-rule` | The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never by target text, and prints both counts | preventive | `threat.bound-masks-regression` | SR-007 | `crates/procage/tests/spawn_macos.rs` | verified |
 
 ## Security Requirements
 
-### SR-001 (P1) — unverified
+### SR-001 (P1) — verified
 
 V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V1, V2, V3 and presets v1-v3 MUST stay byte-identical; on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
 
@@ -151,55 +151,76 @@ V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile mi
 - **Given** the frozen fixtures, **when** the tests run, **then** V1-V3 and presets v1-v3 match unchanged
 - **Given** base V4 with violation reporting on a macOS lane, **when** the escape suite runs, **then** every canary is refused
 - Mitigations: `mitigation.strip-equals-v3`
-- Tasks: — none —
+- Tasks: T007 ✓, T013 ✓, T015 ✓, T018 ✓
+- Verification `verification.sr-001.2026-12-18`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies`
+- Verification `verification.sr-001.2026-12-18-2`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies`
+- Verification `verification.sr-001.2026-12-18-3`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies`
 
-### SR-002 (P2) — unverified
+### SR-002 (P2) — verified
 
 Every V4 quiet entry MUST be named exactly (one information type, one bundle subpath, one service name or one literal) and MUST NOT be a target of a hard-deny rule or data class, or lie under a home directory, /Volumes or a temporary directory; com.apple.lsd.modifydb MUST stay reported.
 
 - **Given** the V4 quiet list, **when** compared with every hard-deny and data-class rule and the excluded roots, **then** no target is shared and no entry is an unfiltered operation
 - **Given** clang under base V4, **when** the record is read, **then** com.apple.lsd.modifydb is reported as service handoff
 - Mitigations: `mitigation.quiet-list-rules`
-- Tasks: — none —
+- Tasks: T005 ✓, T011 ✓, T014 ✓
+- Verification `verification.sr-002.2026-12-18`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules`
+- Verification `verification.sr-002.2026-12-18-2`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules`
+- Verification `verification.sr-002.2026-12-18-3`: test → pass (verified) — `crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules`
 
-### SR-003 (P2) — unverified
+### SR-003 (P2) — verified
 
 The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info denial of a type the quiet rule does not name is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
 
 - **Given** a quiet deny of system-info for info-type vfs.disk-space, **when** a caged process queries free space with statfs, **then** the figure is rounded and no log line names the query
 - **Given** a quiet deny of system-info for info-type net.link.addr, **when** a caged process queries free space with statfs, **then** the query is refused and logged as system-info vfs.disk-space
 - Mitigations: `mitigation.info-type-fact`
-- Tasks: — none —
+- Tasks: T004 ✓, T008 ✓, T010 ✓
+- Verification `verification.sr-003.2026-12-18`: test → pass (verified) — `crates/procage-kernel-facts/tests/kernel_facts.rs::m31`
+- Verification `verification.sr-003.2026-12-18-2`: test → pass (verified) — `crates/procage-kernel-facts/tests/kernel_facts.rs::m31`
+- Verification `verification.sr-003.2026-12-18-3`: test → pass (verified) — `crates/procage-kernel-facts/tests/kernel_facts.rs::m31`
 
-### SR-004 (P2) — unverified
+### SR-004 (P2) — verified
 
 V4's quiet denies MUST come before every allow, so access the caller's policy grants is never refused by them.
 
 - **Given** base V4 and a policy granting read of /Library/Developer, **when** the child reads the CoreDevice framework bundle, **then** the read succeeds
 - Mitigations: `mitigation.quiet-first`
-- Tasks: — none —
+- Tasks: T006 ✓, T012 ✓, T013 ✓
+- Verification `verification.sr-004.2026-12-18`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle`
+- Verification `verification.sr-004.2026-12-18-2`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle`
+- Verification `verification.sr-004.2026-12-18-3`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle`
 
-### SR-005 (P2) — unverified
+### SR-005 (P2) — verified
 
 Preset and binding version N MUST resolve to Base VN exactly, with no catch-all; an unknown preset version MUST be an error.
 
 - **Given** each preset at versions 1 to 4, **when** it is built in Rust, Python and Node, **then** its base is the version named
 - **Given** preset version 5, **when** requested from a binding, **then** it is an error
 - Mitigations: `mitigation.exact-versions`
-- Tasks: — none —
+- Tasks: T017 ✓, T018 ✓, T019 ✓
+- Verification `verification.sr-005.2026-12-18`: test → pass (verified) — `crates/procage-policy/tests/presets.rs::preset_versions_name_their_base`
+- Verification `verification.sr-005.2026-12-18-2`: test → pass (verified) — `crates/procage-policy/tests/presets.rs::preset_versions_name_their_base`
+- Verification `verification.sr-005.2026-12-18-3`: test → pass (verified) — `crates/procage-policy/tests/presets.rs::preset_versions_name_their_base`
 
-### SR-006 (P2) — unverified
+### SR-006 (P2) — not verified (latest: pending-ci)
 
 V4 MUST be measured on macOS 26.6, 27.0, 27.2.1 and 27.3 before its first release, with the full records and the 27.3 consent finding recorded per build; the macOS CI job MUST run weekly, and the V4 test MUST print the macOS version, build and ten largest remaining entries on every run.
 
 - **Given** the weekly scheduled run, **when** the V4 test runs on each macOS lane, **then** its output names the build and the ten largest remaining entries
 - Mitigations: `mitigation.release-watch`
-- Tasks: — none —
+- Tasks: T009 ✓, T016 ✓, T020 ✓, T023
+- Verification `verification.sr-006.2026-12-18`: ci → pending (pending-ci) — `specs/052-base-v4/security/records/SR-006-20261218T185350Z.json`
+- Verification `verification.sr-006.2026-12-18-2`: ci → pending (pending-ci) — `specs/052-base-v4/security/records/SR-006-20261218T185350Z.json`
+- Verification `verification.sr-006.2026-12-18-3`: ci → pending (pending-ci) — `specs/052-base-v4/security/records/SR-006-20261218T185350Z.json`
 
-### SR-007 (P3) — unverified
+### SR-007 (P3) — verified
 
 The V4 bound MUST classify a denial as hard-deny tier by the rule that refused it, never by its target text, and MUST print both counts.
 
 - **Given** a record holding one entry refused by a hard-deny rule and one refused by the default deny, both naming a LaunchServices file or service, **when** the test counts them, **then** the first counts inside the hard-deny tier and the second outside it
 - Mitigations: `mitigation.tier-by-rule`
-- Tasks: — none —
+- Tasks: T009 ✓
+- Verification `verification.sr-007.2026-12-18`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported`
+- Verification `verification.sr-007.2026-12-18-2`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported`
+- Verification `verification.sr-007.2026-12-18-3`: test → pass (verified) — `crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported`

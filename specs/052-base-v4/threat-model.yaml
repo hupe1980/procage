@@ -187,7 +187,7 @@ threatspec:
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: 4adb9432c6c544bf
       Context: 6b9775851eedd943
-      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 09557cf61613f650
+      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 68f223132bbc6718
       Requirements: e3b0c44298fc1c14
       Requirements › Functional Requirements: 473b27ad114f9d84
       Requirements › Key Entities: b1ed4a2373866337
@@ -198,7 +198,7 @@ threatspec:
       'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': cb681170dde1c8a6
       'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': c1dcc63b71d5c9e7
       'User Scenarios & Testing › User Story 4 - A new macOS point release is caught before users notice (Priority: P2)': 3f7ddbcb3e05b5d9
-    sha256: 3f08bf19fd45e359b1f8703489676ca0bd463a44c9488bc3c0ff0d5e81bd8c0b
+    sha256: 8b160aee44e6fd554d6fe26f36f9f2cf13a24b5ff8f71ddce542c87410b4d49c
   surfaces:
   - external-input
   - authorization
@@ -331,7 +331,7 @@ threats:
     source: spec.md#FR-007
     assets:
     - asset.record
-    status: open
+    status: mitigated
     actor: actor.contributor
     elements:
     - component.tests
@@ -350,7 +350,7 @@ threats:
     source: spec.md#FR-003
     assets:
     - asset.record
-    status: open
+    status: mitigated
     actor: actor.platform
     elements:
     - component.info-type
@@ -391,7 +391,7 @@ threats:
     assets:
     - asset.record
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.contributor
     elements:
     - component.presets
@@ -410,7 +410,7 @@ threats:
     source: spec.md#Clarifications
     assets:
     - asset.record
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.base
@@ -430,7 +430,7 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.grants
-    status: open
+    status: mitigated
     actor: actor.contributor
     elements:
     - component.base
@@ -450,7 +450,7 @@ threats:
     source: spec.md#FR-001
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.contributor
     constitution: 'VII: presets are versioned and frozen'
     elements:
@@ -468,7 +468,7 @@ mitigations:
   attributes:
     threats:
     - threat.preset-version-mismatch
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-005
@@ -487,7 +487,7 @@ mitigations:
   attributes:
     threats:
     - threat.info-type-misread
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-003
@@ -502,7 +502,7 @@ mitigations:
   attributes:
     threats:
     - threat.quiet-overrides-allow
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-004
@@ -518,7 +518,7 @@ mitigations:
   attributes:
     threats:
     - threat.quiet-hides-attack
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
@@ -549,7 +549,7 @@ mitigations:
   attributes:
     threats:
     - threat.v4-loosens
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
@@ -566,7 +566,7 @@ mitigations:
   attributes:
     threats:
     - threat.bound-masks-regression
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-007
@@ -671,5 +671,284 @@ requirements:
     then: the first counts inside the hard-deny tier and the second outside it
     when: the test counts them
   tasks: []
-verification: []
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies
+  result: pass
+  verdict: verified
+  justification: 'For every reference policy the V4 profile adds exactly the three pinned quiet lines and minus
+    them equals V3; V1-V3 and presets v1-v3 fixtures pass unchanged; V4 lowers to the V2 plan on every Linux target;
+    the macOS escape suite passes 34/34 (1 ignored) on base V4 with reporting on macOS 27.2.1 (26B131). Also: crates/procage-policy/tests/base.rs::v4_lowers_like_v2_on_linux,
+    crates/procage-policy/tests/presets.rs::every_v4_preset_is_pinned, crates/procage/tests/escape_macos.rs (PROCAGE_ESCAPE_BASE=v4).'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-001.2026-12-18-2
+  requirement: SR-001
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies
+  result: pass
+  verdict: verified
+  justification: 'For every reference policy the V4 profile adds exactly the three pinned quiet lines and minus
+    them equals V3; V1-V3 and presets v1-v3 fixtures pass unchanged; V4 lowers to the V2 plan on every Linux target;
+    the macOS escape suite passes 34/34 (1 ignored) on base V4 with reporting on macOS 27.2.1 (26B131). Also: crates/procage-policy/tests/base.rs::v4_lowers_like_v2_on_linux,
+    crates/procage-policy/tests/presets.rs::every_v4_preset_is_pinned, crates/procage/tests/escape_macos.rs (PROCAGE_ESCAPE_BASE=v4).'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-001.2026-12-18-3
+  requirement: SR-001
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies
+  result: pass
+  verdict: verified
+  justification: 'For every reference policy the V4 profile adds exactly the three pinned quiet lines and minus
+    them equals V3; V1-V3 and presets v1-v3 fixtures pass unchanged; V4 lowers to the V2 plan on every Linux target;
+    the macOS escape suite passes 34/34 (1 ignored) on base V4 with reporting on macOS 27.2.1 (26B131). Also: crates/procage-policy/tests/base.rs::v4_lowers_like_v2_on_linux,
+    crates/procage-policy/tests/presets.rs::every_v4_preset_is_pinned, crates/procage/tests/escape_macos.rs (PROCAGE_ESCAPE_BASE=v4).'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules
+  result: pass
+  verdict: verified
+  justification: 'No V4 service, bundle or information type appears in a hard-deny or data-class rule, none lies
+    under a home, /Volumes or temporary root, no quiet rule is unfiltered; caged clang under V4 reports com.apple.lsd.modifydb
+    once per process as service handoff. Also: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported.'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-002.2026-12-18-2
+  requirement: SR-002
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules
+  result: pass
+  verdict: verified
+  justification: 'No V4 service, bundle or information type appears in a hard-deny or data-class rule, none lies
+    under a home, /Volumes or temporary root, no quiet rule is unfiltered; caged clang under V4 reports com.apple.lsd.modifydb
+    once per process as service handoff. Also: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported.'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-002.2026-12-18-3
+  requirement: SR-002
+  method: test
+  evidence: crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules
+  result: pass
+  verdict: verified
+  justification: 'No V4 service, bundle or information type appears in a hard-deny or data-class rule, none lies
+    under a home, /Volumes or temporary root, no quiet rule is unfiltered; caged clang under V4 reports com.apple.lsd.modifydb
+    once per process as service handoff. Also: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported.'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: b245c6b8a0fe76b57e69d5f560dbea5ab0c0d6c15f58bd3e93da3e6d554d4ef0
+  worktree: clean
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: crates/procage-kernel-facts/tests/kernel_facts.rs::m31
+  result: pass
+  verdict: verified
+  justification: 'KF-M31 passes on 27.2.1: with a quiet vfs.disk-space rule statfs succeeds with a rounded figure
+    and no log line; with a quiet net.link.addr rule the free-space query is logged. The filter renders through
+    the escaper. Caged df reports the query under V3 and not under V4. Also: crates/procage-policy/src/sbpl.rs::tests::rendering,
+    crates/procage/tests/spawn_macos.rs::v4_quiets_the_free_space_query.'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: beef6b1886c6eeabefa79aa44da31d76f9481d8d2af96f6f2c62961f4d02d3cd
+  worktree: clean
+- id: verification.sr-003.2026-12-18-2
+  requirement: SR-003
+  method: test
+  evidence: crates/procage-kernel-facts/tests/kernel_facts.rs::m31
+  result: pass
+  verdict: verified
+  justification: 'KF-M31 passes on 27.2.1: with a quiet vfs.disk-space rule statfs succeeds with a rounded figure
+    and no log line; with a quiet net.link.addr rule the free-space query is logged. The filter renders through
+    the escaper. Caged df reports the query under V3 and not under V4. Also: crates/procage-policy/src/sbpl.rs::tests::rendering,
+    crates/procage/tests/spawn_macos.rs::v4_quiets_the_free_space_query.'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: beef6b1886c6eeabefa79aa44da31d76f9481d8d2af96f6f2c62961f4d02d3cd
+  worktree: clean
+- id: verification.sr-003.2026-12-18-3
+  requirement: SR-003
+  method: test
+  evidence: crates/procage-kernel-facts/tests/kernel_facts.rs::m31
+  result: pass
+  verdict: verified
+  justification: 'KF-M31 passes on 27.2.1: with a quiet vfs.disk-space rule statfs succeeds with a rounded figure
+    and no log line; with a quiet net.link.addr rule the free-space query is logged. The filter renders through
+    the escaper. Caged df reports the query under V3 and not under V4. Also: crates/procage-policy/src/sbpl.rs::tests::rendering,
+    crates/procage/tests/spawn_macos.rs::v4_quiets_the_free_space_query.'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: beef6b1886c6eeabefa79aa44da31d76f9481d8d2af96f6f2c62961f4d02d3cd
+  worktree: clean
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle
+  result: pass
+  verdict: verified
+  justification: 'The V4 quiet lines precede every allow in every reference profile; a caged ls of the CoreDevice
+    bundle is refused under V4 and succeeds once the policy grants read of /Library/Developer. Also: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies.'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
+- id: verification.sr-004.2026-12-18-2
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle
+  result: pass
+  verdict: verified
+  justification: 'The V4 quiet lines precede every allow in every reference profile; a caged ls of the CoreDevice
+    bundle is refused under V4 and succeeds once the policy grants read of /Library/Developer. Also: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies.'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
+- id: verification.sr-004.2026-12-18-3
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle
+  result: pass
+  verdict: verified
+  justification: 'The V4 quiet lines precede every allow in every reference profile; a caged ls of the CoreDevice
+    bundle is refused under V4 and succeeds once the policy grants read of /Library/Developer. Also: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies.'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::preset_versions_name_their_base
+  result: pass
+  verdict: verified
+  justification: 'Every preset at versions 1-4 has base VN and tag N in Rust, Python (32 tests OK) and Node.js (27
+    pass, 1 skipped); version 5 raises PolicyError in both bindings; the Rust builder maps Base to version by an
+    exhaustive match. Also: bindings/python/tests/test_procage.py::test_preset_version_n_is_on_base_vn, bindings/nodejs/test/procage.test.js
+    (preset version N is on base VN).'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: 400fa7a0e616bf3a70d01594ccb6de750a5060cc22413c0c0f787d26642ad426
+  worktree: clean
+- id: verification.sr-005.2026-12-18-2
+  requirement: SR-005
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::preset_versions_name_their_base
+  result: pass
+  verdict: verified
+  justification: 'Every preset at versions 1-4 has base VN and tag N in Rust, Python (32 tests OK) and Node.js (27
+    pass, 1 skipped); version 5 raises PolicyError in both bindings; the Rust builder maps Base to version by an
+    exhaustive match. Also: bindings/python/tests/test_procage.py::test_preset_version_n_is_on_base_vn, bindings/nodejs/test/procage.test.js
+    (preset version N is on base VN).'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: 400fa7a0e616bf3a70d01594ccb6de750a5060cc22413c0c0f787d26642ad426
+  worktree: clean
+- id: verification.sr-005.2026-12-18-3
+  requirement: SR-005
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::preset_versions_name_their_base
+  result: pass
+  verdict: verified
+  justification: 'Every preset at versions 1-4 has base VN and tag N in Rust, Python (32 tests OK) and Node.js (27
+    pass, 1 skipped); version 5 raises PolicyError in both bindings; the Rust builder maps Base to version by an
+    exhaustive match. Also: bindings/python/tests/test_procage.py::test_preset_version_n_is_on_base_vn, bindings/nodejs/test/procage.test.js
+    (preset version N is on base VN).'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: 400fa7a0e616bf3a70d01594ccb6de750a5060cc22413c0c0f787d26642ad426
+  worktree: clean
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: ci
+  evidence: specs/052-base-v4/security/records/SR-006-20261218T185350Z.json
+  result: pending
+  verdict: pending-ci
+  justification: 'The workflow has a weekly schedule and the V4 test prints the macOS version, build and ten largest
+    entries (seen locally on 27.2.1, 26B131). No CI run is on record yet, and the 26.6, 27.0 and 27.3 measurements
+    are a release gate (T023). Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: 9c6b5bd2eb0e393bb696ecbecfeefe10a0da22f9557f8701199dd80bc8177461
+  worktree: clean
+- id: verification.sr-006.2026-12-18-2
+  requirement: SR-006
+  method: ci
+  evidence: specs/052-base-v4/security/records/SR-006-20261218T185350Z.json
+  result: pending
+  verdict: pending-ci
+  justification: 'The workflow has a weekly schedule and the V4 test prints the macOS version, build and ten largest
+    entries (seen locally on 27.2.1, 26B131). No CI run is on record yet, and the 26.6, 27.0 and 27.3 measurements
+    are a release gate (T023). Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: 9c6b5bd2eb0e393bb696ecbecfeefe10a0da22f9557f8701199dd80bc8177461
+  worktree: clean
+- id: verification.sr-006.2026-12-18-3
+  requirement: SR-006
+  method: ci
+  evidence: specs/052-base-v4/security/records/SR-006-20261218T185350Z.json
+  result: pending
+  verdict: pending-ci
+  justification: 'The workflow has a weekly schedule and the V4 test prints the macOS version, build and ten largest
+    entries (seen locally on 27.2.1, 26B131). No CI run is on record yet, and the 26.6, 27.0 and 27.3 measurements
+    are a release gate (T023). Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: 949c49a85869aafc0e8fc79ac6de53423edb5ac79b2202ef89e54bdb5f29ba4f
+  worktree: clean
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported
+  result: pass
+  verdict: verified
+  justification: 'tool_record counts by DeniedBy::HardDeny; the test asserts the LaunchServices lookup is HardDeny(ServiceHandoff)
+    and counted inside, while the shim''s LaunchServices preference reads are NotGranted and counted outside; both
+    counts are printed per base. Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:03Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
+- id: verification.sr-007.2026-12-18-2
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported
+  result: pass
+  verdict: verified
+  justification: 'tool_record counts by DeniedBy::HardDeny; the test asserts the LaunchServices lookup is HardDeny(ServiceHandoff)
+    and counted inside, while the shim''s LaunchServices preference reads are NotGranted and counted outside; both
+    counts are printed per base. Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:14Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
+- id: verification.sr-007.2026-12-18-3
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported
+  result: pass
+  verdict: verified
+  justification: 'tool_record counts by DeniedBy::HardDeny; the test asserts the LaunchServices lookup is HardDeny(ServiceHandoff)
+    and counted inside, while the shim''s LaunchServices preference reads are NotGranted and counted outside; both
+    counts are printed per base. Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records.'
+  verified_at: '2026-12-18T18:54:33Z'
+  commit: 30e5f2a
+  evidence_sha256: c7aaaabec09f0836ddb3814f1145435309fd364cef9898214a54f6db7b8980e6
+  worktree: clean
 decisions: []
