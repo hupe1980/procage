@@ -73,7 +73,14 @@
 //! | [`build::v2`], [`build::v3`], [`build::v4`] | as `build::v1`, plus Unix sockets in the workspace |
 //!
 //! Every preset that takes a workspace sets [`Policy::workdir`](crate::Policy::workdir)
-//! to it: a run whose command names no directory starts there.
+//! to it: a run whose command names no directory starts there. From
+//! version 4 those presets also accept, in [`Policy::accept`](crate::Policy::accept),
+//! the one approximation of their `tmpdir` grant on Linux,
+//! [`Construct::GrantTmpdir`](crate::Construct::GrantTmpdir): the run's
+//! private temporary directory is writable, so Landlock cannot keep the
+//! trust-handoff names out of it. `agent_readonly::v4` therefore builds a
+//! cage on macOS and both Linux tiers without options; the plan, `explain`
+//! and every receipt list the approximation.
 //!
 //! Every preset keeps the default [`Lifetime::Run`](crate::Lifetime::Run):
 //! the processes a forking preset's child starts end with the run. On Linux
@@ -540,12 +547,18 @@ fn workspace(p: &mut Policy, root: &AbsPath, access: &[Access]) {
         p.fs.push(FsRule::new(a, FsTarget::Subpath(root.clone())));
     }
     p.grants.push(Grant {
-        name: GrantName::new("tmpdir").unwrap_or_else(|_| unreachable!("valid name")),
+        name: GrantName::new(crate::TMPDIR_GRANT).unwrap_or_else(|_| unreachable!("valid name")),
         access: Access::Write,
     });
     p.process.fork = true;
     p.process.signals = Signals::SelfAndChildren;
     p.workdir = Some(root.clone());
+    // From version 4 the preset states that the run's own temporary
+    // directory is outside the trust-handoff class on Linux (Landlock cannot
+    // deny inside it); earlier versions keep their meaning.
+    if p.base == Base::V4 {
+        p.accept.insert(crate::Construct::GrantTmpdir);
+    }
 }
 
 /// `minimal`: a base profile and nothing else.

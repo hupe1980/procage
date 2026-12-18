@@ -962,7 +962,10 @@ impl Cage {
             {
                 return Err(SpawnError::Gaps(vec![gap]));
             }
-            if self.plan.tier == Tier::T2 {
+            // The run's own temporary directory is procage's, created empty
+            // for this spawn: the lowering accounted for it (the policy or
+            // the options accept `grant-tmpdir`, or the class is waived).
+            if self.plan.tier == Tier::T2 && name != TMPDIR_GRANT {
                 let writes = self.plan.landlock.rules.iter().any(|r| {
                     matches!(&r.target, RuleTarget::Grant(g) if g.as_str() == name)
                         && r.access

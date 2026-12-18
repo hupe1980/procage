@@ -25,6 +25,7 @@ A `Policy` (`procage::policy`, from the `procage-policy` crate) says what a chil
 | `waive` | `BTreeSet<HardDenyClass>` | empty | [Hard-deny classes](@/docs/hard-deny.md) removed by name |
 | `preset` | `Option<PresetTag>` | `None` | The preset it was built from (informational) |
 | `workdir` | `Option<AbsPath>` | `None` | Where a command that names no directory starts; presets set it to the workspace |
+| `accept` | `BTreeSet<Construct>` | empty | Approximations the policy accepts by name (see [Lowering](#lowering)); presets v4 accept `grant-tmpdir` |
 | `seatbelt`, `linux` | backend layers | `None` | Raw rules for one backend |
 
 A `workdir` must be readable under the policy's own rules (a read, write or exec rule covers it, and no hide rule does): otherwise the policy is invalid (`PolicyError::Workdir`) and no cage is made. A command whose `current_dir` is set starts there instead. A missing `workdir` directory fails the spawn (`SpawnError::Workdir`) before anything runs.
@@ -134,7 +135,7 @@ A `Grant { name, access }` declares a named slot for a path chosen per spawn wit
 `lower(&policy, target, &options)` turns a policy into a `SeatbeltPlan` or a `LinuxPlan`, or returns the **complete** list of `CapabilityGap`s. Each construct is:
 
 - **exact**: expressed as written;
-- **approximated**: the plan can only come close. Lowering returns a gap unless you name the construct in `LowerOptions::allow_degrade`; when allowed, the plan lists it among its degradations;
+- **approximated**: the plan can only come close. Lowering returns a gap unless the construct is named in the policy's `accept` or in `LowerOptions::allow_degrade`; when accepted, the plan, `explain` and every receipt list it among the degradations;
 - **unsupported**: always a gap; no option turns it into a weaker rule;
 - **n/a**: meaningless on the target (for example a macOS-only hard-deny class on Linux).
 
@@ -156,7 +157,9 @@ let t2 = Target::Linux { tier: Tier::T2, landlock_abi: 6 };
 assert!(lower(&policy, t2, &options).is_err());
 ```
 
-`LowerOptions::allow(construct)` accepts one approximation. `LowerOptions::accept_spawn_snapshot()` accepts every approximation that depends on the file system as procage reads it at spawn: masks of the data-driven hard-deny paths and of the service and engine sockets on tier T1, masked Unix sockets on T1 below ABI 9, piecewise hiding on T2. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
+`LowerOptions::allow(construct)` accepts one approximation. `LowerOptions::accept_spawn_snapshot()` accepts every approximation that depends on the file system as procage reads it at spawn: masks of the data-driven hard-deny paths and of the service and engine sockets on tier T1, masked Unix sockets on T1 below ABI 9, piecewise hiding on T2, and `grant-tmpdir`.
+
+A policy can carry its own acceptances in `accept`, by construct name, so a document or preset states them where a reader sees them, and the digest covers them. Presets v4 accept `grant-tmpdir` and nothing else. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
 
 The full lowering table, one row per construct with the macOS, Linux T1 and Linux T2 outcome, is in the rustdoc of `procage_policy::lower`.
 
@@ -164,4 +167,4 @@ A Seatbelt profile is written in fixed blocks: `(deny default)`, every allow, ev
 
 ## A data format
 
-With the `serde` feature, `procage-policy` reads and writes a versioned document, format version 2 (`"version": 2`; a version-1 document is refused with an error naming version 2, as is any other version). `net.proxy` is a list of allowlist entries, `workdir` is optional, and an optional top-level `"$schema"` string is accepted and ignored (never written). Unknown fields are refused, since one may be a restriction written by a newer writer, and every value is read through its constructor.
+With the `serde` feature, `procage-policy` reads and writes a versioned document, format version 2 (`"version": 2`; a version-1 document is refused with an error naming version 2, as is any other version). `net.proxy` is a list of allowlist entries, `workdir` and `accept` (a list of construct names, written only when not empty) are optional, and an optional top-level `"$schema"` string is accepted and ignored (never written). Unknown fields are refused, since one may be a restriction written by a newer writer, and every value is read through its constructor.

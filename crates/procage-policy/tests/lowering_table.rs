@@ -148,6 +148,13 @@ fn isolated(construct: Construct) -> Policy {
             p.waive
                 .extend(DATA_CLASSES.into_iter().filter(|&c| c != class));
         }
+        // The run's temporary directory is approximated for the class it
+        // reaches.
+        _ if construct == Construct::GrantTmpdir => p.waive.extend(
+            DATA_CLASSES
+                .into_iter()
+                .filter(|&c| c != HardDenyClass::TrustHandoff),
+        ),
         _ => p.waive.extend(DATA_CLASSES),
     }
     p

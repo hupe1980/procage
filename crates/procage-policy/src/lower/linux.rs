@@ -17,7 +17,8 @@ use crate::linux::{
 use crate::name::Port;
 use crate::path::AbsPath;
 use crate::policy::{
-    Access, Base, Exec, FsTarget, HardDenyClass, Lifetime, Network, Policy, Signals, Tty,
+    Access, Base, Exec, FsTarget, HardDenyClass, Lifetime, Network, Policy, Signals, TMPDIR_GRANT,
+    Tty,
 };
 use crate::sbpl::DenyReason;
 
@@ -136,16 +137,24 @@ fn class_outcome(class: HardDenyClass) -> Outcome {
     }
 }
 
-/// Whether a rule of `policy` can reach a path of the class: a file rule or
-/// raw Landlock rule with an access that matters for the class whose path
-/// overlaps one of its patterns, or, for names in any directory, a grant
-/// with that access (a grant's path is known only at spawn).
-fn covered(policy: &Policy, paths: &ClassPaths, write_only: bool) -> bool {
-    let matters = |access: Access| match access {
+/// Whether `access` matters for the class of `paths`: write always, read
+/// and exec where the class hides its paths (and not `write_only`).
+fn matters(paths: &ClassPaths, access: Access, write_only: bool) -> bool {
+    match access {
         Access::Read | Access::Exec => paths.hide && !write_only,
         Access::Write => true,
         Access::Protect | Access::Hide => false,
-    };
+    }
+}
+
+/// Whether a rule of `policy` can reach a path of the class: a file rule or
+/// raw Landlock rule with an access that matters for the class whose path
+/// overlaps one of its patterns, or, for names in any directory, a grant
+/// with that access (a grant's path is known only at spawn). The `tmpdir`
+/// grant is not counted here: procage binds it to a directory of its own,
+/// empty at spawn, and [`tmpdir_reaches`] answers for it.
+fn covered(policy: &Policy, paths: &ClassPaths, write_only: bool) -> bool {
+    let matters = |access: Access| matters(paths, access, write_only);
     let patterns = paths.patterns();
     let reaches = |path: &AbsPath| patterns.iter().any(|p| may_overlap(p, path.as_bytes()));
     let fs = policy.fs.iter().any(|rule| {
@@ -162,9 +171,41 @@ fn covered(policy: &Policy, paths: &ClassPaths, write_only: bool) -> bool {
             .any(|(p, access)| matters(*access) && reaches(p))
     });
     let grants = (!paths.anywhere.is_empty() || paths.pin_git)
-        && policy.grants.iter().any(|g| matters(g.access));
+        && policy
+            .grants
+            .iter()
+            .any(|g| g.name.as_str() != TMPDIR_GRANT && matters(g.access));
     fs || extra || grants
 }
+
+/// Whether the policy's `tmpdir` grant is the only rule that reaches the
+/// names a class denies in any directory (trust-handoff): Landlock cannot
+/// keep them out of the run's private temporary directory once it is
+/// writable. Where another rule reaches the class too, the class's own
+/// outcome (approximated or unsupported) covers the directory.
+fn tmpdir_reaches(policy: &Policy) -> bool {
+    let Some(grant) = policy
+        .grants
+        .iter()
+        .find(|g| g.name.as_str() == TMPDIR_GRANT)
+    else {
+        return false;
+    };
+    HardDenyClass::ALL
+        .iter()
+        .filter(|class| !policy.waive.contains(class))
+        .filter_map(|class| crate::presets::linux_class_paths(*class))
+        .any(|paths| {
+            (!paths.anywhere.is_empty() || paths.pin_git)
+                && matters(&paths, grant.access, false)
+                && !covered(policy, &paths, false)
+        })
+}
+
+/// What [`Construct::GrantTmpdir`] approximates on Linux.
+const TMPDIR_NOTE: &str = "the trust-handoff names are not kept out of the run's private \
+    temporary directory, which procage creates empty for the run and removes when it ends; \
+    everywhere else the class holds";
 
 /// Whether a write rule of `policy` (a file rule or a raw Landlock rule)
 /// reaches `hidden`: its path is `hidden` or contains it. Landlock grants
@@ -237,7 +278,7 @@ pub(super) fn lower(
         landlock_abi: abi,
     };
     let t1 = tier == Tier::T1;
-    let mut ledger = Ledger::new(target, options);
+    let mut ledger = Ledger::new(target, options, policy);
     let mut handled = handled_fs(abi);
     if policy.process.exec == Exec::Any {
         handled = handled.without(AccessFs::EXECUTE);
@@ -325,6 +366,14 @@ pub(super) fn lower(
         }
     }
 
+    if tmpdir_reaches(policy) {
+        ledger.outcome(
+            Construct::GrantTmpdir,
+            Outcome::Approximated,
+            Some(TMPDIR_GRANT.into()),
+            TMPDIR_NOTE,
+        );
+    }
     for grant in &policy.grants {
         ledger.outcome(Construct::Grant, Outcome::Exact, None, "");
         landlock.rules.push(LandlockRule {

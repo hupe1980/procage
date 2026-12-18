@@ -4,6 +4,10 @@
 
 ## Summary
 
+(Amendment: `Policy::accept` and the construct `grant-tmpdir` let the
+quick start run on Linux; exact-option gap hints; `SpawnArgs::fds`;
+`CageOptions::lower_options`. See decisions 12–14.)
+
 One breaking change of the public surface of `procage`, `procage-policy`
 and `procage-proxy`, with both bindings adapted in the same change, as a
 hard cut: no aliases, no shims, no reader for the old policy format.
@@ -226,9 +230,8 @@ seatbelt `Effect` (allow or deny), diff `Direction`.
   mcp_server (with a scripted request); `proxy_fetch` needs the network
   and runs by hand. `just readme` checks that the README's quick start
   equals `examples/quickstart.rs` between markers. Both join `ci` and the
-  macOS lanes; the Linux lanes build the examples (the presets'
-  trust-handoff class is an approximation there that the examples do not
-  accept).
+  macOS lanes; the Linux lanes build the examples and run the quick
+  start (amendment).
 - `lint` builds every example (all targets).
 
 ### 10. Bindings — `bindings/python`, `bindings/nodejs`
@@ -257,9 +260,9 @@ to it before our pre-exec hook, as for any command with `current_dir`.
 
 | Principle | Check | Status |
 |---|---|---|
-| I. Fail closed | a proxy policy without the feature, an unknown or old format version, an unknown field, an empty allowlist, a `workdir` the policy does not grant: typed errors; `output` never buffers past its limit; a timeout ends the whole run | PASS |
+| I. Fail closed | a policy's `accept` is the caller's consent by construct name, in the policy the caller chose (document, digest, plan, `explain`, every receipt); presets v4 state theirs (`grant-tmpdir`) in their docs and data, and an unsupported gap is never accepted; a proxy policy without the feature, an unknown or old format version, an unknown field, an empty allowlist, a `workdir` the policy does not grant: typed errors; `output` never buffers past its limit; a timeout ends the whole run | PASS |
 | II. Types | `Allowlist` and `ViolationKind` are types; the allowlist joins the policy and its digest; no string parsing in `suggest` | PASS |
-| III. Kernel oracle | lifetime after `kill` and `output_timeout`, the workdir and relative-program canaries, violation kinds and the proxy fetch run caged on macOS, T1 and T2 | PASS |
+| III. Kernel oracle | `agent_readonly::v4` on T1 and T2 refuses a trust-handoff name in and outside the workspace and writes one in `TMPDIR`, its receipt lists `grant-tmpdir` (escape_linux); lifetime after `kill` and `output_timeout`, the workdir and relative-program canaries, violation kinds and the proxy fetch run caged on macOS, T1 and T2 | PASS |
 | IV. fork/exec, unsafe | child sequence unchanged; new `unsafe` (`kqueue`/`kevent`, `poll`) only in `macos::sys` and `linux::sys`, with `SAFETY:` | PASS |
 | V. Hygiene | `output` gives the child a null stdin; descriptors and environment rules unchanged | PASS |
 | VI. Private interfaces | none added | PASS |
@@ -271,8 +274,8 @@ to it before our pre-exec hook, as for any command with `current_dir`.
    `macos`/`linux` (one implementation each), re-exported only at the
    root; the `sys` paths the constitution names do not move.
 2. **One `CageOptions`.** Private fields and builders; OS-only builders
-   on sealed extension traits. Reading options back is not needed by any
-   caller (the bindings build them).
+   on sealed extension traits. One getter, `lower_options()` (amendment);
+   the builders stay the only setters.
 3. **The working directory is set on the command**, as `TMPDIR` and the
    proxy variables are: no new step in the child sequence, and the same
    file for the allowance and the exec.
@@ -298,6 +301,30 @@ to it before our pre-exec hook, as for any command with `current_dir`.
 10. **`NoRuntime` without `cfg`**, so error matches are the same with
     and without features.
 11. **Semver gate with `--release-type major`** (above; the tool's name for a 0.x breaking bump).
+12. **The quick start on Linux: the policy names its approximation**
+    (FR-022, FR-023; research R8). Considered: (a) a read-only preset
+    without `tmpdir` (developer tools need a writable `TMPDIR`; Apple's
+    shims and most compilers fail without one); (b) the quick start on
+    `Cage::fit` with a named relaxation (seven lines, and it would teach
+    every reader a relaxation the read-only case does not need); (c)
+    treating `tmpdir` as exact on Linux (a silent weakening: constitution
+    I); (d) a policy-level `accept` set holding the construct names the
+    policy consents to, with `tmpdir`'s weakness split into its own
+    construct so the consent cannot spread to a workspace write rule.
+    Chosen: (d). Nothing new is weaker than before: where `tmpdir` is
+    the only reach, the class was an approximation (T1) or unsupported
+    (T2); now the class is exact and the directory is a named,
+    accepted, receipted approximation. `grant-tmpdir` joins
+    `Construct::SPAWN_SNAPSHOT`, so callers of v1–v3 who accept the
+    snapshot are unaffected. The Ledger consults the options and the
+    policy; the T2 spawn exempts the `tmpdir` binding from the class
+    reach check (procage created the directory empty for that spawn).
+13. **Hints name the exact option** (FR-024): computed from the gaps, not
+    from the construct list, so a new construct needs no hint table.
+14. **No prelude for the OS options**: rustc names the trait to import
+    (measured with 1.99), and the import is the visible OS-only mark;
+    `SpawnArgs::fds` and `CageOptions::lower_options` are the two
+    porting gaps worth an item.
 
 ## Project Structure
 

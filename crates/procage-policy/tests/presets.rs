@@ -380,8 +380,135 @@ fn v4_presets_differ_from_v3_only_by_the_base() {
         let mut same = v4.clone();
         same.base = Base::V3;
         same.preset = v3.preset.clone();
+        same.accept.clear();
         assert_eq!(same, v3, "{name}");
     }
+}
+
+/// Presets v4 that declare the `tmpdir` grant accept exactly the tmpdir
+/// approximation, by name, in the policy; earlier versions accept nothing.
+#[test]
+fn v4_presets_accept_only_the_tmpdir_approximation() {
+    for (name, p) in all_v4() {
+        let tmpdir = p.grants.iter().any(|g| g.name.as_str() == TMPDIR_GRANT);
+        let expected: std::collections::BTreeSet<Construct> = tmpdir
+            .then_some(Construct::GrantTmpdir)
+            .into_iter()
+            .collect();
+        assert_eq!(p.accept, expected, "{name}");
+    }
+    for (name, p) in all().into_iter().chain(all_v2()).chain(all_v3()) {
+        assert!(p.accept.is_empty(), "{name}");
+    }
+}
+
+fn linux(tier: Tier, landlock_abi: u8) -> Target {
+    Target::Linux { tier, landlock_abi }
+}
+
+/// The read-only preset builds a cage on both Linux tiers without options:
+/// the only approximation is the one it accepts by name, the run's own
+/// temporary directory, recorded with the plan. Version 3 accepts nothing
+/// and stays a gap, as it was released.
+#[test]
+fn the_readonly_preset_v4_lowers_on_every_linux_tier() {
+    let w = AbsPath::new("/work").unwrap();
+    for target in [
+        linux(Tier::T1, 6),
+        linux(Tier::T1, 8),
+        linux(Tier::T2, 6),
+        linux(Tier::T2, 8),
+    ] {
+        let plan = match lower(&agent_readonly::v4(&w), target, &LowerOptions::default()) {
+            Ok(Plan::Linux(plan)) => plan,
+            other => panic!("{target}: {other:?}"),
+        };
+        let accepted: Vec<Construct> = plan.degradations.iter().map(|d| d.construct).collect();
+        assert_eq!(accepted, [Construct::GrantTmpdir], "{target}");
+        let Err(LowerError::Gaps(gaps)) =
+            lower(&agent_readonly::v3(&w), target, &LowerOptions::default())
+        else {
+            panic!("{target}: v3 accepts nothing");
+        };
+        assert!(
+            gaps.iter().any(|g| matches!(
+                g.construct,
+                Construct::HdTrustHandoff | Construct::GrantTmpdir
+            )),
+            "{gaps:?}"
+        );
+    }
+    // On macOS the class holds in the temporary directory too: nothing is
+    // approximated.
+    let Ok(plan) = lower(
+        &agent_readonly::v4(&w),
+        Target::MacOs,
+        &LowerOptions::default(),
+    ) else {
+        panic!("a macOS plan");
+    };
+    assert!(plan.degradations().is_empty());
+}
+
+/// Without the policy's acceptance the tmpdir approximation is a gap whose
+/// message names both ways to accept it; with the trust-handoff class
+/// waived there is nothing to approximate.
+#[test]
+fn the_tmpdir_approximation_is_a_named_gap() {
+    let w = AbsPath::new("/work").unwrap();
+    let mut policy = agent_readonly::v4(&w);
+    policy.accept.clear();
+    for target in [linux(Tier::T1, 8), linux(Tier::T2, 8)] {
+        let Err(LowerError::Gaps(gaps)) = lower(&policy, target, &LowerOptions::default()) else {
+            panic!("{target}: expected a gap");
+        };
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(gaps[0].construct, Construct::GrantTmpdir);
+        let text = gaps[0].to_string();
+        assert!(
+            text.contains("`accept`") && text.contains("grant-tmpdir"),
+            "{text}"
+        );
+        let options = LowerOptions::default().allow(Construct::GrantTmpdir);
+        assert!(lower(&policy, target, &options).is_ok(), "{target}");
+    }
+    policy.waive.insert(HardDenyClass::TrustHandoff);
+    let Ok(Plan::Linux(plan)) = lower(&policy, linux(Tier::T2, 8), &LowerOptions::default()) else {
+        panic!("a Linux plan");
+    };
+    assert!(plan.degradations.is_empty());
+}
+
+/// A writable workspace still reaches the trust-handoff class: the tmpdir
+/// acceptance does not carry over. On T1 it is the spawn-snapshot
+/// approximation; on T2 it is unsupported, and the message names the ways
+/// out.
+#[test]
+fn the_tmpdir_acceptance_does_not_cover_a_writable_workspace() {
+    let w = AbsPath::new("/work").unwrap();
+    let policy = agent_workspace::v4(&w);
+    let gaps = |target| match lower(&policy, target, &LowerOptions::default()) {
+        Err(LowerError::Gaps(gaps)) => gaps,
+        other => panic!("{target}: {other:?}"),
+    };
+    let t1 = gaps(linux(Tier::T1, 8));
+    assert!(
+        t1.iter()
+            .any(|g| g.construct == Construct::HdTrustHandoff && g.kind == GapKind::Approximation),
+        "{t1:?}"
+    );
+    assert!(
+        t1.iter().all(|g| g.construct != Construct::GrantTmpdir),
+        "{t1:?}"
+    );
+    let t2 = gaps(linux(Tier::T2, 8));
+    let handoff = t2
+        .iter()
+        .find(|g| g.construct == Construct::HdTrustHandoff)
+        .expect("a trust-handoff gap");
+    assert_eq!(handoff.kind, GapKind::Unsupported);
+    let text = handoff.to_string();
+    assert!(text.contains("tier T1") && text.contains("waive"), "{text}");
 }
 
 /// Each preset version N is on base VN.

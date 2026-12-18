@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-18)
+**Status**: Implemented (2026-12-18); amended 2026-12-18 (FR-022 to FR-024: the quick start on Linux, `accept`, gap hints, `SpawnArgs::fds`, `CageOptions::lower_options`)
 
 **Input**: Before 1.0 freezes the Rust API, one breaking minor release makes it what an author of a coding agent, an MCP host or a build orchestrator expects at first contact: a one-shot run that returns output, violations and receipt; a child handle whose `kill` ends the whole run; a working directory that the policy grants; one way to spawn with or without per-spawn extras; network egress through an allowlist stated once, in the policy; errors split by phase that say what to do; small authoring helpers; a portable surface checked on every OS; typed violation kinds; and runnable examples. The struct literals, the frozen presets, typed gaps, `Cage::fit` and the versioned serialised format stay. The Python and Node.js bindings adapt in the same release.
 
@@ -86,7 +86,8 @@ code:
 
 Constraints that stay: policies are struct literals plus frozen presets
 plus the versioned serialised format (a typestate builder was considered
-earlier and rejected); typed gaps and `Cage::fit`; frozen presets;
+earlier and rejected); typed gaps and `Cage::fit`; frozen presets
+(presets v4, not yet released, gain `accept` in the amendment);
 `procage-policy` stays `no_std` + `alloc` without `unsafe`; a dependency
 is added only where it brings real value.
 
@@ -204,6 +205,69 @@ without further questions:
   changelog lists every change with its new form; there are no aliases
   or shims.
 
+### Session 2026-12-18 (amendment: the quick start on Linux, porting gaps)
+
+Found while implementing: the README quick start fails on both Linux
+tiers. The read-only preset's only rule that reaches the trust-handoff
+class is its `tmpdir` grant (writable; a grant's path is known only at
+spawn, so every name "in any directory" counts as reached): tier T1
+reports the spawn-snapshot approximation, tier T2 refuses the class as
+unsupported, and the T2 spawn then refused the grant itself
+(`GrantError::CoversClass`). Porting also showed three small gaps:
+several descriptors need a fold over `SpawnArgs::fd`; `CageOptions` has
+no way to read its lowering options back; OS-only options need an
+extension-trait import.
+
+- Q: How does the quick start run on Linux and stay fail-closed? → A:
+  The `tmpdir` grant is procage's own: it binds it to a private
+  directory created empty for each run and removed when the run ends,
+  and a spawn cannot bind it. Linux lowering therefore names its one
+  weakness as a construct of its own, `grant-tmpdir` (approximated on
+  both tiers, exact on macOS, where the hard-deny tier holds inside it):
+  the trust-handoff names are not kept out of that directory. Where
+  `tmpdir` is the only rule that reaches the class, the class itself is
+  exact; where another write rule reaches it, the class's own outcome
+  (spawn snapshot on T1, unsupported on T2) covers the directory too, as
+  before. A policy gains `accept: BTreeSet<Construct>`, the
+  approximations it accepts by construct name (serialised in format
+  version 2 as a list of names, written only when not empty; in the
+  digest; listed in the plan's degradations, `explain` and every
+  receipt). Presets v4 that declare `tmpdir` accept `grant-tmpdir` and
+  nothing else; v1–v3 accept nothing (their content is unchanged).
+  `Cage::new(&agent_readonly::v4(..))` builds on macOS, T1 and T2.
+- Q: And a writable workspace on T2? → A: Unchanged: Landlock cannot
+  deny inside a writable tree, so `agent_workspace` and `build` on T2
+  stay a gap until the caller waives the class (`Cage::fit` with
+  `Relax::waive`); on T1 they need the spawn snapshot. The quick start
+  uses the read-only preset, so it needs neither. The gap now says so:
+  a data class a write rule reaches on T2 names tier T1, narrower
+  writable trees and the waiver.
+- Q: What does a gap's hint name? → A: The exact fix. When every gap is
+  a spawn-snapshot approximation, the hint is the full expression
+  (`CageOptions::default().with_lower(LowerOptions::default().accept_spawn_snapshot())`);
+  when only approximations remain, `LowerOptions::default()` with one
+  `.allow(Construct::…)` per construct; otherwise the general hint.
+  `accept_spawn_snapshot` also accepts `grant-tmpdir` (it is an
+  approximation of the file system as it is at spawn: the directory is
+  empty then), so callers of v1–v3 presets who accept the snapshot keep
+  working.
+- Q: Several descriptors? → A: `SpawnArgs::fds(impl IntoIterator<Item =
+  BorrowedFd>)`, beside `fd`.
+- Q: Reading the lowering options back? → A:
+  `CageOptions::lower_options() -> &LowerOptions` (a getter; the
+  builders stay the only way to set).
+- Q: A prelude or re-export for the OS options? → A: Neither. The
+  extension trait is the visible mark that a program uses an OS-only
+  option, which is the point of the portable root; rustc already names
+  the import when a method is called without it ("trait
+  `CageOptionsExt` which provides `with_compile_limit` is implemented
+  but not in scope; perhaps you want to import it: `use
+  procage::macos::CageOptionsExt;`"), and the docs list both traits.
+- Q: Bindings? → A: `Policy.accept` (Python, list of names; Node.js,
+  read-only array), with stub and type declarations; a gap of
+  `grant-tmpdir` names `allow=["grant-tmpdir"]` / `allow:
+  ["grant-tmpdir"]` and the spawn snapshot as the options that accept it.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Run a command in a workspace and get everything back (Priority: P1)
@@ -217,11 +281,11 @@ it needs a handle, an empty `Grants`, a manual working directory and
 four further calls, and the README version runs in the wrong directory.
 
 **Independent Test**: the README quick start, copied verbatim into an
-example, runs on the macOS lanes and prints the command's output, and
-builds on every lane. On Linux the preset's trust-handoff class is an
-approximation (tier T1) or a gap (tier T2) that a caller accepts by
-name, so there the quick start fails with an error that names the gap
-and the consent.
+example, runs on every lane (macOS, Linux T1 and T2) and prints the
+command's output. On Linux the one approximation it needs, the
+trust-handoff names inside the run's own temporary directory, is
+accepted by name in the preset (`accept: ["grant-tmpdir"]`) and listed
+in the receipt.
 
 **Acceptance Scenarios**:
 
@@ -282,7 +346,8 @@ naming the hosts in the policy: preset, workspace, allowed hosts, spawn.
 policy's ports and an option's allowlist, the ports mean different things
 per OS, and the receipt does not record which hosts were allowed.
 
-**Independent Test**: on macOS and T1, a caged `curl` reaches an allowed
+**Independent Test**: on macOS and T1 (there with the spawn snapshot
+accepted for a writable workspace), a caged `curl` reaches an allowed
 host through the run's proxy and is refused another; the receipt and the
 digest cover the allowlist.
 
@@ -528,8 +593,32 @@ list keeps its cost low without shims.
   release: `workdir` from the policy, `kind` on violations, `hint` on
   errors, and the version-2 format; their other public calls stay.
 - **FR-021**: What works stays: struct literals, frozen presets (their
-  rules unchanged; only `workdir` is added), typed gaps, `Cage::fit`,
-  `explain`, receipts, the escape suite results.
+  rules unchanged; only `workdir` is added, and presets v4, not yet
+  released, also `accept`), typed gaps, `Cage::fit`, `explain`,
+  receipts, the escape suite results.
+- **FR-022**: A policy MUST carry `accept`, the approximations it
+  accepts by construct name: honoured by lowering like
+  `LowerOptions::allow_degrade`, written in format version 2 (a list of
+  names, only when not empty; an unknown name refused), part of the
+  digest, and each accepted approximation listed in the plan, `explain`
+  and the receipt. An `Unsupported` gap MUST NOT be accepted by it.
+- **FR-023**: On Linux the reserved `tmpdir` grant MUST be lowered as the
+  construct `grant-tmpdir` (approximated on T1 and T2, exact on macOS)
+  where it is the only rule that reaches a class with names in any
+  directory; the class itself is then exact. Presets v4 that declare
+  `tmpdir` MUST accept `grant-tmpdir` and nothing else; presets v1–v3
+  MUST accept nothing. The T2 spawn MUST NOT refuse the `tmpdir`
+  binding for reaching a class. `LowerOptions::accept_spawn_snapshot`
+  MUST accept `grant-tmpdir` too. The README quick start MUST run on the
+  Linux CI lanes, and a caged Linux test MUST show a trust-handoff name
+  refused in and outside the workspace, written inside `TMPDIR`, and the
+  receipt listing `grant-tmpdir`.
+- **FR-024**: A capability-gap error's hint MUST name the exact option
+  when one option accepts every gap (the spawn snapshot in full; or each
+  construct for `LowerOptions::allow`); a data class a write rule
+  reaches on T2 MUST name tier T1, narrower writable trees and the
+  waiver. `SpawnArgs::fds` and `CageOptions::lower_options` MUST exist;
+  the bindings MUST expose `Policy.accept`.
 
 ### Key Entities
 
@@ -593,6 +682,13 @@ list keeps its cost low without shims.
   - Mitigates: `threat.workdir-grants-access` via `mitigation.workdir-is-no-access`
   - Given a policy whose workdir is outside every rule, when a cage is built, then it fails with a policy error naming the directory, and no child runs
   - Given a preset policy with its workspace as workdir and a command without a directory, when it runs pwd, then it prints the workspace, and a read outside the policy's rules is still denied
+- **SR-012** (P1): A policy's accept set MUST accept only approximations it names by construct, never an unsupported gap; on Linux the tmpdir grant MUST be lowered as grant-tmpdir only where it is the only rule that reaches a class with names in any directory, so its acceptance never covers another rule; presets v4 MUST accept grant-tmpdir and nothing else and presets v1-v3 nothing; every accepted approximation MUST appear in the plan's degradations and the run's receipt, and accept MUST be part of the policy digest.
+  - Mitigates: `threat.accept-spreads` via `mitigation.narrow-named-acceptance`
+  - Given agent_readonly::v4 on Linux T1 and T2, when it is lowered without options, then the plan has exactly one degradation, grant-tmpdir, and on macOS none
+  - Given agent_workspace::v4 on Linux, when it is lowered without options, then trust-handoff is a gap (approximation on T1, unsupported on T2) and grant-tmpdir is not recorded
+  - Given agent_readonly::v4 with its accept set cleared, when it is lowered on Linux, then the only gap is grant-tmpdir, whose message names accept, the spawn snapshot and allow
+  - Given the presets of every version, when their accept sets are read, then v4 presets with tmpdir hold exactly grant-tmpdir and v1-v3 presets hold nothing
+  - Given a policy with and one without an accept entry, when both are written in format version 2, then only the first has an accept key, and their digests differ
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*
@@ -600,13 +696,14 @@ list keeps its cost low without shims.
 ### Measurable Outcomes
 
 - **SC-001**: The README quick start (policy, cage, run, print) is at
-  most 6 lines of Rust, builds verbatim on every lane, runs on the macOS
-  lanes, and runs in the workspace. (On Linux the preset's trust-handoff
-  class needs the caller's consent, which a quick start does not give:
-  there it fails with an error that names the gap.)
+  most 6 lines of Rust, builds verbatim on every lane, runs on every lane
+  (macOS, Linux T1 and T2) without an option, and runs in the workspace;
+  the receipt of a Linux run lists the one approximation the preset
+  accepts (`grant-tmpdir`).
 - **SC-002**: "Build a project in a workspace with crates.io access"
   takes 4 ideas (preset, workspace, allowed hosts, run) and at most 8
-  lines, on macOS and T1.
+  lines, on macOS and T1. (On T1 the writable workspace also needs the spawn
+  snapshot accepted: one more line.)
 - **SC-003**: The common spawn needs 0 placeholder arguments (no empty
   grants); spawning calls drop from 8 to 7, and none takes an argument
   it cannot use.

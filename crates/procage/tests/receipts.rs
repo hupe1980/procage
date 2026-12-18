@@ -367,6 +367,10 @@ fn every_part_of_the_policy_is_in_the_digest() {
     let mut c = p.clone();
     c.workdir = Some(AbsPath::new("/work/sub").unwrap());
     changes.push(c);
+    // An approximation the policy accepts by name.
+    let mut c = p.clone();
+    c.accept.insert(procage::policy::Construct::GrantTmpdir);
+    changes.push(c);
     let proxied = |entries: &[&str]| {
         let mut c = p.clone();
         c.net = procage::policy::Network::Proxy(

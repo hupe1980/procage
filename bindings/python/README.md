@@ -70,7 +70,11 @@ hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it
 exec-program: Cage(..., allow=["exec-program"]) accepts it
 ```
 
-Nothing is accepted unless you pass it.
+Nothing is accepted unless you pass it, or the policy names it:
+`Policy.accept` lists the approximations a policy accepts itself. Presets
+version 4 accept `grant-tmpdir` (on Linux the run's own temporary
+directory is writable, and Landlock cannot keep the trust-handoff names
+out of it), so `agent_readonly` needs no option on any OS or tier.
 
 ## asyncio
 

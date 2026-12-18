@@ -297,7 +297,7 @@ fn class_outcome(class: HardDenyClass) -> Outcome {
 
 /// The tagged rules of `policy`, or its gaps.
 pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, LowerError> {
-    let mut ledger = Ledger::new(Target::MacOs, options);
+    let mut ledger = Ledger::new(Target::MacOs, options, policy);
     // Quiet denies come first, so every later allow wins over them.
     let mut quiet = Vec::new();
     let mut allow = Vec::new();

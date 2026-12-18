@@ -60,7 +60,7 @@ let policy = presets::agent_workspace::v4(&workspace); // read, write and exec i
 
 A preset also sets the policy's `workdir` to the workspace: a command that names no directory (`current_dir`) starts there, and a relative program (`./run.sh`) is found there. A `workdir` the policy does not let the child read fails the cage (`PolicyError::Workdir`). See [Presets](@/docs/presets.md).
 
-On Linux the presets' `trust-handoff` class is enforced on the files that exist at spawn (tier T1): an approximation the caller accepts by name with `LowerOptions::accept_spawn_snapshot()`. Tier T2 cannot enforce it and refuses the cage; see [Fitting a policy](@/docs/fitting.md).
+`agent_readonly::v4` runs as it is on macOS and on both Linux tiers: the run's own temporary directory is the only place Linux cannot keep the `trust-handoff` names out of, and presets v4 accept that by name in the policy (`accept: ["grant-tmpdir"]`), so every receipt lists it. A writable workspace reaches the class: on tier T1 it is enforced on the files that exist at spawn, an approximation the caller accepts with `LowerOptions::accept_spawn_snapshot()`; tier T2 cannot enforce it and refuses the cage, naming the ways out; see [Fitting a policy](@/docs/fitting.md).
 
 ## Examples
 

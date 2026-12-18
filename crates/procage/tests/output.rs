@@ -55,11 +55,30 @@ fn cage(p: &Policy, options: &CageOptions) -> Cage {
 }
 
 fn alive(pid: u32) -> bool {
+    // A killed orphan stays a zombie until its new parent reaps it (in a
+    // container that parent may never): a zombie runs nothing.
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let state = stat.rsplit_once(") ").map(|(_, rest)| rest.as_bytes()[0]);
+        return state != Some(b'Z');
+    }
     Command::new("/bin/kill")
         .args(["-0", &pid.to_string()])
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// Whether `pid` is gone within 2 s (a signal is delivered asynchronously).
+fn gone(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while alive(pid) {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 #[test]
@@ -111,7 +130,7 @@ fn a_deadline_ends_the_whole_run() {
         out.status
     );
     let grandchild: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-    assert!(!alive(grandchild), "the background sleep outlived the run");
+    assert!(gone(grandchild), "the background sleep outlived the run");
     let _ = std::fs::remove_dir_all(ws);
 }
 
@@ -152,7 +171,7 @@ fn a_descendant_holding_the_pipe_does_not_hold_output() {
     );
     assert!(out.success() && !out.timed_out);
     let sleeper: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-    assert!(!alive(sleeper), "the background sleep outlived the run");
+    assert!(gone(sleeper), "the background sleep outlived the run");
     let _ = std::fs::remove_dir_all(ws);
 }
 
@@ -218,7 +237,7 @@ fn kill_ends_the_run() {
     assert!(alive(grandchild));
     child.kill().unwrap();
     assert!(child.try_wait().unwrap().is_some());
-    assert!(!alive(grandchild));
+    assert!(gone(grandchild));
     assert!(child.receipt().is_some());
     let _ = std::fs::remove_dir_all(ws);
 }

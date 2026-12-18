@@ -79,7 +79,7 @@ pub use net::{Allowlist, AllowlistError};
 pub use path::{AbsPath, PathError};
 pub use policy::{
     Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Grant, HardDenyClass, Ipc, Lifetime, Network,
-    Policy, PolicyError, Ports, PresetTag, Process, Rlimits, Signals, Tty,
+    Policy, PolicyError, Ports, PresetTag, Process, Rlimits, Signals, TMPDIR_GRANT, Tty,
 };
 pub use sbpl::{DenyReason, EscapeError};
 pub use suggest::Suggestion;

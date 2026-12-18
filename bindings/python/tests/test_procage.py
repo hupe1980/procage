@@ -346,6 +346,16 @@ class LikeSubprocess(unittest.TestCase):
         doc = json.loads(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).to_json())
         self.assertEqual(doc["workdir"], str(self.ws))
 
+    def test_the_readonly_preset_runs_without_options(self) -> None:
+        # Presets v4 accept the run's own temporary directory by name; on
+        # every OS and tier the read-only preset needs no option.
+        p = procage.Policy.preset("agent_readonly", 4, workspace=self.ws)
+        self.assertEqual(p.accept, ["grant-tmpdir"])
+        self.assertEqual(json.loads(p.to_json())["accept"], ["grant-tmpdir"])
+        self.assertEqual(procage.Policy.preset("agent_readonly", 3, workspace=self.ws).accept, [])
+        done = procage.run(procage.Cage(p), ["ls"], text=True)
+        self.assertEqual(done.returncode, 0)
+
     def test_args_and_shell_must_agree(self) -> None:
         with self.assertRaises(TypeError):
             procage.run(self.cage, "echo hi", cwd=self.ws)

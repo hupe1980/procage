@@ -74,8 +74,28 @@ All notable changes to procage are listed here. The format follows
     `AbsPath: TryFrom<&Path>` and `TryFrom<PathBuf>` (feature `std`, which
     procage enables); `PROXY_HTTP_PORT` and `PROXY_SOCKS_PORT`.
   - Policy format version 2: `net.proxy` is the allowlist, `workdir` is
-    written when set, and an optional top-level `"$schema"` string is
-    accepted and ignored (never written).
+    written when set, `accept` when not empty, and an optional top-level
+    `"$schema"` string is accepted and ignored (never written).
+  - `Policy::accept`: the approximations a policy accepts by construct
+    name, as `LowerOptions::allow` does for one cage; in the digest, and
+    listed in the plan, `explain` and every receipt.
+  - The construct `grant-tmpdir`: on Linux the run's private temporary
+    directory (the `tmpdir` grant, created empty for each run and removed
+    when it ends) is the one place where the `trust-handoff` names are
+    not denied (Landlock cannot deny inside a writable tree); everywhere
+    else the class holds, and the `tmpdir` grant alone no longer makes the class
+    approximated (tier T1) or unsupported (tier T2). Presets v4 accept it
+    in the policy, so the README quick start (`agent_readonly::v4`) runs
+    as it is on macOS and both Linux tiers, and the Linux CI lanes run it.
+    `accept_spawn_snapshot` accepts it too.
+  - `SpawnArgs::fds` (several descriptors at once) and
+    `CageOptions::lower_options` (the lowering options read back).
+  - Capability-gap hints name the exact option: `accept_spawn_snapshot`
+    in full when it accepts every gap, `LowerOptions::allow` with each
+    construct when only approximations remain; a data class a write rule
+    reaches on tier T2 names tier T1, narrower writable trees and the
+    waiver.
+  - Python and Node.js: `Policy.accept`.
   - Examples, built and run in CI: `quickstart` (the README's quick start,
     checked verbatim), `agent_tool`, `proxy_fetch`, `tokio_stream`,
     `mcp_server`.

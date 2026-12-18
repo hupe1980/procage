@@ -146,6 +146,16 @@ describe("policies", () => {
     assert.throws(() => Policy.preset("agent_workspace", 4), PolicyError);
   });
 
+  it("the read-only preset runs without options on every OS", async () => {
+    const ws = workspace();
+    const p = Policy.preset("agent_readonly", 4, { workspace: ws });
+    assert.deepEqual([...p.accept], ["grant-tmpdir"]);
+    assert.deepEqual(p.toJSON().accept, ["grant-tmpdir"]);
+    assert.deepEqual([...Policy.preset("agent_readonly", 3, { workspace: ws }).accept], []);
+    const done = await run(new Cage(p), ["ls"]);
+    assert.equal(done.exitCode, 0);
+  });
+
   it("preset version N is on base VN", () => {
     for (const name of ["minimal", "agent_readonly", "agent_workspace", "build"]) {
       for (const version of [1, 2, 3, 4]) {

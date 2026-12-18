@@ -1,6 +1,6 @@
 # Threat Model: The API that 1.0 freezes
 
-**Feature**: `055-api-1` · **Generated**: 2026-12-18T20:00:01Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
+**Feature**: `055-api-1` · **Generated**: 2026-12-18T21:54:13Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
 
 > Rendered by ThreatSpec. Edit `threat-model.yaml`, not this file.
 
@@ -8,7 +8,7 @@
 
 | Threats | Critical | High | Medium | Low | Needs clarification | Not applicable | Mitigations | Requirements | Decisions |
 |---|---|---|---|---|---|---|---|---|---|
-| 12 | 0 | 3 | 8 | 1 | 0 | 31 | 11 | 11 | 0 |
+| 13 | 0 | 3 | 9 | 1 | 0 | 31 | 12 | 12 | 0 |
 
 ## Actors
 
@@ -47,6 +47,7 @@
 | `component.child-handle` | Child and AsyncChild: wait, kill, output with limit and timeout, as_std | library | `tz.harness` | spec.md#FR-002 |
 | `component.errors` | CageError and SpawnError: plain and alternate forms, hints | library | `tz.harness` | spec.md#FR-011 |
 | `component.examples` | Runnable examples: the README quick start and four scenario examples | library | `tz.harness` | spec.md#FR-018 |
+| `component.policy-accept` | Policy::accept, the approximations a policy accepts by construct name, and the grant-tmpdir construct of the Linux lowering | library | `tz.harness` | spec.md#FR-022 |
 | `component.policy-format` | Serialised policy format: version 2 only (hard cut), optional $schema ignored; workdir; Network::Proxy(Allowlist) | library | `tz.harness` | plan.md#6-format-version-2 |
 | `component.portable-surface` | Crate-root portable API and per-OS extension traits | library | `tz.harness` | spec.md#FR-016 |
 | `component.receipt` | Receipt and policy digest | library | `tz.harness` | spec.md#FR-009 |
@@ -79,6 +80,7 @@ flowchart LR
         component_child_handle["Child and AsyncChild: wait, kill, output with limit and timeout, as_std"]
         component_errors["CageError and SpawnError: plain and alternate forms, hints"]
         component_examples["Runnable examples: the README quick start and four scenario examples"]
+        component_policy_accept["Policy::accept, the approximations a policy accepts by construct name, and the grant-tmpdir construct of the Linux lowering"]
         component_policy_format["Serialised policy format: version 2 only (hard cut), optional $schema ignored; workdir; Network::Proxy(Allowlist)"]
         component_portable_surface["Crate-root portable API and per-OS extension traits"]
         component_receipt["Receipt and policy digest"]
@@ -106,6 +108,7 @@ flowchart LR
 | `threat.allowlist-absent-from-receipt` | The allowlist a run's proxy used is neither in the policy digest nor in the receipt, so after the fact nobody can tell which hosts a run could reach | Repudiation | missing-audit-trail | **high** | mitigated | `mitigation.allowlist-in-policy` |  | spec.md#Context |
 | `threat.handle-kill-spares-descendants` | A caller ends a run with the handle's kill, which reaches std's kill through Deref and stops only the direct child, so caged descendants keep running with the run's rights until the handle is dropped | Elevation of Privilege | broken-access-control | **high** | mitigated | `mitigation.handle-owns-lifetime` |  | spec.md#Context |
 | `threat.relative-program-two-files` | With a workdir, a program named by a relative path with a slash is resolved against the caller's directory for the exec allowance but executed relative to the workdir (or the reverse), so the run executes a file other than the one that was checked and allowed | Elevation of Privilege | broken-access-control | **high** | mitigated | `mitigation.resolve-in-run-dir` |  | spec.md#Edge-Cases |
+| `threat.accept-spreads` | An acceptance carried in a policy (a preset v4, a document from a configuration file) silently covers more than the reader saw: it spreads to a writable workspace's trust-handoff names, turns an unsupported gap into a run, or leaves no trace in the receipt, so caged code writes a handoff file the class should deny | Elevation of Privilege | broken-access-control | **medium** | mitigated | `mitigation.narrow-named-acceptance` |  | spec.md#FR-023 |
 | `threat.example-applies-lifting-suggestion` | The shipped agent-tool example respawns with every suggestion, including one that lifts a protection, and consumers copy the loop into production harnesses | Elevation of Privilege | broken-access-control | **medium** | mitigated | `mitigation.examples-never-lift` |  | spec.md#Clarifications |
 | `threat.hint-lifts-protection` | An error hint recommends a remedy that lifts a protection (waiving a hard-deny class, accepting an approximation, a broader rule) without saying so, and the caller applies it as the fix | Elevation of Privilege | output-integrity | **medium** | mitigated | `mitigation.hints-mark-lifting` |  | spec.md#User-Story-4 |
 | `threat.kind-misclassified-widens` | A denial is given the wrong violation kind (a write reported as a read, a read as a write, a service lookup as a file access), and suggest or a harness acting on the kind proposes more access than the denied operation needed | Elevation of Privilege | output-integrity | **medium** | mitigated | `mitigation.kind-table` |  | spec.md#User-Story-6 |
@@ -166,6 +169,7 @@ flowchart LR
 | `mitigation.handle-owns-lifetime` | Child and AsyncChild have no Deref; kill ends every process of the run; as_std gives a shared reference only; kill_all is removed (hard cut) | preventive | `threat.handle-kill-spares-descendants` | SR-001 | `crates/procage/src/handle.rs`, `crates/procage/src/async_child.rs`, `crates/procage/src/macos/child.rs`, `crates/procage/src/linux/child.rs` | verified |
 | `mitigation.hints-mark-lifting` | A hint that lifts a protection says so in words and names the narrower alternative first where one exists; every hint is a snapshot | preventive | `threat.hint-lifts-protection` | SR-009 | `crates/procage/src/error.rs`, `crates/procage-policy/src/lower/mod.rs` | verified |
 | `mitigation.kind-table` | One classification table per OS from kernel operation to kind, tested per entry with caged probes; anything unlisted is Other; suggest derives access from the kind and proposes nothing for Other | preventive | `threat.kind-misclassified-widens` | SR-008 | `crates/procage/src/violation.rs`, `crates/procage/src/suggest.rs`, `crates/procage/tests/suggest_macos.rs` | verified |
+| `mitigation.narrow-named-acceptance` | The tmpdir weakness is its own construct (grant-tmpdir), recorded only where the tmpdir grant is the only reach of the class, so accepting it never covers a workspace rule; accept honours approximations only (an unsupported gap stays a gap); presets v4 accept grant-tmpdir and nothing else, v1-v3 nothing; accept is in the document, the digest, the plan's degradations, explain and every receipt; tests pin each | preventive | `threat.accept-spreads` | SR-012 | `crates/procage-policy/src/lower/linux.rs`, `crates/procage-policy/src/lower/mod.rs`, `crates/procage-policy/src/presets.rs`, `crates/procage-policy/src/format.rs`, `crates/procage-policy/tests/presets.rs`, `crates/procage/src/linux/mod.rs` | verified |
 | `mitigation.parser-vectors-and-fuzz` | The host parser and allowlist move with their test vectors and fuzz target unchanged; the proxy calls only the moved parser; a differential test runs old against new before the old one is deleted | detective | `threat.moved-parser-diverges` | SR-005 | `crates/procage-policy/src/net.rs`, `crates/procage-proxy/src/lib.rs`, `crates/procage-proxy/tests/parser_differential.rs`, `crates/procage-policy/fuzz` | verified |
 | `mitigation.proxy-feature-fails-closed` | A proxy policy without the proxy feature fails to build a cage with an error naming the feature; CI builds and tests the feature matrix | preventive | `threat.proxy-feature-off-weakens` | SR-007 | `crates/procage/src/macos/mod.rs`, `crates/procage/src/linux/mod.rs`, `crates/procage/Cargo.toml`, `justfile` | required |
 | `mitigation.resolve-in-run-dir` | procage resolves a relative program path with a slash against the directory the run starts in, once, and uses that file for the allowance and the exec | preventive | `threat.relative-program-two-files` | SR-003 | `crates/procage/src/macos/mod.rs`, `crates/procage/src/linux/mod.rs`, `crates/procage/src/unix.rs`, `crates/procage/tests/spawn_macos.rs` | verified |
@@ -270,7 +274,7 @@ A hint that lifts a protection MUST say so in its text and MUST name a narrower 
 
 - **Given** every public error variant, **when** its plain form, alternate form and hint are rendered, **then** each matches its reviewed snapshot, and every hint that waives a class or accepts an approximation says that it lifts a protection
 - Mitigations: `mitigation.hints-mark-lifting`
-- Tasks: T007 ✓, T020 ✓
+- Tasks: T007 ✓, T020 ✓, T038 ✓
 - Verification `verification.sr-009.2026-12-18`: test → pass (verified) — `crates/procage/src/error.rs::tests::snapshots`
 - Verification `verification.sr-009.2026-12-18-2`: test → pass (verified) — `crates/procage/src/error.rs::tests::snapshots`
 
@@ -294,3 +298,16 @@ A policy's workdir MUST NOT give access: a workdir that no read, write or exec r
 - Tasks: T004 ✓, T010 ✓, T012 ✓
 - Verification `verification.sr-011.2026-12-18`: test → pass (verified) — `crates/procage/tests/portable.rs::an_ungranted_workdir_builds_no_cage`
 - Verification `verification.sr-011.2026-12-18-2`: test → pass (verified) — `crates/procage/tests/portable.rs::an_ungranted_workdir_builds_no_cage`
+
+### SR-012 (P1) — verified
+
+A policy's accept set MUST accept only approximations it names by construct, never an unsupported gap; on Linux the tmpdir grant MUST be lowered as grant-tmpdir only where it is the only rule that reaches a class with names in any directory, so its acceptance never covers another rule; presets v4 MUST accept grant-tmpdir and nothing else and presets v1-v3 nothing; every accepted approximation MUST appear in the plan's degradations and the run's receipt, and accept MUST be part of the policy digest.
+
+- **Given** agent_readonly::v4 on Linux T1 and T2, **when** it is lowered without options, **then** the plan has exactly one degradation, grant-tmpdir, and on macOS none
+- **Given** agent_workspace::v4 on Linux, **when** it is lowered without options, **then** trust-handoff is a gap (approximation on T1, unsupported on T2) and grant-tmpdir is not recorded
+- **Given** agent_readonly::v4 with its accept set cleared, **when** it is lowered on Linux, **then** the only gap is grant-tmpdir, whose message names accept, the spawn snapshot and allow
+- **Given** the presets of every version, **when** their accept sets are read, **then** v4 presets with tmpdir hold exactly grant-tmpdir and v1-v3 presets hold nothing
+- **Given** a policy with and one without an accept entry, **when** both are written in format version 2, **then** only the first has an accept key, and their digests differ
+- Mitigations: `mitigation.narrow-named-acceptance`
+- Tasks: T034 ✓, T035 ✓, T036 ✓, T037 ✓, T040 ✓, T041 ✓, T044 ✓
+- Verification `verification.sr-012.2026-12-18`: test → pass (verified) — `crates/procage-policy/tests/presets.rs::v4_presets_accept_only_the_tmpdir_approximation`

@@ -113,6 +113,7 @@ constructs! {
     FsProtect => "fs-protect",
     FsHide => "fs-hide",
     Grant => "grant",
+    GrantTmpdir => "grant-tmpdir",
     NetNone => "net-none",
     NetLoopback => "net-loopback",
     NetProxy => "net-proxy",
@@ -166,6 +167,7 @@ impl Construct {
         Construct::IpcUnixSockets,
         Construct::HdServiceHandoff,
         Construct::HdContainerEngines,
+        Construct::GrantTmpdir,
     ];
 
     /// The construct of a hard-deny class.
@@ -276,6 +278,14 @@ impl fmt::Display for CapabilityGap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} on {}: ", self.construct, self.target)?;
         match &self.kind {
+            GapKind::Approximation if self.construct == Construct::GrantTmpdir => f.write_str(
+                "only approximated: the trust-handoff names are not kept out of the run's \
+                 private temporary directory (created empty for the run, removed when it \
+                 ends). Accept it in the policy's `accept` (presets v4 do), with \
+                 LowerOptions::accept_spawn_snapshot, or by name with \
+                 LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=[\"grant-tmpdir\"], \
+                 Node.js: allow: [\"grant-tmpdir\"])",
+            )?,
             GapKind::Approximation if Construct::SPAWN_SNAPSHOT.contains(&self.construct) => f
                 .write_str(
                     "only approximated from the file system as it is at spawn (accept it with \
@@ -318,6 +328,21 @@ impl fmt::Display for CapabilityGap {
                     "not supported without a base: every macOS program maps the system's \
                      code, which only a base allows when no Exec rule may exist; use \
                      Base::V1 or later",
+                )?
+            }
+            GapKind::Unsupported
+                if matches!(self.target, Target::Linux { tier: Tier::T2, .. })
+                    && matches!(
+                        self.construct,
+                        Construct::HdSecrets | Construct::HdTrustHandoff | Construct::HdPersistence
+                    ) =>
+            {
+                f.write_str(
+                    "not supported: a write rule reaches the class's names, and tier T2 \
+                     (Landlock without namespaces) cannot deny inside a writable tree. Run on \
+                     tier T1 (unprivileged user namespaces) and accept the spawn snapshot, \
+                     keep the writable trees away from the class's names, or waive the class \
+                     (Cage::fit with Relax::waive; lifts the protection everywhere)",
                 )?
             }
             GapKind::Unsupported => f.write_str("not supported")?,
@@ -471,7 +496,11 @@ impl LowerOptions {
     ///   sockets outside the paths are masked at spawn;
     /// - `service-handoff` and `container-engines` on tier T1: the bus,
     ///   service-manager and engine sockets found at spawn, and the classes'
-    ///   directories, are covered.
+    ///   directories, are covered;
+    /// - `grant-tmpdir` on both tiers: the run's private temporary
+    ///   directory, empty at spawn, is writable, so the `trust-handoff`
+    ///   names are not kept out of it (presets v4 accept this one in the
+    ///   policy).
     ///
     /// Paths created after the spawn are not covered by a mask; entries
     /// created on the way to a hidden path are denied. No other
@@ -652,15 +681,18 @@ pub fn lower(policy: &Policy, target: Target, options: &LowerOptions) -> Result<
 struct Ledger<'a> {
     target: Target,
     options: &'a LowerOptions,
+    /// The approximations the policy itself accepts.
+    accept: &'a BTreeSet<Construct>,
     gaps: Vec<CapabilityGap>,
     degradations: Vec<Degradation>,
 }
 
 impl<'a> Ledger<'a> {
-    fn new(target: Target, options: &'a LowerOptions) -> Self {
+    fn new(target: Target, options: &'a LowerOptions, policy: &'a Policy) -> Self {
         Self {
             target,
             options,
+            accept: &policy.accept,
             gaps: Vec::new(),
             degradations: Vec::new(),
         }
@@ -677,7 +709,10 @@ impl<'a> Ledger<'a> {
         match outcome {
             Outcome::Exact => true,
             Outcome::NotApplicable => false,
-            Outcome::Approximated if self.options.allow_degrade.contains(&construct) => {
+            Outcome::Approximated
+                if self.options.allow_degrade.contains(&construct)
+                    || self.accept.contains(&construct) =>
+            {
                 self.degradations.push(Degradation {
                     construct,
                     target: self.target,

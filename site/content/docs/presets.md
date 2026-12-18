@@ -38,5 +38,6 @@ Every preset also has:
 ## On Linux
 
 - `build` is a capability gap on both tiers: Linux cages have no loopback networking. [`Cage::fit`](@/docs/fitting.md) with `Relax::no_loopback()` runs it with no network at all.
+- Presets v4 accept one approximation in the policy, by name: `grant-tmpdir`. The run's private temporary directory (the `tmpdir` grant) is writable, created empty for each run and removed when it ends, and Landlock cannot keep the trust-handoff names out of it; everywhere else the class holds. So `agent_readonly::v4` builds a cage on both tiers without options, and the plan, `explain` and every receipt list the approximation. Versions 1 to 3 accept nothing (`accept_spawn_snapshot()` accepts it for them).
 - The write rules of `agent_workspace` and `build` reach trust-handoff names such as `.git/hooks` and `.bashrc`. Tier T1 makes the existing ones read-only at spawn, an approximation accepted with `LowerOptions::accept_spawn_snapshot()`; tier T2 refuses the policy unless the class is waived.
 - `signals: SelfAndChildren` needs Landlock ABI 6 (Linux 6.12). On older kernels it is a gap; `Relax::signals_same_user()` is the named way out.

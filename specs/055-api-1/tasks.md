@@ -70,6 +70,21 @@ targets and both bindings move together.
 - [x] T032 All gates: `just ci`, `just escape`, `just test`, `just linux`, `just linux-t1`, `just linux-no-pidfd`, `just kf-linux`, `just python`, `just node`, `just bench` (SC-007, ≤ 5 % regression, load average recorded) — research.md
 - [x] T033 Threat-model and spec convergence; status Implemented — specs/055-api-1/
 
+## Phase 11: Amendment — the quick start on Linux, porting gaps (FR-022 to FR-024)
+
+- [x] T034 [SR-012] `Policy::accept` (format version 2, written when not empty, unknown names refused), the Ledger honouring it; `TMPDIR_GRANT` in the policy crate (re-exported at procage's root) — crates/procage-policy/src/{policy.rs,format.rs,lower/mod.rs,lower/macos.rs,lib.rs}, crates/procage/src/unix.rs
+- [x] T035 [SR-012] Construct `grant-tmpdir`: Linux lowering counts the `tmpdir` grant apart and records it where it is the only reach of a class with names in any directory; in `SPAWN_SNAPSHOT`; lowering-table row; the gap message names `accept`, the snapshot and `allow` — crates/procage-policy/src/lower/{linux.rs,mod.rs}, crates/procage-policy/src/lowering.md, crates/procage-policy/tests/{lowering_table.rs,common/mod.rs,gaps.rs}
+- [x] T036 [SR-012] Presets v4 with `tmpdir` accept `grant-tmpdir`; tests: v4 accept sets, v1–v3 accept nothing, `agent_readonly::v4` lowers on T1 and T2 at ABI 6 and 8 with one degradation and nothing on macOS, the gap without the acceptance, a workspace write rule not covered by it — crates/procage-policy/src/presets.rs, crates/procage-policy/tests/{presets.rs,format.rs}
+- [x] T037 [SR-012] T2 spawn: the `tmpdir` binding is exempt from the class reach check — crates/procage/src/linux/mod.rs
+- [x] T038 [SR-009] Gap hints name the exact option; T2 data-class message names T1, narrower trees and the waiver; unit test — crates/procage/src/error.rs, crates/procage-policy/src/lower/mod.rs
+- [x] T039 `SpawnArgs::fds`, `CageOptions::lower_options` — crates/procage/src/options.rs, crates/procage/tests/spawn_macos.rs
+- [x] T040 [SR-012] Bindings: `Policy.accept` (Python getter and stub; Node.js getter, wrapper and types); `grant-tmpdir` gaps name `allow`; tests run `agent_readonly` v4 without options — bindings/python/{src/lib.rs,python/procage/_native.pyi,tests/test_procage.py}, bindings/nodejs/{src/lib.rs,index.js,index.d.ts,test/procage.test.js}
+- [x] T041 [SR-012] The Linux lanes run the quick start (CI and `just linux`, `just linux-t1`) — .github/workflows/ci.yml, justfile
+- [x] T042 Docs: README after the quick start, site landing page, getting started, presets, policies (fields, grants, lowering, format), receipts, Python and Node.js pages, both binding READMEs, CHANGELOG under Unreleased — README.md, site/content/, bindings/*/README.md, CHANGELOG.md
+- [x] T044 [SR-012] Caged Linux test: `agent_readonly::v4` without options on T1 and T2; `.envrc` and a plain file refused in the workspace and outside it, `.envrc` written in `TMPDIR`; receipt approximations exactly `grant-tmpdir` — crates/procage/tests/escape_linux.rs
+- [x] T045 T1 tests that pair a `tmpdir` grant with the trust-handoff class accept `grant-tmpdir` by name; the output tests count a killed orphan left a zombie as gone (polled up to 2 s) — crates/procage/tests/escape_linux.rs, spawn_linux.rs, pty.rs, output.rs
+- [x] T043 Gates: `just ci`, `just escape`, `just test`, `just linux`, `just linux-t1`, `just python`, `just node` — research.md
+
 ## Dependencies
 
-T002 → T003, T004 → T005; T004, T006 → T007 → T008 → T009 → every story; T009 → T025 → T026, T027; T011 → T029; T025–T030 → T032 → T033.
+T034 → T035 → T036, T037 → T041, T044; T038 → T040; T002 → T003, T004 → T005; T004, T006 → T007 → T008 → T009 → every story; T009 → T025 → T026, T027; T011 → T029; T025–T030 → T032 → T033.

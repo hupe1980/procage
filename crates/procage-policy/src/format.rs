@@ -23,7 +23,7 @@ use crate::policy::{
     Base, EnvPolicy, FsRule, Grant, HardDenyClass, Ipc, Network, Policy, PresetTag, Process,
     Rlimits, Tty,
 };
-use crate::{linux, seatbelt};
+use crate::{Construct, linux, seatbelt};
 
 /// How a path is written.
 #[derive(Serialize, Deserialize)]
@@ -125,6 +125,8 @@ pub(crate) struct PolicyRepr {
     workdir: Option<AbsPath>,
     #[serde(default)]
     waive: BTreeSet<HardDenyClass>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    accept: BTreeSet<Construct>,
     #[serde(default)]
     grants: Vec<Grant>,
     #[serde(default)]
@@ -149,6 +151,7 @@ impl From<Policy> for PolicyRepr {
             preset: p.preset,
             workdir: p.workdir,
             waive: p.waive,
+            accept: p.accept,
             grants: p.grants,
             seatbelt: p.seatbelt,
             linux: p.linux,
@@ -171,6 +174,7 @@ impl From<PolicyRepr> for Policy {
             preset: r.preset,
             workdir: r.workdir,
             waive: r.waive,
+            accept: r.accept,
             grants: r.grants,
             seatbelt: r.seatbelt,
             linux: r.linux,

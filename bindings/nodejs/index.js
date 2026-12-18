@@ -162,6 +162,10 @@ export class Policy {
   get workspace() {
     return this.#native.workspace ?? null;
   }
+  /** The approximations the policy accepts, by construct name (presets v4 accept `grant-tmpdir`). */
+  get accept() {
+    return this.#native.accept;
+  }
   /** @internal */
   get handle() {
     return this.#native;

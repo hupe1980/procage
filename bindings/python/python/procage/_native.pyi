@@ -28,6 +28,11 @@ class Policy:
     def workspace(self) -> pathlib.Path | None:
         """The policy's `workdir`: where its runs start unless `cwd` says
         otherwise (a preset's workspace)."""
+    @property
+    def accept(self) -> list[str]:
+        """The approximations the policy accepts, by construct name (presets
+        v4 accept ``"grant-tmpdir"``); a `Cage` also accepts what its
+        options name."""
 
 class Cage:
     def __init__(

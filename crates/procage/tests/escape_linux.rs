@@ -490,6 +490,10 @@ fn child_entry() {
             std::thread::sleep(Duration::from_secs(30));
             return;
         }
+        "tmpdir-envrc" => {
+            let dir = std::env::var("TMPDIR").unwrap_or_default();
+            errno_of(std::fs::write(Path::new(&dir).join(".envrc"), "echo"))
+        }
         "own-tmpdir" => {
             let dir = std::env::var("TMPDIR").unwrap_or_default();
             errno_of(std::fs::write(Path::new(&dir).join("g"), "mine"))
@@ -1281,6 +1285,10 @@ fn r10_runs_do_not_share_temporary_files() {
             name: GrantName::new("tmpdir").unwrap(),
             access: Access::Write,
         });
+        // On T1 the trust-handoff names are masked by the spawn snapshot,
+        // which the run's new temporary directory postdates: accepted here
+        // by name.
+        p.accept.insert(Construct::GrantTmpdir);
         let c = cage(&for_tier(p, tier), tier);
         let (holder, line) = start(&c, "hold-tmpdir");
         let (dir, wrote) = line.split_once(' ').unwrap();
@@ -2911,4 +2919,45 @@ fn r38_the_program_holds_no_supervisor_descriptor() {
         );
         assert_eq!(out.trim(), "done", "{tier}: {out}");
     }
+}
+
+/// The read-only preset v4 builds a cage on both tiers without options:
+/// the trust-handoff class holds exactly outside the run's own temporary
+/// directory (a handoff name in the workspace and outside it is refused),
+/// the named approximation is what it says (a handoff name inside
+/// `TMPDIR` is written), and the receipt lists it.
+#[test]
+fn readonly_preset_v4_needs_no_option_and_names_its_approximation() {
+    let ws = scratch("ro-v4");
+    let outside = scratch("ro-v4-out");
+    let mut p = procage::policy::presets::agent_readonly::v4(&abs(&*ws));
+    let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+    p.fs.push(rule(Access::Exec, exe.parent().unwrap()));
+    for tier in tiers() {
+        let cage = Cage::with_options(&p, &CageOptions::default().with_tier(tier))
+            .unwrap_or_else(|e| panic!("{tier}: {e:#}"));
+        let denied = in_cage(
+            &cage,
+            &format!(
+                "write:{}/.envrc;write:{}/.envrc;write:{}/plain",
+                ws.display(),
+                outside.display(),
+                ws.display()
+            ),
+        );
+        assert!(denied.split(' ').all(|r| r != "ok"), "{tier}: {denied}");
+        assert_eq!(in_cage(&cage, "tmpdir-envrc"), "ok", "{tier}");
+        let out = cage.output(&mut child_command("own-tmpdir")).unwrap();
+        let accepted: Vec<Construct> = out
+            .receipt
+            .approximations
+            .iter()
+            .map(|a| a.construct)
+            .collect();
+        assert_eq!(accepted, [Construct::GrantTmpdir], "{tier}");
+    }
+}
+
+fn in_cage(cage: &Cage, action: &str) -> String {
+    run_in(cage, action, &SpawnArgs::new())
 }

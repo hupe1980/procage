@@ -1,68 +1,67 @@
 ## Security Convergence — 055-api-1
 
-Judged on base `654ba78`, working tree modified (70 paths, sha256:06134feef634…) · 2026-12-18T21:23:45Z
+Judged on base `f89dc2c`, working tree modified (50 paths, sha256:1d48be8d0506…) · 2026-12-18T22:15:42Z
 
-The verdicts describe the working tree, not the commit alone. Paths that differ from it (digest `sha256:06134feef634c230cadbe0da41c197d1aaf0e053de983863aebb26dcd543a826`):
+The verdicts describe the working tree, not the commit alone. Paths that differ from it (digest `sha256:1d48be8d0506726e347deb6a2789ec3f998b034c54aad9b872e7c58b28184184`):
 
 - `.github/workflows/ci.yml`
 - `CHANGELOG.md`
 - `README.md`
 - `bindings/nodejs/README.md`
-- `bindings/nodejs/examples/shell-tool.js`
 - `bindings/nodejs/index.d.ts`
 - `bindings/nodejs/index.js`
 - `bindings/nodejs/src/lib.rs`
 - `bindings/nodejs/test/procage.test.js`
 - `bindings/python/README.md`
-- `bindings/python/examples/shell_tool.py`
-- `bindings/python/python/procage/__init__.py`
 - `bindings/python/python/procage/_native.pyi`
 - `bindings/python/src/lib.rs`
 - `bindings/python/tests/test_procage.py`
-- `crates/procage-policy/fuzz/fuzz_targets/lower.rs`
-- `crates/procage-policy/fuzz/fuzz_targets/quote.rs`
-- `crates/procage-proxy/src/http.rs`
-- `crates/procage-proxy/src/socks.rs`
-- `crates/procage-proxy/tests/parser_differential.rs`
-- `crates/procage/Cargo.toml`
-- `crates/procage/THREAT_MODEL.md`
-- `crates/procage/benches/spawn.rs`
-- `crates/procage/examples/agent_tool.rs`
-- `crates/procage/examples/exec_helper.rs`
-- `crates/procage/examples/mcp_server.rs`
-- `crates/procage/examples/proxy_fetch.rs`
-- `crates/procage/examples/quickstart.rs`
-- `crates/procage/examples/tokio_stream.rs`
-- `crates/procage/src/handle.rs`
+- `crates/procage-policy/src/base.rs`
+- `crates/procage-policy/src/format.rs`
+- `crates/procage-policy/src/lib.rs`
+- `crates/procage-policy/src/lower/linux.rs`
+- `crates/procage-policy/src/lower/macos.rs`
+- `crates/procage-policy/src/lower/mod.rs`
+- `crates/procage-policy/src/lowering.md`
+- `crates/procage-policy/src/policy.rs`
+- `crates/procage-policy/src/presets.rs`
+- `crates/procage-policy/tests/base.rs`
+- `crates/procage-policy/tests/common/mod.rs`
+- `crates/procage-policy/tests/explain.rs`
+- `crates/procage-policy/tests/fixtures/presets/agent_readonly-v4.sb`
+- `crates/procage-policy/tests/fixtures/presets/agent_workspace-v4.sb`
+- `crates/procage-policy/tests/fixtures/presets/build-v4.sb`
+- `crates/procage-policy/tests/fixtures/presets/minimal-v4.sb`
+- `crates/procage-policy/tests/format.rs`
+- `crates/procage-policy/tests/gaps.rs`
+- `crates/procage-policy/tests/lowering_table.rs`
+- `crates/procage-policy/tests/presets.rs`
+- `crates/procage/src/error.rs`
 - `crates/procage/src/linux/mod.rs`
-- `crates/procage/src/macos/canon.rs`
-- `crates/procage/src/macos/sys.rs`
-- `crates/procage/tests/audit.rs`
+- `crates/procage/src/options.rs`
+- `crates/procage/src/unix.rs`
 - `crates/procage/tests/escape_linux.rs`
-- `crates/procage/tests/escape_macos.rs`
-- `crates/procage/tests/exec.rs`
-- `crates/procage/tests/fixtures/default-policy.digest`
-- `crates/procage/tests/native.rs`
-- `crates/procage/tests/oracle.rs`
 - `crates/procage/tests/output.rs`
-- `crates/procage/tests/portable.rs`
-- `crates/procage/tests/proxy.rs`
 - `crates/procage/tests/pty.rs`
 - `crates/procage/tests/receipts.rs`
-- `crates/procage/tests/soak.rs`
 - `crates/procage/tests/spawn_linux.rs`
 - `crates/procage/tests/spawn_macos.rs`
-- `crates/procage/tests/spelling_macos.rs`
-- `crates/procage/tests/suggest_macos.rs`
-- … and 20 more
+- `justfile`
+- `site/content/_index.md`
+- `site/content/docs/getting-started.md`
+- `site/content/docs/nodejs.md`
+- `site/content/docs/policies.md`
+- `site/content/docs/presets.md`
+- `site/content/docs/python.md`
+- `site/content/docs/receipts.md`
 
 | Metric | Value |
 |---|---|
-| Threats (active) | 12 |
+| Threats (active) | 13 |
 | Open blocking threats | 0  |
 | Threats waiting only on CI | 1 threat.proxy-feature-off-weakens |
-| Security requirements | 11 |
-| verified | 10 |
+| Security requirements | 12 |
+| verified | 11 |
 | pending CI (passing local run of the CI command) | 1 SR-007 |
 | implemented, unverified | 0  |
 | partial | 0  |
@@ -88,3 +87,4 @@ Pending CI: after the push, record each CI run: `threatspec.sh record --requirem
 | SR-009 | verified | test | `crates/procage/src/error.rs::tests::snapshots` | `654ba78` + modified tree | Every CageError and SpawnError variant is rendered plain, alternate and hint and compared with its reviewed snapshot; hints that waive a class or accept an approximation end with (lifts a protection) after the narrower remedy. |
 | SR-010 | verified | test | `justfile:174` | `654ba78` + modified tree | just examples (in ci and the macOS lanes) runs agent_tool, which is denied a plain path outside the workspace and the hard-deny .envrc, applies only the suggestion that does not weaken, and asserts wrote: hello and .envrc written: false on the respawn. |
 | SR-011 | verified | test | `crates/procage/tests/portable.rs::an_ungranted_workdir_builds_no_cage` | `654ba78` + modified tree | A workdir no rule covers fails Cage::new with a policy error naming the directory (portable, every lane); format.rs workdir_must_be_granted also refuses a hidden workdir. output.rs a_command_without_a_directory_starts_in_the_workdir runs pwd in the preset's workspace and cat of a file beside it is still denied. |
+| SR-012 | verified | test | `crates/procage-policy/tests/presets.rs::v4_presets_accept_only_the_tmpdir_approximation` | `f89dc2c` + modified tree | Presets v4 accept exactly grant-tmpdir; the acceptance does not cover a writable workspace (the_tmpdir_acceptance_does_not_cover_a_writable_workspace), is a named gap without it (the_tmpdir_approximation_is_a_named_gap), enters the digest (crates/procage/tests/receipts.rs). On Linux T1 and T2 the caged readonly v4 preset refuses .envrc in and outside the workspace, writes it in TMPDIR and lists grant-tmpdir in the receipt: crates/procage/tests/escape_linux.rs::readonly_preset_v4_needs_no_option_and_names_its_approximation. |

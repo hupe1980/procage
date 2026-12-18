@@ -274,3 +274,20 @@ fn same_user_signals_have_a_kebab_name() {
     assert_eq!(value["process"]["signals"], json!("same-user"));
     assert_eq!(round_trip(&p), p);
 }
+
+/// The approximations a policy accepts are written by construct name, only
+/// when there are some (a policy without them keeps its document and digest
+/// input), and an unknown name is refused.
+#[test]
+fn accept_is_written_by_name_and_only_when_set() {
+    let w = AbsPath::new("/work").unwrap();
+    let v3 = presets::agent_readonly::v3(&w);
+    let text = serde_json::to_value(&v3).unwrap();
+    assert!(text.get("accept").is_none(), "{text}");
+    let v4 = presets::agent_readonly::v4(&w);
+    let text = serde_json::to_value(&v4).unwrap();
+    assert_eq!(text["accept"], json!(["grant-tmpdir"]));
+    assert_eq!(round_trip(&v4), v4);
+    let err = read(json!({"version": 2, "accept": ["no-such-construct"]})).unwrap_err();
+    assert!(err.contains("no-such-construct"), "{err}");
+}

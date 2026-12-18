@@ -998,6 +998,8 @@ fn the_tmpdir_grant_gives_a_private_directory() {
             name: GrantName::new("tmpdir").unwrap(),
             access: Access::Write,
         });
+        // T1: the private TMPDIR postdates the spawn snapshot.
+        p.accept.insert(Construct::GrantTmpdir);
         let cage = Cage::with_options(&child_policy(for_tier(p, tier)), &options(tier)).unwrap();
         let child = cage.spawn(&mut child_command("tmpdir")).unwrap();
         let dir = child.tmpdir().unwrap().to_path_buf();

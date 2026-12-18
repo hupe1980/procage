@@ -167,7 +167,7 @@ threatspec:
   - entity: Allowlist
     reason: folded into asset.egress-boundary and component.allowlist-parser
   extends: null
-  generated: '2026-12-18T20:00:01Z'
+  generated: '2026-12-18T21:54:13Z'
   profiles:
   - stride
   - llm
@@ -176,8 +176,8 @@ threatspec:
   - path: plan.md
     sections:
       Child call sequence (principle IV): 5ff3d37b285442d3
-      Constitution Check: 57cafb5a91395831
-      Decisions (implementation): 0e3af125a17b3718
+      Constitution Check: d30425c9eb6d34bf
+      Decisions (implementation): bcc72521180894ac
       Design: e3b0c44298fc1c14
       Design › 1. Crate layout and the portable root — `lib.rs`, `error.rs`, `options.rs`, `args.rs`, `handle.rs` (new): b125f20ae22a219a
       Design › 10. Bindings — `bindings/python`, `bindings/nodejs`: 24abba585e942626
@@ -189,36 +189,37 @@ threatspec:
       Design › 6. Format version 2 — `format.rs`: b67058269cdc9063
       Design › 7. Violation kinds — `violation.rs`, `suggest.rs`: 6786b7d7a54e464d
       Design › 8. Non-exhaustive audit: 1bebf77d59fb1734
-      Design › 9. Examples and CI — `crates/procage/examples/`, `justfile`, CI: be4ba1a348d35b85
+      Design › 9. Examples and CI — `crates/procage/examples/`, `justfile`, CI: c1a14fb65f2f8bde
       'Implementation Plan: The API that 1.0 freezes': 57fe9d6a54cc3673
       Project Structure: e3b0c44298fc1c14
       Project Structure › Documentation (this feature): 9c39a7608764aff7
       Project Structure › Source Code: c0ed0ac507d89869
-      Summary: 52b8ba4a1ef2dbeb
+      Summary: e625f6eeb3f2c08a
       Technical Context: 3092eb8bac50e796
-    sha256: 32dca5ae9f390d2c5e74e5a82376e12acf7e3126fda184708aed0c0b0baa1ade
+    sha256: 33481f41ab5ff03c6d91b75d740b7c533747014a6210c996f8561e0c99b43d7f
   - path: spec.md
     sections:
       Assumptions: 44d113b6e8181e18
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: 84591a0124742ded
-      Context: 6ec41365a6babf21
-      'Feature Specification: The API that 1.0 freezes': 90e7b1493c129afc
+      'Clarifications › Session 2026-12-18 (amendment: the quick start on Linux, porting gaps)': 582538b250b5cf9c
+      Context: 2a5fd5b72f223353
+      'Feature Specification: The API that 1.0 freezes': 4a9d0afc0c70ea43
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: d8ae2e1e6d001df4
+      Requirements › Functional Requirements: ede812ba75e938d7
       Requirements › Key Entities: 7c25079f6d44515e
       Success Criteria: e3b0c44298fc1c14
-      Success Criteria › Measurable Outcomes: 5432a54ec932a2fe
+      Success Criteria › Measurable Outcomes: 68aa1bff1eea2bfd
       User Scenarios & Testing: e3b0c44298fc1c14
       User Scenarios & Testing › Edge Cases: 797c48f3c14a9391
-      'User Scenarios & Testing › User Story 1 - Run a command in a workspace and get everything back (Priority: P1)': b9f96c9c6e751647
+      'User Scenarios & Testing › User Story 1 - Run a command in a workspace and get everything back (Priority: P1)': 25173ffa351b1ac5
       'User Scenarios & Testing › User Story 2 - The handle does what its methods say (Priority: P1)': 9ed4fae950527b37
-      'User Scenarios & Testing › User Story 3 - Allowlisted network in four steps (Priority: P1)': dab047859bc4b521
+      'User Scenarios & Testing › User Story 3 - Allowlisted network in four steps (Priority: P1)': 363ddd3849ff71bd
       'User Scenarios & Testing › User Story 4 - Errors say what happened and what to do (Priority: P2)': 19ca7b10f32bdb80
       'User Scenarios & Testing › User Story 5 - One program builds on every OS (Priority: P2)': 8463937f67379b4e
       'User Scenarios & Testing › User Story 6 - Violations a program can act on (Priority: P2)': cb651c8c1fdb9ad1
       'User Scenarios & Testing › User Story 7 - Every change is listed with its new form (Priority: P2)': 25ebc7557b4b06d5
-    sha256: 51b2d7f18adf759b3cc77e4828db59c3cbf1bc8e65087976bc176e0ea00b2fb5
+    sha256: eba681498c961285815c097d8177ed8cc92867ceb98b2b7de1128a4463dd3152
   surfaces:
   - external-input
   - authorization
@@ -341,6 +342,14 @@ components:
     trustZone: tz.harness
   attributes:
     source: spec.md#FR-018
+- id: component.policy-accept
+  name: Policy::accept, the approximations a policy accepts by construct name, and the grant-tmpdir construct of
+    the Linux lowering
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-022
 - id: component.policy-format
   name: 'Serialised policy format: version 2 only (hard cut), optional $schema ignored; workdir; Network::Proxy(Allowlist)'
   type: library
@@ -450,6 +459,30 @@ dataflows:
     - tz.kernel
     - tz.harness
 threats:
+- id: threat.accept-spreads
+  name: 'An acceptance carried in a policy (a preset v4, a document from a configuration file) silently covers more
+    than the reader saw: it spreads to a writable workspace''s trust-handoff names, turns an unsupported gap into
+    a run, or leaves no trace in the receipt, so caged code writes a handoff file the class should deny'
+  categories:
+  - Elevation of Privilege
+  risk:
+    impact: 70
+    likelihood: 20
+  attributes:
+    source: spec.md#FR-023
+    assets:
+    - asset.access-boundary
+    - asset.policy-document
+    status: mitigated
+    actor: actor.policy-document
+    elements:
+    - component.policy-accept
+    - component.policy-format
+    - component.receipt
+    - flow.policy-document
+    profile: stride
+    severity: medium
+    technique: broken-access-control
 - id: threat.allowlist-absent-from-receipt
   name: The allowlist a run's proxy used is neither in the policy digest nor in the receipt, so after the fact nobody
     can tell which hosts a run could reach
@@ -826,6 +859,26 @@ mitigations:
     - crates/procage/src/violation.rs
     - crates/procage/src/suggest.rs
     - crates/procage/tests/suggest_macos.rs
+- id: mitigation.narrow-named-acceptance
+  name: The tmpdir weakness is its own construct (grant-tmpdir), recorded only where the tmpdir grant is the only
+    reach of the class, so accepting it never covers a workspace rule; accept honours approximations only (an unsupported
+    gap stays a gap); presets v4 accept grant-tmpdir and nothing else, v1-v3 nothing; accept is in the document,
+    the digest, the plan's degradations, explain and every receipt; tests pin each
+  riskReduction: 75
+  attributes:
+    threats:
+    - threat.accept-spreads
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-012
+    touchpoints:
+    - crates/procage-policy/src/lower/linux.rs
+    - crates/procage-policy/src/lower/mod.rs
+    - crates/procage-policy/src/presets.rs
+    - crates/procage-policy/src/format.rs
+    - crates/procage-policy/tests/presets.rs
+    - crates/procage/src/linux/mod.rs
 - id: mitigation.parser-vectors-and-fuzz
   name: The host parser and allowlist move with their test vectors and fuzz target unchanged; the proxy calls only
     the moved parser; a differential test runs old against new before the old one is deleted
@@ -1063,6 +1116,32 @@ requirements:
   - given: a preset policy with its workspace as workdir and a command without a directory
     then: it prints the workspace, and a read outside the policy's rules is still denied
     when: it runs pwd
+  tasks: []
+- id: SR-012
+  statement: A policy's accept set MUST accept only approximations it names by construct, never an unsupported gap;
+    on Linux the tmpdir grant MUST be lowered as grant-tmpdir only where it is the only rule that reaches a class
+    with names in any directory, so its acceptance never covers another rule; presets v4 MUST accept grant-tmpdir
+    and nothing else and presets v1-v3 nothing; every accepted approximation MUST appear in the plan's degradations
+    and the run's receipt, and accept MUST be part of the policy digest.
+  priority: P1
+  mitigations:
+  - mitigation.narrow-named-acceptance
+  acceptance:
+  - given: agent_readonly::v4 on Linux T1 and T2
+    then: the plan has exactly one degradation, grant-tmpdir, and on macOS none
+    when: it is lowered without options
+  - given: agent_workspace::v4 on Linux
+    then: trust-handoff is a gap (approximation on T1, unsupported on T2) and grant-tmpdir is not recorded
+    when: it is lowered without options
+  - given: agent_readonly::v4 with its accept set cleared
+    then: the only gap is grant-tmpdir, whose message names accept, the spawn snapshot and allow
+    when: it is lowered on Linux
+  - given: the presets of every version
+    then: v4 presets with tmpdir hold exactly grant-tmpdir and v1-v3 presets hold nothing
+    when: their accept sets are read
+  - given: a policy with and one without an accept entry
+    then: only the first has an accept key, and their digests differ
+    when: both are written in format version 2
   tasks: []
 verification:
 - id: verification.sr-001.2026-12-18
@@ -1385,4 +1464,19 @@ verification:
   evidence_sha256: dd0d02f01626e0d0ba2133c536e133d4e8362973ad0221657cd47a77cf54ccf3
   worktree: modified
   worktree_digest: sha256:06134feef634c230cadbe0da41c197d1aaf0e053de983863aebb26dcd543a826
+- id: verification.sr-012.2026-12-18
+  requirement: SR-012
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::v4_presets_accept_only_the_tmpdir_approximation
+  result: pass
+  verdict: verified
+  justification: 'Presets v4 accept exactly grant-tmpdir; the acceptance does not cover a writable workspace (the_tmpdir_acceptance_does_not_cover_a_writable_workspace),
+    is a named gap without it (the_tmpdir_approximation_is_a_named_gap), enters the digest (crates/procage/tests/receipts.rs).
+    On Linux T1 and T2 the caged readonly v4 preset refuses .envrc in and outside the workspace, writes it in TMPDIR
+    and lists grant-tmpdir in the receipt: crates/procage/tests/escape_linux.rs::readonly_preset_v4_needs_no_option_and_names_its_approximation.'
+  verified_at: '2026-12-18T22:15:42Z'
+  commit: f89dc2c
+  evidence_sha256: ce8c5123a8680b8b4ab0ad0b04b32d61001597b11ba934b07493fb4679b0396d
+  worktree: modified
+  worktree_digest: sha256:1d48be8d0506726e347deb6a2789ec3f998b034c54aad9b872e7c58b28184184
 decisions: []

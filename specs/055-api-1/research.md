@@ -95,3 +95,41 @@ release commit, and the changelog lists every break (SC-008).
 `AsyncReadExt` (tokio feature `io-util`) and `wait_timeout` uses
 `tokio::time::timeout` (feature `time`). Both are features of the tokio
 crate procage already depends on: no new crate.
+
+## R8. The quick start on Linux (amendment)
+
+Measured in Docker Desktop (Linux 7.0.14, Landlock ABI 8, errata 7) with
+`rust:1.99`, the `quickstart` example as committed before the amendment:
+
+| Tier | Before | After |
+|---|---|---|
+| T1 (seccomp and AppArmor unconfined) | gap: `hd-trust-handoff` only approximated from the file system as it is at spawn | runs; receipt `approximations: [grant-tmpdir]` |
+| T2 (Docker's default profile) | gap: `hd-trust-handoff` not supported; with the lowering fixed alone, the spawn refused the grant (`grant tmpdir reaches paths of the hard-deny class trust-handoff`) | runs; receipt `approximations: [grant-tmpdir]` |
+
+The only rule of `agent_readonly::v4` that reached the class was the
+`tmpdir` grant. With it lowered as `grant-tmpdir`, the class is exact on
+both tiers (Landlock denies by default outside the workspace's read
+rule and the temporary directory).
+
+A workspace on Docker Desktop's host mount (`fakeowner`, the `/src`
+bind mount of the lanes) cannot be listed inside any Landlock domain
+that grants it ("Permission denied" for `ls .`), while a workspace on
+the container's own disk can; the Linux lanes run the quick start in a
+fresh directory under `mktemp -d`. GitHub's runners check out on their
+own disk.
+
+rustc 1.99, a call of `CageOptions::with_compile_limit` without the
+import: "trait `CageOptionsExt` which provides `with_compile_limit` is
+implemented but not in scope; perhaps you want to import it … `use
+procage::macos::CageOptionsExt;`".
+
+Gates after the amendment (2026-12-18, macOS 27.2.1; Docker, Linux 7.0.14):
+`just ci` 786 tests passed (3 ignored), `just escape` 183 (4 ignored),
+`just test` 778 (3 ignored), `just python` 35, `just node` 30 (1
+skipped), `just linux` (T2) 362 (4 ignored) and `just linux-t1` 375 (4
+ignored), each lane with `quick start: ok`. On T1 three tests that pair
+a `tmpdir` grant with the trust-handoff class (`r10`, the `tmpdir` spawn
+test, the terminal tests) now accept `grant-tmpdir` by name: they had
+relied on the class approximation covering the new directory, which the
+amendment names separately. A killed orphan in a container stays a zombie
+until PID 1 reaps it; the output tests count a zombie as gone.

@@ -39,6 +39,12 @@ impl TryFrom<&std::path::Path> for AbsPath { /* … */ }
 #[cfg(feature = "std")]
 impl TryFrom<std::path::PathBuf> for AbsPath { /* … */ }
 
+pub const TMPDIR_GRANT: &str = "tmpdir";                     // also at procage's root
+// Policy gains `pub accept: BTreeSet<Construct>` (amendment): the
+// approximations the policy accepts by name; presets v4 with `tmpdir`
+// accept `Construct::GrantTmpdir` ("grant-tmpdir"), which is also in
+// `Construct::SPAWN_SNAPSHOT`.
+
 #[non_exhaustive] pub enum LowerError { /* unchanged variants */ }
 // Display: `{}` one line; `{:#}` one gap / error per line.
 ```
@@ -46,7 +52,8 @@ impl TryFrom<std::path::PathBuf> for AbsPath { /* … */ }
 Format: writes and reads `"version": 2` only (hard cut); a version-1
 document is refused with an error naming version 2 and the format
 reference. An optional top-level `"$schema"` string is accepted and
-ignored, never written.
+ignored, never written. `accept` is a list of construct names, written
+only when not empty; an unknown name is refused.
 
 `PolicyError::Workdir { path }`: a `workdir` that no read, write or exec
 rule of the policy covers, or that a hide rule covers.
@@ -86,6 +93,7 @@ impl<'fd> SpawnArgs<'fd> {
     pub fn new() -> Self;
     pub fn grant(self, name: &str, path: impl AsRef<Path>) -> Self;
     pub fn fd(self, fd: BorrowedFd<'fd>) -> Self;
+    pub fn fds(self, fds: impl IntoIterator<Item = BorrowedFd<'fd>>) -> Self; // amendment
 }
 
 pub struct Child;                                         // no Deref / DerefMut
@@ -152,7 +160,8 @@ pub struct Violation { /* … */ pub kind: ViolationKind, pub operation: String 
 `with_link_exemption`, `with_handoff_audit`, `with_walk_limit`,
 `with_policy_in_receipt`, `with_output_limit` (default 64 MiB per
 stream), `with_proxy_limits` and `with_proxy_resolver` (feature `proxy`).
-No `with_proxy`; the fields are private.
+No `with_proxy`; the fields are private; `lower_options()` reads the
+lowering options back (amendment).
 
 Also at the root: `Unsupported`, `GrantError`, `Step` (union of both
 OSes, non-exhaustive), `end_session(pid)`, `TMPDIR_GRANT`. Kept in
@@ -201,6 +210,8 @@ With crates.io:
 let mut policy = presets::agent_workspace::v4(&workspace);
 policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
 let out = Cage::new(&policy)?.output(Command::new("cargo").arg("fetch"))?;
+// On Linux T1: Cage::with_options(&policy, &CageOptions::default()
+//     .with_lower(LowerOptions::default().accept_spawn_snapshot()))
 ```
 
 ## Bindings

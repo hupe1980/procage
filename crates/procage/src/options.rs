@@ -91,6 +91,13 @@ impl CageOptions {
         self
     }
 
+    /// The lowering options: the approximations these options accept.
+    /// The policy's own [`accept`](procage_policy::Policy::accept) set
+    /// adds to them.
+    pub fn lower_options(&self) -> &LowerOptions {
+        &self.lower
+    }
+
     /// These options with violation reporting: each run's
     /// [`Child::violations`](crate::Child::violations) lists what the
     /// sandbox denied it, with the kind of rule that denied each (see
@@ -235,6 +242,13 @@ impl<'fd> SpawnArgs<'fd> {
     /// higher is closed in the child.
     pub fn fd(mut self, fd: BorrowedFd<'fd>) -> Self {
         self.fds.push(fd);
+        self
+    }
+
+    /// These arguments plus every descriptor of `fds`, as
+    /// [`fd`](SpawnArgs::fd) hands one.
+    pub fn fds(mut self, fds: impl IntoIterator<Item = BorrowedFd<'fd>>) -> Self {
+        self.fds.extend(fds);
         self
     }
 }

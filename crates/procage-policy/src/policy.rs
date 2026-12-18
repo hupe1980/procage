@@ -544,6 +544,12 @@ pub struct Grant {
     pub access: Access,
 }
 
+/// The grant name procage binds itself: each run gets a private temporary
+/// directory, created empty at spawn, removed when the run ends, and set as
+/// the child's `TMPDIR`. A policy declares it like any grant; a spawn
+/// cannot bind it.
+pub const TMPDIR_GRANT: &str = "tmpdir";
+
 /// The portable policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(
@@ -579,6 +585,13 @@ pub struct Policy {
     pub workdir: Option<AbsPath>,
     /// Hard-deny classes removed by name.
     pub waive: BTreeSet<HardDenyClass>,
+    /// Approximations the policy accepts, by construct name: where a
+    /// target can only approximate one of them, the cage is built and the
+    /// plan, the receipt and `explain` list the approximation, as for
+    /// [`LowerOptions::allow_degrade`](crate::LowerOptions::allow_degrade).
+    /// Part of the policy, so of its digest. Presets v4 accept
+    /// [`Construct::GrantTmpdir`](crate::Construct::GrantTmpdir) only.
+    pub accept: BTreeSet<crate::lower::Construct>,
     /// Per-spawn grants.
     pub grants: Vec<Grant>,
     /// Raw Seatbelt rules (macOS only).

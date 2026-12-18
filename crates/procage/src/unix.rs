@@ -302,8 +302,7 @@ impl Drop for Installed {
     }
 }
 
-/// The grant name procage binds to a private temporary directory.
-pub const TMPDIR_GRANT: &str = "tmpdir";
+pub use procage_policy::TMPDIR_GRANT;
 
 /// Removes a private temporary directory unless the spawn succeeded.
 pub(crate) struct TmpdirGuard(pub(crate) Option<PathBuf>);

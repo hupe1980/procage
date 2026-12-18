@@ -15,7 +15,7 @@ use std::io;
 use std::path::PathBuf;
 
 use procage_policy::explain::ExplainError;
-use procage_policy::{CapabilityGap, HardDenyClass, LowerError, Tier};
+use procage_policy::{CapabilityGap, Construct, GapKind, HardDenyClass, LowerError, Tier};
 
 /// The words that mark a remedy that lifts a protection.
 pub(crate) const LIFTS: &str = "(lifts a protection)";
@@ -813,6 +813,37 @@ const LIMIT: &str = "merge file rules into fewer subpath rules or drop raw layer
 
 fn lower_hint(e: &LowerError) -> Option<String> {
     Some(match e {
+        // Only approximations, all of the spawn snapshot: one option
+        // accepts them, and it is named in full.
+        LowerError::Gaps(gaps)
+            if gaps.iter().all(|g| {
+                g.kind == GapKind::Approximation && Construct::SPAWN_SNAPSHOT.contains(&g.construct)
+            }) =>
+        {
+            format!(
+                "run where the host enforces it exactly (tier T1 for a tier T2 gap); or accept \
+                 the spawn snapshot: Cage::with_options(&policy, \
+                 &CageOptions::default().with_lower(LowerOptions::default().accept_spawn_snapshot())) \
+                 {LIFTS}: paths created after the spawn are not covered; the plan and every \
+                 receipt list each approximation"
+            )
+        }
+        // Only approximations: accepted by name, each named in full.
+        LowerError::Gaps(gaps) if gaps.iter().all(|g| g.kind == GapKind::Approximation) => {
+            let mut names: Vec<String> = gaps
+                .iter()
+                .map(|g| format!(".allow(Construct::{:?})", g.construct))
+                .collect();
+            names.sort();
+            names.dedup();
+            format!(
+                "run where the host enforces it exactly (each gap says what it approximates); \
+                 or accept them by name: Cage::with_options(&policy, \
+                 &CageOptions::default().with_lower(LowerOptions::default(){})) {LIFTS}: the \
+                 plan and every receipt list each approximation",
+                names.concat()
+            )
+        }
         LowerError::Gaps(_) => format!(
             "run where the host enforces it (each gap names what would lift it); or accept \
              named relaxations with Cage::fit, or approximations with \
@@ -946,7 +977,14 @@ mod tests {
                     alternate.ends_with(&format!("\nhint: {hint}")),
                     "{alternate}"
                 );
-                let lifting = ["waive", "Cage::fit", "allow_degrade", "LinkAudit::Report"];
+                let lifting = [
+                    "waive",
+                    "Cage::fit",
+                    "allow_degrade",
+                    "accept_spawn_snapshot",
+                    ".allow(",
+                    "LinkAudit::Report",
+                ];
                 if lifting.iter().any(|w| hint.contains(w)) {
                     let at = hint
                         .find(LIFTS)
@@ -976,6 +1014,41 @@ mod tests {
         for needs in [0, 2, 3, 6, 7, 10] {
             assert!(all_cage()[needs].hint().is_some(), "{}", all_cage()[needs]);
         }
+    }
+
+    /// Gaps that one option accepts get a hint naming that option in full.
+    #[test]
+    fn approximation_gaps_name_the_exact_option() {
+        let approx = |construct| CapabilityGap {
+            kind: GapKind::Approximation,
+            ..gap(construct)
+        };
+        let hint = |gaps| {
+            let e = CageError::Lower(LowerError::Gaps(gaps));
+            check(&e.to_string(), &format!("{e:#}"), e.hint().as_deref());
+            e.hint().unwrap()
+        };
+        let snapshot = hint(vec![
+            approx(Construct::HdTrustHandoff),
+            approx(Construct::GrantTmpdir),
+        ]);
+        assert!(
+            snapshot.contains("LowerOptions::default().accept_spawn_snapshot()"),
+            "{snapshot}"
+        );
+        let named = hint(vec![
+            approx(Construct::ExecProgram),
+            approx(Construct::GrantTmpdir),
+        ]);
+        assert!(
+            named.contains(".allow(Construct::ExecProgram).allow(Construct::GrantTmpdir)"),
+            "{named}"
+        );
+        let mixed = hint(vec![
+            approx(Construct::GrantTmpdir),
+            gap(Construct::HdTrustHandoff),
+        ]);
+        assert!(mixed.contains("Cage::fit"), "{mixed}");
     }
 
     #[test]

@@ -69,7 +69,10 @@ fn accept(construct: Construct) -> Vec<String> {
         }
     }
     // Accepted only by name: the exec settings' approximations on Linux.
-    if matches!(construct, Construct::ExecNever | Construct::ExecProgram) {
+    if matches!(
+        construct,
+        Construct::ExecNever | Construct::ExecProgram | Construct::GrantTmpdir
+    ) {
         out.push(format!("allow: [\"{}\"]", construct.as_str()));
     }
     out
@@ -216,6 +219,17 @@ impl Policy {
             .workdir
             .as_ref()
             .map(|p| String::from_utf8_lossy(p.as_bytes()).into_owned())
+    }
+
+    /// The approximations the policy accepts, by construct name (presets v4
+    /// accept `grant-tmpdir`); a cage also accepts what its options name.
+    #[napi(getter)]
+    pub fn accept(&self) -> Vec<String> {
+        self.inner
+            .accept
+            .iter()
+            .map(|c| c.as_str().to_string())
+            .collect()
     }
 }
 

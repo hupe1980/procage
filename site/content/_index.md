@@ -6,17 +6,15 @@ template = "index.html"
 
 ```rust
 use std::process::Command;
-use procage::{Cage, CageOptions};
-use procage::policy::{presets, AbsPath, LowerOptions};
+use procage::Cage;
+use procage::policy::{presets, AbsPath};
 
 // Read the workspace, start in it; no writes, no network. Secrets,
 // git hooks and launch agents are denied in any policy.
 let workspace = AbsPath::new("/path/to/project")?;
 let policy = presets::agent_readonly::v4(&workspace);
 
-let options = CageOptions::default()
-    .with_lower(LowerOptions::default().accept_spawn_snapshot());
-let cage = Cage::with_options(&policy, &options)?;
+let cage = Cage::new(&policy)?; // macOS, Linux T1 and T2 alike
 
 let out = cage.output(Command::new("/usr/bin/grep").args(["-rn", "TODO", "."]))?;
 println!("{}", String::from_utf8_lossy(&out.stdout));

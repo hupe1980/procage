@@ -185,6 +185,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
             p.fs.push(subpath(Access::Hide, "/work/secret"));
         }
         Construct::Grant => p.grants.push(grant("scratch", Access::Write)),
+        Construct::GrantTmpdir => p.grants.push(grant("tmpdir", Access::Write)),
         Construct::NetNone => p.net = Network::None,
         Construct::NetLoopback => p.net = Network::Loopback(ports(&[8080])),
         Construct::IpcUnixSockets => p.ipc.unix_sockets = vec![path("/tmp/agent")],

@@ -170,10 +170,13 @@ jobs:
         run: cargo test --locked -p procage --test escape_linux
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
-      # The presets' trust-handoff class is an approximation on Linux, which
-      # the examples do not accept: they build here and run on macOS.
-      - name: Examples build
-        run: cargo build --locked -p procage --examples --features tokio
+      # The examples build here; the README's quick start also runs here
+      # (verbatim, no option, on both tiers), the others run on macOS.
+      - name: Examples build, and the quick start runs
+        run: |
+          cargo build --locked -p procage --examples --features tokio
+          ws=$(mktemp -d) && touch "$ws/Cargo.toml"
+          (cd "$ws" && "$GITHUB_WORKSPACE/target/debug/examples/quickstart") | grep -qx Cargo.toml
       - name: Spawn benchmark (indicative; never fails on timing)
         run: cargo bench --locked -p procage --bench spawn -- --quick
       - name: Python for the wheel

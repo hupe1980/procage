@@ -512,10 +512,7 @@ fn in_child_with(
     let mut cmd = child_command(action);
     adjust(&mut cmd);
     let child = cage
-        .spawn_with(
-            &mut cmd,
-            &fds.iter().fold(SpawnArgs::new(), |a, fd| a.fd(*fd)),
-        )
+        .spawn_with(&mut cmd, &SpawnArgs::new().fds(fds.iter().copied()))
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     let out = finish(child, Duration::from_secs(10));
     let stdout = String::from_utf8_lossy(&out.stdout);

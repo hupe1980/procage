@@ -51,7 +51,9 @@ fn cages(p: &Policy) -> Vec<(String, Cage)> {
         .allow(Construct::HdSecrets)
         .allow(Construct::HdTrustHandoff)
         .allow(Construct::HdPersistence)
-        .allow(Construct::ProcOtherProcesses);
+        .allow(Construct::ProcOtherProcesses)
+        // T1: the private TMPDIR postdates the spawn snapshot.
+        .allow(Construct::GrantTmpdir);
     #[cfg(target_os = "macos")]
     let variants = vec![("macOS".to_string(), p.clone(), CageOptions::default())];
     #[cfg(target_os = "linux")]

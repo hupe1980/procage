@@ -47,6 +47,8 @@ export class Policy {
   toJSON(): object;
   /** The policy's `workdir` (a preset's workspace): where its runs start; else `null`. */
   readonly workspace: string | null;
+  /** The approximations the policy accepts, by construct name (presets v4 accept `"grant-tmpdir"`); a cage also accepts what its options name. */
+  readonly accept: readonly string[];
 }
 
 /** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback` or `waive:<class>`. */

@@ -160,9 +160,8 @@ readme:
         echo "the README's quick start differs from examples/quickstart.rs" >&2; exit 1
     fi
 
-# The examples run (macOS; on Linux the presets' trust-handoff class is an
-# approximation the caller accepts by name): the quick start in the crate's
-# directory, the agent's tool call, the async stream and one scripted MCP
+# The examples run (macOS; the Linux lanes run the quick start): the quick
+# start in the crate's directory, the agent's tool call, the async stream and one scripted MCP
 # exchange (`proxy_fetch` needs the network: `cargo run --example proxy_fetch`).
 examples:
     #!/usr/bin/env bash
@@ -259,6 +258,10 @@ escape:
     PROCAGE_ESCAPE_BASE=v4 PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
     PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_macos --test tokio --test proxy
 
+# The README's quick start, verbatim, in a fresh workspace (a local disk:
+# Docker Desktop's host mounts are not one Landlock can tell apart).
+quickstart_linux := "cargo build -q --locked -p procage --example quickstart && ws=$(mktemp -d) && touch $ws/Cargo.toml && (cd $ws && /tmp/target/debug/examples/quickstart) | grep -qx Cargo.toml && echo \"quick start: ok\""
+
 # Linux facts in a container under Docker's default seccomp profile (tier T2).
 kf-linux tier="T2":
     @echo "==> gate: kf-linux ({{tier}})"
@@ -301,7 +304,7 @@ linux tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && {{quickstart_linux}}'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid, as in 0.8.0.
@@ -361,4 +364,4 @@ linux-t1 tier="T1":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && {{quickstart_linux}}'

@@ -27,10 +27,13 @@ print!("{}", String::from_utf8_lossy(&out.stdout));
 
 The child reads the workspace and starts in it, writes nowhere, reaches no
 network, and its output also holds what the sandbox denied and a receipt.
-An error says what to do about it: print it with `{e:#}`. On Linux the
-preset's trust-handoff class is enforced on the files that exist at spawn,
-an approximation a caller accepts by name
-(`LowerOptions::accept_spawn_snapshot`); see
+An error says what to do about it: print it with `{e:#}`. It runs as it
+is on macOS and on both Linux tiers. The one thing Linux cannot hold
+exactly here, the trust-handoff names inside the run's own temporary
+directory (Landlock cannot deny inside a writable tree), is accepted by
+name in the preset itself (`accept: ["grant-tmpdir"]`) and listed in every
+receipt. A writable workspace (`agent_workspace`) on Linux needs your
+consent; see
 [fitting a policy](https://hupe1980.github.io/procage/docs/fitting/).
 
 Reaching crates.io, and nothing else:
@@ -42,6 +45,15 @@ let mut policy = presets::agent_workspace::v4(&workspace);
 policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
 let out = Cage::new(&policy)?.output(std::process::Command::new("cargo").arg("fetch"))?;
 ```
+
+On Linux this needs tier T1 (the run's proxy lives in its own network
+namespace) and, for the writable workspace, your consent to the spawn
+snapshot (`CageOptions::default().with_lower(LowerOptions::default().accept_spawn_snapshot())`
+with `Cage::with_options`); the error names it. Presets v4 sit on base
+profile V4: macOS developer tools run with short violation records, and
+`/usr/bin/curl` and `git` reach HTTPS hosts (V4 allows one service V3
+does not, `com.apple.TrustEvaluationAgent`, which loads the system's
+trust anchors).
 
 From Python (`pip install procage`, macOS arm64 and Linux):
 
