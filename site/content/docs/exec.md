@@ -14,7 +14,7 @@ When other code starts and owns the process (an MCP client, a terminal emulator,
 
 ```rust
 use std::process::Command;
-use procage::native::{Cage, Grants};
+use procage::{Cage, SpawnArgs};
 use procage::policy::{Base, Policy};
 
 fn main() {
@@ -23,13 +23,13 @@ fn main() {
     let cage = Cage::new(&policy).unwrap_or_else(|e| panic!("{e}"));
     let mut command = Command::new("/usr/bin/env");
     command.current_dir("/tmp"); // a directory the policy lets it read
-    let err = cage.exec(&mut command, &Grants::new()); // returns only on failure
-    eprintln!("helper: {err}");
+    let err = cage.exec(&mut command, &SpawnArgs::new()); // returns only on failure
+    eprintln!("helper: {err:#}");
     std::process::exit(126);
 }
 ```
 
-After `exec`, the helper's pid, standard streams, process group and exit status are the command's. `crates/procage/examples/exec_helper.rs` in the repository is a complete helper that confines a program to a writable workspace.
+After `exec`, the helper's pid, standard streams, process group and exit status are the command's. `crates/procage/examples/exec_helper.rs` in the repository is a complete helper that confines a program to a writable workspace. When procage may own the process instead, the `mcp_server` example shows the other shape: an MCP server that makes one cage and runs each tool call in it with `Cage::output`.
 
 ## The caller
 
@@ -51,12 +51,12 @@ let helper = std::process::Command::new("my-helper")
 The confinement is the one `Cage::spawn` gives, except that the session and process group stay the caller's and there is no `Child` handle, so no receipt, violation record or handoff audit (the hard-link check still runs):
 
 - **Lifetime belongs to the caller.** Under the default `Lifetime::Run` on Linux, descendants cannot leave the process group (`setsid` and `setpgid` fail), so the group kill reaches all of them, and the command receives `SIGKILL` when the helper's parent exits. On macOS a descendant that starts its own session is not reached by the group kill; use `Cage::spawn`, whose handle finds it, when that matters.
-- **Single-threaded on Linux tier T1.** User namespaces refuse a multi-threaded process: call `exec` early in `main`, before starting threads, or choose tier T2 with `CageOptions::with_tier`. Otherwise you get `Unsupported::ExecThreads`.
+- **Single-threaded on Linux tier T1.** User namespaces refuse a multi-threaded process: call `exec` early in `main`, before starting threads, or choose tier T2 with `procage::linux::CageOptionsExt::with_tier`. Otherwise you get `Unsupported::ExecThreads`.
 - **No `tmpdir` grant.** Nothing would remove the directory, so a policy that declares it is refused (`GrantError::TmpdirWithExec`).
 - **`Exec::Never` on Linux is a gap.** No parent remains to count the command's exec, so the cage refuses with `exec-never` unless you accept it by name (`LowerOptions::allow(Construct::ExecNever)`); then Landlock alone applies, as for `Exec::Program`. On macOS the command runs and executes nothing else.
 - **Checks first.** Grant bindings, the `tmpdir` grant, threads, the environment and a missing program are checked before the process changes. A failure after that (`SpawnError::Apply`, or `SpawnError::Io` from `execvp`) leaves the process partly confined: exit.
 
-`Cage::exec_with_fds` also keeps chosen descriptors open across the exec, at the same numbers; every other descriptor numbered 3 or higher is closed.
+Descriptors named with `SpawnArgs::fd` stay open across the exec, at the same numbers; every other descriptor numbered 3 or higher is closed.
 
 ## A session of its own
 
@@ -64,12 +64,12 @@ Test runners such as cargo-nextest start each test in a process group of its own
 
 ```rust
 // The helper: start a session and become the command.
-let err = cage.exec_session(&mut command, &Grants::new());
+let err = cage.exec_session(&mut command, &SpawnArgs::new());
 
 // The owner: start the helper as a plain child (not with `process_group(0)`,
 // whose leader cannot start a session), and end the run before reaping it.
 let mut helper = std::process::Command::new("my-helper").spawn()?;
-procage::native::end_session(helper.id());
+procage::end_session(helper.id());
 helper.wait()?;
 ```
 

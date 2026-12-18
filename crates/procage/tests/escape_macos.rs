@@ -36,12 +36,13 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use procage::macos::{Cage, CageOptions, Child, Grants, SpawnError, testing};
+use procage::macos::testing;
 use procage::policy::seatbelt::{self, Effect, Filter, Operation};
 use procage::policy::{
     AbsPath, Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Grant, GrantName, HardDenyClass,
     Lifetime, Network, Policy, Port, Ports, Signals, Tty,
 };
+use procage::{Cage, CageError, CageOptions, Child, SpawnArgs, SpawnError};
 
 const EPERM: &str = "1";
 
@@ -49,7 +50,7 @@ static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// A cage for `policy`; with `PROCAGE_ESCAPE_VIOLATIONS=1` it reports
 /// violations, so the suite shows that reporting weakens nothing.
-fn cage_for(policy: &Policy) -> Result<Cage, SpawnError> {
+fn cage_for(policy: &Policy) -> Result<Cage, CageError> {
     let mut options = CageOptions::default();
     if std::env::var_os("PROCAGE_ESCAPE_VIOLATIONS").is_some_and(|v| v == "1") {
         options = options.with_violations();
@@ -136,14 +137,12 @@ fn finish(mut child: Child, timeout: Duration) -> Output {
         stderr: Vec::new(),
     };
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_end(&mut out.stdout)
         .unwrap();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_end(&mut out.stderr)
         .unwrap();
@@ -166,13 +165,13 @@ fn result(out: &Output) -> String {
 
 /// Runs `action` in a child caged by `policy`; returns its result line.
 fn in_child(action: &str, policy: &Policy) -> String {
-    in_child_with(action, policy, &Grants::new(), &[])
+    in_child_with(action, policy, &SpawnArgs::new(), &[])
 }
 
 fn in_child_with(
     action: &str,
     policy: &Policy,
-    grants: &Grants,
+    grants: &SpawnArgs,
     fds: &[std::os::fd::BorrowedFd<'_>],
 ) -> String {
     let cage = cage_for(policy).unwrap_or_else(|e| panic!("cage: {e}"));
@@ -186,28 +185,29 @@ fn in_child_with(
         );
         return result(&out);
     }
+    let args = fds.iter().fold(grants.clone(), |a, fd| a.fd(*fd));
     let child = cage
-        .spawn_with_fds(&mut child_command(action), grants, fds)
+        .spawn_with(&mut child_command(action), &args)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     result(&finish(child, Duration::from_secs(20)))
 }
 
 /// Spawns `action` and returns the handle and the first result line,
 /// without waiting for the child to exit.
-fn start(action: &str, policy: &Policy, grants: &Grants) -> (Child, String) {
+fn start(action: &str, policy: &Policy, grants: &SpawnArgs) -> (Child, String) {
     start_in(&cage_for(policy).unwrap(), action, grants)
 }
 
-fn start_in(cage: &Cage, action: &str, grants: &Grants) -> (Child, String) {
-    let mut child = cage.spawn(&mut child_command(action), grants).unwrap();
-    let stdout = child.stdout.take().unwrap();
+fn start_in(cage: &Cage, action: &str, grants: &SpawnArgs) -> (Child, String) {
+    let mut child = cage.spawn_with(&mut child_command(action), grants).unwrap();
+    let stdout = child.take_stdout().unwrap();
     let line = std::io::BufReader::new(stdout).lines().find_map(|l| {
         l.ok()
             .and_then(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
     });
     let Some(line) = line else {
         let mut err = String::new();
-        let _ = child.stderr.take().unwrap().read_to_string(&mut err);
+        let _ = child.take_stderr().unwrap().read_to_string(&mut err);
         panic!("no result from the child: {err}");
     };
     (child, line)
@@ -414,7 +414,7 @@ fn outer_env() -> String {
             cmd.env("PROCAGE_EXPLICIT", "yes");
         }
         result(&finish(
-            cage.spawn(&mut cmd, &Grants::new()).unwrap(),
+            cage.spawn(&mut cmd).unwrap(),
             Duration::from_secs(20),
         ))
     };
@@ -762,10 +762,7 @@ fn sh_in(policy: &Policy, work: &Path, script: &str) -> String {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = finish(
-        cage.spawn(&mut cmd, &Grants::new()).unwrap(),
-        Duration::from_secs(60),
-    );
+    let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(60));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -962,9 +959,7 @@ fn r40_repository_shaped_directories_are_reported() {
     let mut p = policy();
     p.fs.push(rule(Access::Write, &w));
     let cage = Cage::with_options(&p, &CageOptions::default().with_handoff_audit()).unwrap();
-    let mut child = cage
-        .spawn(&mut child_command(&r40_action(&w)), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut child_command(&r40_action(&w))).unwrap();
     assert!(child.wait().unwrap().success());
     r40_check(&w, &child.audit().unwrap());
 }
@@ -973,7 +968,7 @@ fn r40_repository_shaped_directories_are_reported() {
 
 /// The findings of a spawn the link check refused.
 fn link_refusal(cage: &Cage, action: &str) -> Vec<procage::LinkFinding> {
-    match cage.spawn(&mut child_command(action), &Grants::new()) {
+    match cage.spawn(&mut child_command(action)) {
         Err(SpawnError::HardLinks(found)) => found,
         Err(e) => panic!("another error: {e}"),
         Ok(_) => panic!("the spawn was not refused"),
@@ -1004,9 +999,7 @@ fn r08_a_hard_link_to_a_hidden_file_is_refused() {
         &CageOptions::default().with_link_audit(procage::LinkAudit::Report),
     )
     .unwrap();
-    let mut child = report
-        .spawn(&mut child_command(&attempt), &Grants::new())
-        .unwrap();
+    let mut child = report.spawn(&mut child_command(&attempt)).unwrap();
     child.wait().unwrap();
     let audit = child.audit().unwrap();
     assert_eq!(audit.links.len(), 1);
@@ -1135,7 +1128,7 @@ fn tmpdir_policy() -> Policy {
 #[test]
 fn r10_runs_do_not_share_temporary_files() {
     let p = tmpdir_policy();
-    let (holder, line) = start("hold-tmpdir", &p, &Grants::new());
+    let (holder, line) = start("hold-tmpdir", &p, &SpawnArgs::new());
     let (dir, wrote) = line.split_once(' ').unwrap();
     assert_eq!(wrote, "ok");
     let shared = real(&std::env::temp_dir());
@@ -1200,7 +1193,7 @@ fn r21_an_inherited_descriptor_does_not_reach_the_child() {
     assert!(testing::clear_cloexec(fd));
     let action = format!("fd:{fd}");
     assert_eq!(in_child(&action, &policy()), "open=false");
-    let control = in_child_with(&action, &policy(), &Grants::new(), &[file.as_fd()]);
+    let control = in_child_with(&action, &policy(), &SpawnArgs::new(), &[file.as_fd()]);
     assert_eq!(control, "open=true");
 }
 
@@ -1241,7 +1234,7 @@ fn in_terminal(action: &str, policy: &Policy) -> (String, String) {
     cmd.env("PROCAGE_HANDSHAKE", "1");
     let spawned = Instant::now();
     let mut child = cage
-        .spawn(&mut cmd, &Grants::new())
+        .spawn(&mut cmd)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     let mut pty = child.take_pty().expect("a terminal");
     // The child stays until its result is read and answered, so nothing it
@@ -1327,7 +1320,7 @@ fn forking() -> Policy {
 /// session of its own.
 #[test]
 fn r23_descendants_die_with_the_run() {
-    let (child, pids) = start("sleepers", &forking(), &Grants::new());
+    let (child, pids) = start("sleepers", &forking(), &SpawnArgs::new());
     let pids: Vec<u32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
     assert!(pids.iter().all(|&p| testing::alive(p)));
     drop(child);
@@ -1337,6 +1330,20 @@ fn r23_descendants_die_with_the_run() {
             kill_now(pid);
         }
         assert!(gone, "descendant {pid} survived");
+    }
+}
+
+/// `Child::kill` ends a descendant in the child's group and one in a
+/// session of its own, and the child.
+#[test]
+fn r23_kill_ends_descendants_in_another_session() {
+    let (mut child, pids) = start("sleepers", &forking(), &SpawnArgs::new());
+    let pids: Vec<u32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
+    assert!(pids.iter().all(|&p| testing::alive(p)));
+    child.kill().unwrap();
+    assert!(child.try_wait().unwrap().is_some());
+    for pid in pids {
+        assert_dies(pid, "descendant");
     }
 }
 
@@ -1354,7 +1361,7 @@ fn assert_dies(pid: u32, what: &str) {
 /// is found by the run's marker.
 #[test]
 fn r23_a_double_forked_descendant_dies_with_the_run() {
-    let (child, pid) = start("double-fork", &forking(), &Grants::new());
+    let (child, pid) = start("double-fork", &forking(), &SpawnArgs::new());
     let pid: u32 = pid.parse().unwrap();
     assert!(testing::alive(pid));
     drop(child);
@@ -1365,7 +1372,7 @@ fn r23_a_double_forked_descendant_dies_with_the_run() {
 /// waited for before the run ended, dies when the handle is dropped.
 #[test]
 fn r23_descendants_of_an_exited_child_die_with_the_run() {
-    let (mut child, pid) = start("session-sleeper", &forking(), &Grants::new());
+    let (mut child, pid) = start("session-sleeper", &forking(), &SpawnArgs::new());
     let pid: u32 = pid.parse().unwrap();
     // Its exit status is not the point: the harness may write after the
     // result to the pipe the test already closed.
@@ -1379,7 +1386,7 @@ fn r23_descendants_of_an_exited_child_die_with_the_run() {
 /// waits for any child) still takes its descendants with it.
 #[test]
 fn r23_descendants_die_when_the_child_was_reaped_elsewhere() {
-    let (child, pid) = start("session-sleeper", &forking(), &Grants::new());
+    let (child, pid) = start("session-sleeper", &forking(), &SpawnArgs::new());
     let pid: u32 = pid.parse().unwrap();
     assert!(testing::reap(child.id()), "reaped elsewhere");
     assert!(testing::alive(pid), "the descendant must outlive the child");
@@ -1392,8 +1399,8 @@ fn r23_descendants_die_when_the_child_was_reaped_elsewhere() {
 #[test]
 fn r23_concurrent_runs_are_separate() {
     let cage = cage_for(&forking()).unwrap();
-    let (a, pa) = start_in(&cage, "double-fork", &Grants::new());
-    let (b, pb) = start_in(&cage, "double-fork", &Grants::new());
+    let (a, pa) = start_in(&cage, "double-fork", &SpawnArgs::new());
+    let (b, pb) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let (pa, pb): (u32, u32) = (pa.parse().unwrap(), pb.parse().unwrap());
     assert_ne!(testing::run_slot(&a), testing::run_slot(&b));
     drop(a);
@@ -1409,11 +1416,11 @@ fn r23_concurrent_runs_are_separate() {
 #[test]
 fn r23_a_detached_run_keeps_its_marker() {
     let cage = cage_for(&forking()).unwrap();
-    let (a, pa) = start_in(&cage, "double-fork", &Grants::new());
+    let (a, pa) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let pa: u32 = pa.parse().unwrap();
     let slot = testing::run_slot(&a);
     let mut detached = a.detach();
-    let (b, pb) = start_in(&cage, "double-fork", &Grants::new());
+    let (b, pb) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let pb: u32 = pb.parse().unwrap();
     assert_ne!(testing::run_slot(&b), slot);
     drop(b);
@@ -1433,7 +1440,7 @@ fn r23_a_detached_run_keeps_its_marker() {
 fn r23_tree_lifetime_still_reaps() {
     let mut p = forking();
     p.process.lifetime = Lifetime::Tree;
-    let (child, pid) = start("double-fork", &p, &Grants::new());
+    let (child, pid) = start("double-fork", &p, &SpawnArgs::new());
     let pid: u32 = pid.parse().unwrap();
     drop(child);
     assert_dies(pid, "descendant");
@@ -1665,10 +1672,11 @@ fn r34_the_ip_network_keeps_every_unix_socket_out() {
 /// A cage of `policy` with the proxy `entries`, run once for `action`.
 #[cfg(feature = "proxy")]
 fn via_proxy(policy: &Policy, entries: &[&str], action: &str) -> String {
-    let options = CageOptions::default().with_proxy(proxied::proxy(entries));
-    let cage = Cage::with_options(policy, &options).unwrap_or_else(|e| panic!("cage: {e}"));
+    let options = CageOptions::default().with_proxy_resolver(proxied::Local);
+    let policy = proxied::allowing(policy.clone(), entries);
+    let cage = Cage::with_options(&policy, &options).unwrap_or_else(|e| panic!("cage: {e}"));
     let child = cage
-        .spawn(&mut child_command(action), &Grants::new())
+        .spawn(&mut child_command(action))
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     result(&finish(child, Duration::from_secs(20)))
 }
@@ -1729,7 +1737,8 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         &format!("via-http:allowed.test:{port}"),
     );
     assert_eq!(control, "ok");
-    // No proxy of the cage's own and none at the policy's ports.
+    // With the system resolver the test name resolves nowhere, and the
+    // host's loopback stays out of reach.
     let got = in_child(
         &format!("via-http:allowed.test:{port};tcp:127.0.0.1:{port}"),
         &p,
@@ -1806,8 +1815,8 @@ fn r37_an_allow_on_a_case_sensitive_volume_is_refused() {
         "not case-sensitive"
     );
     let refused = |p: &Policy, what: &str| match cage_for(p) {
-        Err(SpawnError::CaseSensitive { path }) => {
-            assert!(path.starts_with(&*m.to_string_lossy()), "{what}: {path}");
+        Err(CageError::CaseSensitive { path }) => {
+            assert!(path.starts_with(m), "{what}: {}", path.display());
         }
         Err(e) => panic!("{what}: refused for another reason: {e}"),
         Ok(_) => panic!("{what}: accepted"),
@@ -1837,8 +1846,8 @@ fn r37_an_allow_on_a_case_sensitive_volume_is_refused() {
     });
     let cage = cage_for(&p).unwrap();
     let mut cmd = child_command("write:/dev/null");
-    match cage.spawn(&mut cmd, &Grants::new().bind("scratch", m.join("work"))) {
-        Err(SpawnError::CaseSensitive { .. }) => {}
+    match cage.spawn_with(&mut cmd, &SpawnArgs::new().grant("scratch", m.join("work"))) {
+        Err(SpawnError::Grant(procage::GrantError::CaseSensitive { .. })) => {}
         Err(e) => panic!("grant: refused for another reason: {e}"),
         Ok(_) => panic!("grant: accepted"),
     }
@@ -1871,10 +1880,7 @@ fn bash_under(exec: Exec, base: Base, script: &str) -> String {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = finish(
-        cage.spawn(&mut c, &Grants::new()).unwrap(),
-        Duration::from_secs(20),
-    );
+    let out = finish(cage.spawn(&mut c).unwrap(), Duration::from_secs(20));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -1936,10 +1942,7 @@ fn r38_never_on_macos_lets_the_program_execute_itself_only() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = finish(
-        cage.spawn(&mut c, &Grants::new()).unwrap(),
-        Duration::from_secs(20),
-    );
+    let out = finish(cage.spawn(&mut c).unwrap(), Duration::from_secs(20));
     let out = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out, "again\necho-refused\n", "{out}");
 }

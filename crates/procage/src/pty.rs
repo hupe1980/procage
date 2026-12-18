@@ -36,7 +36,7 @@ impl Pty {
     /// A new terminal: its controller and the other end (the device),
     /// close-on-exec, 80 by 24.
     pub(crate) fn open() -> io::Result<(Pty, OwnedFd)> {
-        let (controller, device, path) = crate::native::open_terminal()?;
+        let (controller, device, path) = crate::backend::open_terminal()?;
         Ok((
             Pty {
                 controller: File::from(controller),
@@ -54,7 +54,7 @@ impl Pty {
 
     /// Sets the terminal's window size.
     pub fn set_size(&self, rows: u16, cols: u16) -> io::Result<()> {
-        crate::native::set_window(self.controller.as_raw_fd(), rows, cols)
+        crate::backend::set_window(self.controller.as_raw_fd(), rows, cols)
     }
 }
 

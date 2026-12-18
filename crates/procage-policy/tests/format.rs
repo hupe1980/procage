@@ -41,10 +41,12 @@ fn non_utf8_paths_round_trip_as_bytes() {
 #[test]
 fn the_documented_example_parses() {
     let doc = json!({
-      "version": 1,
+      "$schema": "https://example.org/procage-policy.schema.json",
+      "version": 2,
       "fs": [{"access": "write", "target": {"subpath": "/work"}},
              {"access": "protect", "target": {"subpath": "/work/.git"}}],
-      "net": {"proxy": {"http": 3128, "socks": null}},
+      "net": {"proxy": ["crates.io", "*.crates.io"]},
+      "workdir": "/work",
       "process": {"exec": "granted", "fork": true, "signals": "self-and-children"},
       "ipc": {"posix_shm": false, "sysv": false},
       "env": {"allowlist": ["PATH", "HOME"]},
@@ -61,64 +63,123 @@ fn the_documented_example_parses() {
     // Written before `lifetime` existed: the default applies.
     assert_eq!(p.process.lifetime, Lifetime::Run);
     assert_eq!(p.limits.nofile, Some(1024));
+    assert_eq!(p.workdir, Some(AbsPath::new("/work").unwrap()));
+    assert_eq!(
+        p.net,
+        Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"]).unwrap())
+    );
+    // `$schema` is read and ignored, and never written.
+    let written = serde_json::to_value(&p).unwrap();
+    assert!(written.get("$schema").is_none());
+    assert_eq!(written["version"], 2);
+    assert_eq!(
+        written["net"],
+        json!({"proxy": ["crates.io", "*.crates.io"]})
+    );
     // Missing sections take the deny-everything defaults.
-    assert_eq!(read(json!({"version": 1})).unwrap(), Policy::default());
+    assert_eq!(read(json!({"version": 2})).unwrap(), Policy::default());
 }
 
 #[test]
 fn unknown_fields_are_refused() {
-    let err = read(json!({"version": 1, "allow_everything": true})).unwrap_err();
+    let err = read(json!({"version": 2, "allow_everything": true})).unwrap_err();
     assert!(err.contains("allow_everything"), "{err}");
-    let err = read(json!({"version": 1, "fs": [{"access": "read", "target": {"subpath": "/w"}, "except": []}]})).unwrap_err();
+    let err = read(json!({"version": 2, "fs": [{"access": "read", "target": {"subpath": "/w"}, "except": []}]})).unwrap_err();
     assert!(err.contains("except"), "{err}");
-    let err = read(json!({"version": 1, "net": {"proxy": {"http": 1, "socks": null, "dns": 53}}}))
-        .unwrap_err();
-    assert!(err.contains("dns"), "{err}");
+    let err =
+        read(json!({"version": 2, "net": {"proxy": {"http": 1, "socks": null}}})).unwrap_err();
+    assert!(err.contains("list of allowlist entries"), "{err}");
+    let err = read(json!({"version": 2, "net": {"proxy": []}})).unwrap_err();
+    assert!(err.contains("the allowlist is empty"), "{err}");
+    let err = read(json!({"version": 2, "net": {"proxy": ["*"]}})).unwrap_err();
+    assert!(err.contains("would allow too much"), "{err}");
+    let err = read(json!({"version": 2, "$schema": 1})).unwrap_err();
+    assert!(err.contains("expected a string"), "{err}");
 }
 
 #[test]
-fn versions_other_than_one_are_refused() {
+fn versions_other_than_two_are_refused() {
+    let old = read(json!({"version": 1})).unwrap_err();
     assert!(
-        read(json!({"version": 2}))
+        old.contains("version 1 is not read") && old.contains("version 2"),
+        "{old}"
+    );
+    // Whichever key comes first, the error names the change.
+    let err =
+        read(json!({"version": 1, "net": {"proxy": {"http": 3128, "socks": null}}})).unwrap_err();
+    assert!(err.contains("version 2"), "{err}");
+    assert!(
+        read(json!({"version": 3}))
             .unwrap_err()
-            .contains("unsupported policy version 2")
+            .contains("unsupported policy format version 3")
     );
     assert!(read(json!({})).unwrap_err().contains("version"));
+}
+
+#[test]
+fn the_schema_key_changes_no_digest_input() {
+    for (name, policy) in reference_policies() {
+        let mut value = serde_json::to_value(&policy).unwrap();
+        let plain = value.clone();
+        value["$schema"] = json!("https://example.org/schema.json");
+        let read: Policy = serde_json::from_value(value).unwrap();
+        assert_eq!(read, policy, "{name}");
+        assert_eq!(serde_json::to_value(&read).unwrap(), plain, "{name}");
+    }
+}
+
+#[test]
+fn workdir_must_be_granted() {
+    let mut p = Policy::default();
+    p.workdir = Some(AbsPath::new("/work").unwrap());
+    assert_eq!(
+        p.validate(),
+        Err(vec![PolicyError::Workdir {
+            path: AbsPath::new("/work").unwrap()
+        }])
+    );
+    p.fs.push(FsRule::tree(Access::Read, AbsPath::new("/").unwrap()));
+    assert!(p.validate().is_ok());
+    p.fs.push(FsRule::tree(Access::Hide, AbsPath::new("/work").unwrap()));
+    assert!(p.validate().is_err());
+    let preset = presets::agent_readonly::v3(&AbsPath::new("/w").unwrap());
+    assert_eq!(preset.workdir, Some(AbsPath::new("/w").unwrap()));
+    assert!(preset.validate().is_ok());
 }
 
 #[test]
 fn invalid_values_are_refused_with_the_constructor_message() {
     let cases = [
         (
-            json!({"version": 1, "fs": [{"access": "read", "target": {"subpath": "work"}}]}),
+            json!({"version": 2, "fs": [{"access": "read", "target": {"subpath": "work"}}]}),
             "not absolute",
         ),
         (
-            json!({"version": 1, "fs": [{"access": "read", "target": {"subpath": "/a/../b"}}]}),
+            json!({"version": 2, "fs": [{"access": "read", "target": {"subpath": "/a/../b"}}]}),
             "'..'",
         ),
         (
-            json!({"version": 1, "fs": [{"access": "read", "target": {"glob": "/a/[b]"}}]}),
+            json!({"version": 2, "fs": [{"access": "read", "target": {"glob": "/a/[b]"}}]}),
             "unsupported syntax",
         ),
         (
-            json!({"version": 1, "waive": ["no-such-class"]}),
+            json!({"version": 2, "waive": ["no-such-class"]}),
             "unknown hard-deny class",
         ),
         (
-            json!({"version": 1, "grants": [{"name": "a b", "access": "read"}]}),
+            json!({"version": 2, "grants": [{"name": "a b", "access": "read"}]}),
             "invalid grant name",
         ),
         (
-            json!({"version": 1, "net": {"loopback": {"list": [0]}}}),
+            json!({"version": 2, "net": {"loopback": {"list": [0]}}}),
             "invalid port",
         ),
         (
-            json!({"version": 1, "seatbelt": {"rules": [{"effect": "allow", "ops": ["default"], "filters": []}]}}),
+            json!({"version": 2, "seatbelt": {"rules": [{"effect": "allow", "ops": ["default"], "filters": []}]}}),
             "unknown Seatbelt operation",
         ),
         (
-            json!({"version": 1, "seatbelt": {"rules": [{"effect": "allow", "ops": ["x) (with no-sandbox"], "filters": []}]}}),
+            json!({"version": 2, "seatbelt": {"rules": [{"effect": "allow", "ops": ["x) (with no-sandbox"], "filters": []}]}}),
             "unknown Seatbelt operation",
         ),
     ];

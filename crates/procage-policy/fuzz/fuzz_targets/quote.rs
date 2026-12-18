@@ -36,5 +36,6 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(data[at], byte);
             assert!(byte < 0x20 || byte == 0x7f);
         }
+        Err(other) => panic!("an escape error this target does not know: {other}"),
     }
 });

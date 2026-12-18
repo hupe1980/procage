@@ -51,6 +51,7 @@ use crate::policy::{Access, Base, FsRule, FsTarget, HardDenyClass, Policy};
 
 /// An operation a question asks about.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Op {
     /// Open a file for reading.
     Read,
@@ -139,6 +140,7 @@ impl Context {
 
 /// The decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Decision {
     /// The plan allows the operation.
     Allowed,
@@ -150,6 +152,7 @@ pub enum Decision {
 
 /// The rule that decides a question.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Decider {
     /// A file rule of the policy (an allow, or a protect or hide rule).
     Rule(FsRule),
@@ -186,6 +189,7 @@ pub struct Answer {
 
 /// A change to a policy.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Change {
     /// Add this file rule.
     Add(FsRule),
@@ -209,6 +213,7 @@ pub struct Remedy {
 
 /// Why a question has no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ExplainError {
     /// The path is not canonical for the target; `canonical` is its
     /// canonical spelling (`None` for a relative path).

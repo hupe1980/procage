@@ -10,6 +10,7 @@ use core::fmt;
 
 /// Why a byte string is not an [`AbsPath`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum PathError {
     /// The path is empty.
     Empty,
@@ -211,6 +212,36 @@ impl TryFrom<alloc::string::String> for AbsPath {
 
     fn try_from(text: alloc::string::String) -> Result<Self, PathError> {
         Self::new(text.into_bytes())
+    }
+}
+
+/// From a std path (feature `std`): the path's bytes, checked as
+/// [`AbsPath::new`] checks them. A relative path, as `std::env::current_dir`
+/// never returns, fails with [`PathError::Relative`].
+///
+/// ```
+/// # #[cfg(feature = "std")] {
+/// use procage_policy::AbsPath;
+/// let workspace = AbsPath::try_from(std::env::current_dir().unwrap()).unwrap();
+/// assert!(workspace.as_bytes().starts_with(b"/"));
+/// # }
+/// ```
+#[cfg(feature = "std")]
+impl TryFrom<&std::path::Path> for AbsPath {
+    type Error = PathError;
+
+    fn try_from(path: &std::path::Path) -> Result<Self, PathError> {
+        AbsPath::new(path.as_os_str().as_encoded_bytes())
+    }
+}
+
+/// From a std path buffer (feature `std`), as from a `&Path`.
+#[cfg(feature = "std")]
+impl TryFrom<std::path::PathBuf> for AbsPath {
+    type Error = PathError;
+
+    fn try_from(path: std::path::PathBuf) -> Result<Self, PathError> {
+        AbsPath::new(path.into_os_string().into_encoded_bytes())
     }
 }
 

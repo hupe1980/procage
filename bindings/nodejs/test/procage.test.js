@@ -123,7 +123,20 @@ describe("escape subset", () => {
 
 describe("policies", () => {
   it("an unknown field is refused", () => {
-    assert.throws(() => Policy.fromJSON({ version: 1, bogus: 1 }), PolicyError);
+    assert.throws(() => Policy.fromJSON({ version: 2, bogus: 1 }), PolicyError);
+  });
+
+  it("only format version 2 is read; $schema is accepted", () => {
+    assert.throws(() => Policy.fromJSON({ version: 1 }), (e) => e instanceof PolicyError && /version 2/.test(e.message));
+    const doc = Policy.preset("minimal", 4).toJSON();
+    assert.equal(doc.version, 2);
+    Policy.fromJSON({ ...doc, $schema: "https://example.invalid/policy.json" });
+  });
+
+  it("a proxy policy is an allowlist", () => {
+    const doc = { ...Policy.preset("minimal", 4).toJSON(), net: { proxy: ["example.com", "*.crates.io"] } };
+    assert.deepEqual(Policy.fromJSON(doc).toJSON().net, { proxy: ["example.com", "*.crates.io"] });
+    assert.throws(() => Policy.fromJSON({ ...doc, net: { proxy: [] } }), PolicyError);
   });
 
   it("presets need a known name and an absolute workspace", () => {
@@ -148,6 +161,8 @@ describe("policies", () => {
     const ws = workspace();
     const p = Policy.preset("agent_readonly", 4, { workspace: new URL(`file://${ws}/`) });
     assert.equal(p.workspace, ws);
+    assert.equal(p.toJSON().workdir, ws);
+    assert.equal(Policy.preset("minimal", 4).workspace, null);
     assert.deepEqual(Policy.fromJSON(JSON.stringify(p)).toJSON(), p.toJSON());
   });
 
@@ -162,7 +177,11 @@ describe("policies", () => {
     }
     assert.throws(
       () => new Cage(policy, { acceptSpawnSnapshot: true }),
-      (e) => e instanceof CapabilityGapError && e instanceof ProcageError && e.gaps.some((g) => g.construct === construct),
+      (e) =>
+        e instanceof CapabilityGapError &&
+        e instanceof ProcageError &&
+        e.gaps.some((g) => g.construct === construct) &&
+        typeof e.hint === "string" && e.hint.length > 0,
     );
   });
 
@@ -176,7 +195,7 @@ describe("policies", () => {
   it("exec program runs the program only", async () => {
     // By the policy JSON; on Linux an approximation accepted by name,
     // which the gap spells out.
-    const policy = Policy.fromJSON({ version: 1, base: "v1", process: { exec: "program", fork: true } });
+    const policy = Policy.fromJSON({ version: 2, base: "v1", process: { exec: "program", fork: true } });
     let c;
     if (MACOS) {
       c = new Cage(policy);
@@ -289,13 +308,15 @@ describe("records", () => {
     let done;
     if (MACOS) {
       done = await run(c, ["/bin/cat", join(outside, "f")], { cwd: ws });
-      assert.ok(done.violations.some((v) => v.target === join(outside, "f")), JSON.stringify(done.violations));
+      assert.ok(done.violations.some((v) => v.target === join(outside, "f") && v.kind === "read"), JSON.stringify(done.violations));
     } else {
       // Linux reports refused system calls: leaving the run's session.
       done = await run(c, [process.execPath, "-e", "try { require('child_process').execFileSync('/usr/bin/setsid', ['true']) } catch {}"], { cwd: ws });
       assert.ok(done.violations.some((v) => v.operation === "setsid"), JSON.stringify(done.violations));
     }
     assert.ok(done.violations.every((v) => v.message));
+    const kinds = new Set(["read", "write", "exec", "connect", "signal", "other"]);
+    assert.ok(done.violations.every((v) => kinds.has(v.kind)), JSON.stringify(done.violations));
   });
 
   it("the receipt parses", async () => {
@@ -306,7 +327,10 @@ describe("records", () => {
 
   it("an undeclared grant is refused", async () => {
     const ws = workspace();
-    await assert.rejects(cage(preset(ws)).spawn(["/usr/bin/true"], { grants: { nope: ws } }), GrantError);
+    await assert.rejects(
+      cage(preset(ws)).spawn(["/usr/bin/true"], { grants: { nope: ws } }),
+      (e) => e instanceof GrantError && /declare the grant/.test(e.hint),
+    );
   });
 });
 

@@ -8,18 +8,16 @@ group = "Guides"
 nav = "Violations"
 +++
 
-A denied operation reaches the caged program as `EPERM` ("Operation not permitted"), which it may print, swallow or misreport. A cage built with `CageOptions::with_violations` tells the harness directly: after the child exits, `Child::violations` lists each denied operation.
+A denied operation reaches the caged program as `EPERM` ("Operation not permitted"), which it may print, swallow or misreport. A cage built with `CageOptions::with_violations` tells the harness directly: `Output::violations` (or, for a spawned child, `Child::violations` after it exits) lists each denied operation.
 
 ```rust
 use std::process::Command;
-use procage::native::{Cage, CageOptions, Grants};
+use procage::{Cage, CageOptions};
 
 let cage = Cage::with_options(&policy, &CageOptions::default().with_violations())?;
-let mut child = cage.spawn(&mut Command::new("make"), &Grants::new())?;
-child.wait()?;
+let out = cage.output(&mut Command::new("make"))?;
 
-let record = child.violations();
-for v in &record {
+for v in &out.violations {
     eprintln!("sandbox: {v}");
 }
 ```
@@ -41,6 +39,7 @@ sandbox: sh (pid 816) was denied file-write-create /Users/me/project/.git/hooks/
 |---|---|
 | `pid`, `process` | The process that was denied: the child or any descendant |
 | `operation` | The Seatbelt operation (`file-read-data`, `mach-lookup`, …) or, on Linux, the system call |
+| `kind` | The portable `ViolationKind` of the operation: `Read`, `Write`, `Exec`, `Connect` (a refused proxy request too), `Signal` or `Other`; `as_str` gives `read`, `write`, … for logs and JSON |
 | `target` | The path, service name or other object, when the kernel names one |
 | `denied_by` | Which kind of rule denied it (below) |
 | `received` | When procage received the first report |
@@ -96,7 +95,7 @@ With reporting on, the filter hands each refused call to a *listener* (seccomp u
 | `OlderKernel` | Below Landlock ABI 3, truncation is refused everywhere |
 | `Layer` | Your raw Linux layer's `syscalls_deny` |
 
-A refused call waits for the answer, so the record is **exact and complete** once no process of the run is left, with no log, timing assumption or privileges. A descendant that outlives the child keeps the record open until it exits or `kill_all` ends it.
+A refused call waits for the answer, so the record is **exact and complete** once no process of the run is left, with no log, timing assumption or privileges. A descendant that outlives the child keeps the record open until it exits or `Child::kill` ends the run.
 
 Notes:
 

@@ -2,7 +2,7 @@
 //
 // macOS uses Seatbelt; Linux uses Landlock, seccomp and, where the host
 // allows, user namespaces. A policy comes from a preset or from procage's
-// versioned JSON format; JavaScript never writes sandbox rules itself.
+// policy format (version 2); JavaScript never writes sandbox rules itself.
 //
 //   import { Policy, run } from "procage";
 //   const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
@@ -22,19 +22,21 @@ const pathOf = (p) => {
 
 // ---- Errors ----
 
-/** Every procage error. */
+/** Every procage error. `hint` says what to do about it, else `null`. */
 export class ProcageError extends Error {
   constructor(message, options) {
     super(message, options);
     this.name = new.target.name;
+    /** What to do about it, when procage knows a remedy; else `null`. */
+    this.hint = options?.hint ?? null;
   }
 }
 /** An invalid policy document, preset or relaxation. */
 export class PolicyError extends ProcageError {}
 /** The host cannot enforce the policy; `gaps` lists what and how to accept it. */
 export class CapabilityGapError extends ProcageError {
-  constructor(message, gaps) {
-    super(message);
+  constructor(message, gaps, options) {
+    super(message, options);
     this.gaps = gaps;
   }
 }
@@ -74,7 +76,8 @@ const KINDS = {
 function typed(error) {
   const text = error?.message ?? "";
   if (!text.startsWith("procage:")) return error;
-  const { kind, message, gaps } = JSON.parse(text.slice("procage:".length));
+  const { kind, message, gaps, hint } = JSON.parse(text.slice("procage:".length));
+  const options = { hint: hint ?? null };
   if (kind === "CapabilityGapError") {
     const hints = [];
     const seen = new Set();
@@ -84,9 +87,9 @@ function typed(error) {
         hints.push(`\n  ${g.construct}: new Cage(policy, { ${g.accept.join(" } or { ")} }) accepts it`);
       }
     }
-    return new CapabilityGapError(message + hints.join(""), gaps);
+    return new CapabilityGapError(message + hints.join(""), gaps, options);
   }
-  return new (KINDS[kind] ?? ProcageError)(message);
+  return new (KINDS[kind] ?? ProcageError)(message, options);
 }
 
 function call(fn) {
@@ -129,7 +132,7 @@ const native = createRequire(import.meta.url)(file.pathname);
 
 // ---- Policies and cages ----
 
-/** A policy: a preset or a document in the versioned JSON format. */
+/** A policy: a preset or a document in procage's policy format (version 2). */
 export class Policy {
   #native;
   constructor(handle) {
@@ -137,21 +140,25 @@ export class Policy {
   }
   /**
    * A preset by name and version; every preset but `minimal` needs an
-   * absolute `workspace`, which becomes its runs' working directory.
+   * absolute `workspace`, which becomes the policy's `workdir`: where its
+   * runs start.
    */
   static preset(name, version, { workspace } = {}) {
     return new Policy(call(() => native.Policy.preset(name, version, workspace == null ? undefined : pathOf(workspace))));
   }
-  /** A policy from the versioned JSON format (a string or an object). */
+  /**
+   * A policy from the policy format, version 2 (a string or an object);
+   * any other version throws `PolicyError`.
+   */
   static fromJSON(doc) {
     const text = typeof doc === "string" ? doc : JSON.stringify(doc);
     return new Policy(call(() => native.Policy.fromJson(text)));
   }
-  /** The versioned JSON document (also used by `JSON.stringify`). */
+  /** The policy format document (also used by `JSON.stringify`). */
   toJSON() {
     return JSON.parse(call(() => this.#native.toJson()));
   }
-  /** The preset's workspace, else `null`. */
+  /** The policy's `workdir` (a preset's workspace), else `null`. */
   get workspace() {
     return this.#native.workspace ?? null;
   }
@@ -240,7 +247,12 @@ export class Run {
   kill() {
     call(() => this.#native.kill());
   }
-  /** What the sandbox denied (when the cage records violations). */
+  /**
+   * What the sandbox denied (when the cage records violations): objects
+   * with `pid`, `process`, `operation`, `kind` (`"read"`, `"write"`,
+   * `"exec"`, `"connect"`, `"signal"` or `"other"`; an open set), `target`,
+   * `deniedBy`, `repeats` and `message`.
+   */
   violations() {
     return wait(this.#native.violations());
   }

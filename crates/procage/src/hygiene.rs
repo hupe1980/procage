@@ -88,6 +88,8 @@ pub fn environment(
                 set.push((key, value));
             }
         }
+        // A kind this version does not know passes nothing of the caller's.
+        _ => {}
     }
     for (key, value) in explicit {
         set.retain(|(k, _)| k != key);

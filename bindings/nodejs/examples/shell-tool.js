@@ -7,7 +7,7 @@
 //
 //   node shell-tool.js /abs/workspace "ls -la"
 
-import { Cage, Policy, TimeoutError, run } from "procage";
+import { Cage, Policy, ProcageError, TimeoutError, run } from "procage";
 
 const cages = new Map();
 
@@ -33,10 +33,11 @@ export async function shell(command, workspace, { timeout = 60_000, signal } = {
       `exit code: ${done.exitCode ?? done.signal}`,
       done.stdout,
       done.stderr && `stderr:\n${done.stderr}`,
-      ...done.violations.map((v) => `refused: ${v.message}`),
+      ...done.violations.map((v) => `refused (${v.kind}): ${v.message}`),
     ].filter(Boolean).join("\n");
   } catch (e) {
     if (e instanceof TimeoutError) return `timed out after ${timeout} ms`;
+    if (e instanceof ProcageError) return `not run: ${e.message}${e.hint ? `\nhint: ${e.hint}` : ""}`;
     throw e;
   }
 }

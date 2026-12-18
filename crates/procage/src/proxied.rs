@@ -1,5 +1,6 @@
-//! A cage's own proxy (feature `proxy`): which protocols a run serves, its
-//! listeners, the proxy variables, and its refusals in the run's record.
+//! A cage's own proxy (feature `proxy`): the proxy of a `Network::Proxy`
+//! policy, its listeners (HTTP and SOCKS5), the proxy variables, and its
+//! refusals in the run's record.
 //!
 //! On macOS the listeners belong to the cage, in slots: the profile allows
 //! a run to connect to its own slot's ports only (escape class R-36), and
@@ -19,31 +20,36 @@ use procage_proxy::{Protocol, Proxy, Run};
 
 use crate::violation::{Sink, Violation, lock};
 
-/// The proxy and the protocols the policy names.
+/// The proxy of a cage's `Network::Proxy` policy, built from its
+/// allowlist and the options' limits and resolver; `None` for any other
+/// network.
+pub(crate) fn for_policy(
+    policy: &procage_policy::Policy,
+    options: &crate::CageOptions,
+) -> Option<Proxied> {
+    let Network::Proxy(allow) = &policy.net else {
+        return None;
+    };
+    Some(Proxied {
+        proxy: options.proxy(allow),
+        protocols: vec![
+            (Protocol::Http, procage_policy::PROXY_HTTP_PORT),
+            (Protocol::Socks5, procage_policy::PROXY_SOCKS_PORT),
+        ],
+    })
+}
+
+/// The proxy and the protocols it serves: both, each with its port in the
+/// run's network namespace (Linux; macOS binds its own).
 #[derive(Debug, Clone)]
 pub(crate) struct Proxied {
     proxy: Proxy,
-    /// Each protocol with the port the policy gives it.
+    /// Each protocol with its port in the run's network namespace.
     protocols: Vec<(Protocol, u16)>,
 }
 
 impl Proxied {
-    /// `None` unless the policy's network is `Network::Proxy`.
-    pub(crate) fn new(proxy: &Proxy, net: &Network) -> Option<Proxied> {
-        let Network::Proxy { http, socks } = net else {
-            return None;
-        };
-        let protocols = [(Protocol::Http, http), (Protocol::Socks5, socks)]
-            .into_iter()
-            .filter_map(|(p, port)| port.map(|port| (p, port.get())))
-            .collect();
-        Some(Proxied {
-            proxy: proxy.clone(),
-            protocols,
-        })
-    }
-
-    /// Each protocol with the port the policy gives it.
+    /// Each protocol with its port in the run's network namespace.
     #[cfg(target_os = "linux")]
     pub(crate) fn protocols(&self) -> &[(Protocol, u16)] {
         &self.protocols
@@ -71,10 +77,14 @@ impl Proxied {
 /// exceptions, which could only make a client try a route that fails.
 pub(crate) fn set_env(command: &mut Command, addrs: &[(Protocol, SocketAddr)]) {
     let url = |p: Protocol| {
-        addrs.iter().find(|(q, _)| *q == p).map(|(_, a)| match p {
-            Protocol::Http => format!("http://{a}"),
-            Protocol::Socks5 => format!("socks5h://{a}"),
-        })
+        addrs
+            .iter()
+            .find(|(q, _)| *q == p)
+            .and_then(|(_, a)| match p {
+                Protocol::Http => Some(format!("http://{a}")),
+                Protocol::Socks5 => Some(format!("socks5h://{a}")),
+                _ => None,
+            })
     };
     let http = url(Protocol::Http);
     let all = url(Protocol::Socks5).or_else(|| http.clone());
@@ -152,12 +162,13 @@ impl Pool {
         };
         slot.addrs
             .iter()
-            .map(|(protocol, addr)| {
+            .filter_map(|(protocol, addr)| {
                 let param = match protocol {
                     Protocol::Http => procage_policy::PROXY_HTTP_PARAM,
                     Protocol::Socks5 => procage_policy::PROXY_SOCKS_PARAM,
+                    _ => return None,
                 };
-                (param.to_string(), format!("localhost:{}", addr.port()))
+                Some((param.to_string(), format!("localhost:{}", addr.port())))
             })
             .collect()
     }

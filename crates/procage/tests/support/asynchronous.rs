@@ -5,7 +5,7 @@ use std::os::fd::BorrowedFd;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use procage::native::{Cage, Grants};
+use procage::{Cage, SpawnArgs};
 
 /// Whether canaries spawn through the async path.
 pub fn on() -> bool {
@@ -23,7 +23,7 @@ pub fn on() -> bool {
 pub fn output(
     cage: &Cage,
     command: Command,
-    grants: &Grants,
+    grants: &SpawnArgs,
     fds: &[BorrowedFd<'_>],
     timeout: Duration,
 ) -> Output {
@@ -39,9 +39,12 @@ pub fn output(
     runtime.block_on(async {
         let mut command = tokio::process::Command::from(command);
         let mut child = cage
-            .spawn_async_with_fds(&mut command, grants, fds)
+            .spawn_async_with(
+                &mut command,
+                &fds.iter().fold(grants.clone(), |a, fd| a.fd(*fd)),
+            )
             .unwrap_or_else(|e| panic!("spawn: {e}"));
-        let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (mut out, mut err) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
         let run = async {
             let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
             out.read_to_end(&mut stdout).await.unwrap();
@@ -61,6 +64,6 @@ pub fn output(
 }
 
 #[cfg(not(feature = "tokio"))]
-pub fn output(_: &Cage, _: Command, _: &Grants, _: &[BorrowedFd<'_>], _: Duration) -> Output {
+pub fn output(_: &Cage, _: Command, _: &SpawnArgs, _: &[BorrowedFd<'_>], _: Duration) -> Output {
     unreachable!("`on` is false without the feature")
 }

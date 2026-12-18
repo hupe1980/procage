@@ -21,6 +21,8 @@ use crate::path::AbsPath;
 use crate::policy::Ports;
 
 /// Allow or deny.
+///
+/// Closed: a Seatbelt rule has exactly these two effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -244,6 +246,7 @@ impl fmt::Display for Operation {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum Filter {
     /// `(literal "…")`: this exact path.
     Literal(AbsPath),

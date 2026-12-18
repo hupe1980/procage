@@ -375,17 +375,15 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
             )));
             allow.push(socket());
         }
-        Network::Proxy { http, socks } => {
+        Network::Proxy(_) => {
             ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "");
             let mut filters = Vec::new();
             for (param, port) in [
-                (super::PROXY_HTTP_PARAM, http),
-                (super::PROXY_SOCKS_PARAM, socks),
+                (super::PROXY_HTTP_PARAM, super::PROXY_HTTP_PORT),
+                (super::PROXY_SOCKS_PARAM, super::PROXY_SOCKS_PORT),
             ] {
-                if let Some(port) = port {
-                    filters.push(Filter::RemoteIpParam(param));
-                    proxy_params.push((param.to_string(), format!("localhost:{port}")));
-                }
+                filters.push(Filter::RemoteIpParam(param));
+                proxy_params.push((param.to_string(), format!("localhost:{port}")));
             }
             allow.push(net(Rule::new(
                 Effect::Allow,

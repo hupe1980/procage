@@ -15,10 +15,9 @@ Path rules see names. Two things slip past them: a **hard link** that gives a pr
 A protected or hidden file with another name can be written or read through it (R-08). The other name may lie anywhere, but the file's link count shows it. Before every spawn (and every `Cage::exec`) procage examines the policy's protect and hide targets and the files of the secrets, trust-handoff and persistence classes. When one has a name outside that set, or a literal target has become a symbolic link, the spawn is refused:
 
 ```rust
-use procage::native::{Cage, CageOptions, SpawnError};
-use procage::LinkAudit;
+use procage::{CageOptions, LinkAudit, SpawnError};
 
-match cage.spawn(&mut command, &grants) {
+match cage.spawn(&mut command) {
     Err(SpawnError::HardLinks(found)) => eprintln!("refused: {}", found[0]),
     other => { /* … */ }
 }

@@ -63,6 +63,10 @@ __all__ = [
     "run_async",
 ]
 
+# Every error says what to do about it, when procage knows a remedy;
+# `None` otherwise (an instance attribute set by the native module wins).
+Error.hint = None  # type: ignore[attr-defined]
+
 # `CapabilityGapError(message, gaps)`: the gaps as a property.
 CapabilityGapError.gaps = property(  # type: ignore[attr-defined]
     lambda self: self.args[1] if len(self.args) > 1 else []
@@ -127,7 +131,8 @@ class Cage:
         stdout: str = "pipe",
         stderr: str = "pipe",
     ) -> "Run":
-        """Starts `args` caged, in `cwd` or else the preset's workspace;
+        """Starts `args` caged, in `cwd` or else the policy's `workdir` (a
+        preset's workspace);
         with `shell=True`, `args` is one command line for `/bin/sh -c`.
 
         Only the variables in `env` are set explicitly; the policy decides
@@ -211,7 +216,10 @@ class Run:
         self._native.kill()
 
     def violations(self) -> list[dict[str, Any]]:
-        """What the sandbox denied, when the cage records violations."""
+        """What the sandbox denied, when the cage records violations: dicts
+        with `pid`, `process`, `operation`, `kind` (`read`, `write`, `exec`,
+        `connect`, `signal` or `other`; more may come), `target`,
+        `denied_by`, `repeats` and `message`."""
         return self._native.violations()
 
     def receipt(self) -> dict[str, Any] | None:

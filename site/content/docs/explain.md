@@ -11,10 +11,10 @@ nav = "Explain and diff"
 `Cage::explain` answers, for one path, whether a child of the cage may open it for reading, open it for writing or execute it, which rule decides, and what would change a denial. The answer comes from the cage's plan, without running anything.
 
 ```rust
-use procage::native::{Cage, Grants};
+use procage::Cage;
 use procage::policy::explain::{Decision, Op};
 
-let answer = cage.explain(Op::Write, "/Users/me/project/.git/hooks/pre-commit", &Grants::new())?;
+let answer = cage.explain(Op::Write, "/Users/me/project/.git/hooks/pre-commit")?;
 assert_eq!(answer.decision, Decision::Denied);
 println!("denied by {:?}", answer.by);            // HardDeny(TrustHandoff)
 if let Some(remedy) = answer.remedy {
@@ -41,7 +41,7 @@ if let Some(remedy) = answer.remedy {
 - `caveat`: set when the answer holds only for what existed at spawn: on tier T1 the class covers are mounted over the paths found then; on tier T2 the tree around a hidden path is granted entry by entry as listed then.
 - `remedy`: for a denial, the narrowest change that allows it: a literal rule for the path, a waiver when a hard-deny class decides, or removing the deciding protect or hide rule (up to three, in order). It is confirmed by lowering the changed policy, names any approximation it needs, and carries its `diff`: everything else it allows.
 
-`Cage::explain` resolves symbolic links in the path, reads the file's mode (set-user-ID files are denied on macOS), binds the grants as a spawn would, and on Linux uses the cage's homes. The grant of the private temporary directory is left out: its path exists only during a run. Without a cage, `procage::policy::explain::Explainer` takes a canonical path and a `Context` of grants and homes; a path that is not canonical (`/a/../b`, or `/etc/hosts` on macOS) is an error naming its canonical form.
+`Cage::explain` resolves symbolic links in the path, reads the file's mode (set-user-ID files are denied on macOS), and on Linux uses the cage's homes; grants are unbound. `Cage::explain_with(op, path, &SpawnArgs::new().grant(..))` binds the grants as that spawn would. The grant of the private temporary directory is left out: its path exists only during a run. Without a cage, `procage::policy::explain::Explainer` takes a canonical path and a `Context` of grants and homes; a path that is not canonical (`/a/../b`, or `/etc/hosts` on macOS) is an error naming its canonical form.
 
 An answer names the policy's rules. Show it to the user deciding about the policy; do not relay it into the cage unfiltered.
 

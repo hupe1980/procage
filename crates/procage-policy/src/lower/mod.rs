@@ -19,6 +19,7 @@ use crate::sbpl::EscapeError;
 
 /// A Linux tier (see the lowering table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Tier {
     /// User namespace, mounts, Landlock and seccomp.
     T1,
@@ -47,6 +48,7 @@ impl fmt::Display for Tier {
 
 /// What a policy is lowered for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Target {
     /// macOS Seatbelt.
     MacOs,
@@ -232,6 +234,7 @@ impl fmt::Display for Construct {
 
 /// How a target expresses a construct (a cell of the lowering table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Outcome {
     /// Expressed exactly.
     Exact,
@@ -245,6 +248,7 @@ pub enum Outcome {
 
 /// Why a construct could not be lowered.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum GapKind {
     /// The target can only approximate it; allow it by name to accept.
     Approximation,
@@ -339,6 +343,7 @@ pub struct Degradation {
 
 /// A target the lowering refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum TargetError {
     /// The Landlock ABI is below what the tier needs.
     LandlockTooOld {
@@ -368,6 +373,7 @@ impl core::error::Error for TargetError {}
 
 /// Why lowering returned no plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LowerError {
     /// The policy contradicts itself.
     Invalid(Vec<PolicyError>),
@@ -385,24 +391,28 @@ pub enum LowerError {
     },
 }
 
+/// `head` and `items`: on one line separated by `; ` (`{}`), or one item
+/// per line (`{:#}`).
+fn list<T: fmt::Display>(f: &mut fmt::Formatter<'_>, head: &str, items: &[T]) -> fmt::Result {
+    f.write_str(head)?;
+    let alternate = f.alternate();
+    for (i, item) in items.iter().enumerate() {
+        match (alternate, i) {
+            (true, _) => write!(f, "\n  - {item}")?,
+            (false, 0) => write!(f, " {item}")?,
+            (false, _) => write!(f, "; {item}")?,
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for LowerError {
+    /// One line with `{}`; with `{:#}`, one gap or policy error per line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LowerError::Invalid(errors) => {
-                f.write_str("invalid policy:")?;
-                for e in errors {
-                    write!(f, " {e};")?;
-                }
-                Ok(())
-            }
+            LowerError::Invalid(errors) => list(f, "invalid policy:", errors),
             LowerError::Target(e) => write!(f, "{e}"),
-            LowerError::Gaps(gaps) => {
-                f.write_str("capability gaps:")?;
-                for g in gaps {
-                    write!(f, " {g};")?;
-                }
-                Ok(())
-            }
+            LowerError::Gaps(gaps) => list(f, "capability gaps:", gaps),
             LowerError::LimitExceeded { limit, rules } => {
                 write!(
                     f,
@@ -570,15 +580,25 @@ pub const PTY_EXTENSION_CLASS: &str = "procage.pty.device";
 pub const PROGRAM_EXTENSION_CLASS: &str = "procage.exec.program";
 
 /// The parameter for the address a `Network::Proxy` profile allows for HTTP
-/// (`localhost:<port>`). The plan's `params` give the policy's port; a spawn
-/// with a proxy of its own binds the run's.
+/// (`localhost:<port>`). The plan's `params` give [`PROXY_HTTP_PORT`];
+/// procage binds fresh loopback ports for each run's proxy and compiles the
+/// profile with those.
 pub const PROXY_HTTP_PARAM: &str = "procage-proxy-http";
 
 /// The parameter for the SOCKS5 address, as [`PROXY_HTTP_PARAM`].
 pub const PROXY_SOCKS_PARAM: &str = "procage-proxy-socks";
 
+/// The port of a run's HTTP proxy inside the run's own network namespace
+/// (Linux T1), where nothing else listens; on macOS the plan's default for
+/// [`PROXY_HTTP_PARAM`].
+pub const PROXY_HTTP_PORT: u16 = 3128;
+
+/// The port of a run's SOCKS5 proxy, as [`PROXY_HTTP_PORT`].
+pub const PROXY_SOCKS_PORT: u16 = 1080;
+
 /// The result of lowering.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Plan {
     /// For macOS.
     Seatbelt(SeatbeltPlan),

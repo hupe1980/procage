@@ -16,16 +16,26 @@ use std::time::{Duration, Instant};
 use napi::bindgen_prelude::{AsyncTask, Buffer};
 use napi::{Env, Error, Result, Status, Task};
 use napi_derive::napi;
-use procage::native::{self, CageOptions, Child, Grants};
 use procage::policy::path::AbsPath;
 use procage::policy::{
     self as pp, Construct, HardDenyClass, LowerError, LowerOptions, Relax, Relaxation,
 };
+use procage::{CageError, CageOptions, Child, SpawnArgs, SpawnError};
 
 /// An error the JavaScript module turns into its class: a marked JSON
 /// document with the kind, procage's message and, for a gap, the gaps.
 fn fail(kind: &str, message: String, gaps: Option<serde_json::Value>) -> Error {
-    let mut doc = serde_json::json!({ "kind": kind, "message": message });
+    hinted(kind, message, gaps, None)
+}
+
+/// [`fail`] with the remedy procage gives (`hint`), if any.
+fn hinted(
+    kind: &str,
+    message: String,
+    gaps: Option<serde_json::Value>,
+    hint: Option<String>,
+) -> Error {
+    let mut doc = serde_json::json!({ "kind": kind, "message": message, "hint": hint });
     if let Some(gaps) = gaps {
         doc["gaps"] = gaps;
     }
@@ -79,7 +89,7 @@ fn allowed(names: &[String]) -> Result<Vec<Construct>> {
         .collect()
 }
 
-fn lower_error(e: &LowerError) -> Error {
+fn lower_error(e: &LowerError, hint: Option<String>) -> Error {
     match e {
         LowerError::Gaps(found) => {
             let gaps: Vec<serde_json::Value> = found
@@ -94,26 +104,47 @@ fn lower_error(e: &LowerError) -> Error {
                     })
                 })
                 .collect();
-            fail(
+            hinted(
                 "CapabilityGapError",
                 e.to_string(),
                 Some(serde_json::Value::Array(gaps)),
+                hint,
             )
         }
-        _ => fail("PolicyError", e.to_string(), None),
+        _ => hinted("PolicyError", e.to_string(), None, hint),
     }
 }
 
-fn spawn_error(e: native::SpawnError) -> Error {
+fn cage_error(e: CageError) -> Error {
     let message = e.to_string();
-    match &e {
-        native::SpawnError::Lower(lower) => lower_error(lower),
-        native::SpawnError::Unsupported(_) => fail("UnsupportedError", message, None),
-        #[cfg(target_os = "macos")]
-        native::SpawnError::AlreadySandboxed => fail("AlreadySandboxedError", message, None),
-        native::SpawnError::Grant(_) => fail("GrantError", message, None),
-        _ => fail("SpawnError", message, None),
-    }
+    let hint = e.hint();
+    let kind = match &e {
+        CageError::Lower(lower) => return lower_error(lower, hint),
+        CageError::Unsupported(_) | CageError::ProxyFeature => "UnsupportedError",
+        CageError::AlreadySandboxed => "AlreadySandboxedError",
+        CageError::Grant(_) => "GrantError",
+        CageError::Path { .. } | CageError::Explain(_) => "PolicyError",
+        _ => "SpawnError",
+    };
+    hinted(kind, message, None, hint)
+}
+
+fn spawn_error(e: SpawnError) -> Error {
+    let message = e.to_string();
+    let hint = e.hint();
+    let kind = match &e {
+        SpawnError::Gaps(found) => return lower_error(&LowerError::Gaps(found.clone()), hint),
+        SpawnError::Unsupported(_) => "UnsupportedError",
+        SpawnError::AlreadySandboxed => "AlreadySandboxedError",
+        SpawnError::Grant(_) => "GrantError",
+        _ => "SpawnError",
+    };
+    hinted(kind, message, None, hint)
+}
+
+/// An I/O error of a running child, as `SpawnError`.
+fn io_error(e: std::io::Error) -> Error {
+    spawn_error(SpawnError::Io(e))
 }
 
 fn policy_error(message: String) -> Error {
@@ -124,14 +155,14 @@ fn policy_error(message: String) -> Error {
 #[napi]
 pub struct Policy {
     inner: pp::Policy,
-    workspace: Option<PathBuf>,
 }
 
 #[napi]
 impl Policy {
     /// A preset by name (`minimal`, `agent_readonly`, `agent_workspace`,
     /// `build`) and version (1 to 4); every preset but `minimal` needs an
-    /// absolute workspace, which becomes its runs' working directory.
+    /// absolute workspace, which becomes the policy's `workdir`: where its
+    /// runs start.
     #[napi(factory)]
     pub fn preset(name: String, version: u32, workspace: Option<String>) -> Result<Policy> {
         use pp::presets::{agent_readonly, agent_workspace, build, minimal};
@@ -160,22 +191,14 @@ impl Policy {
             ("build", 4) => build::v4(&root()?),
             _ => return Err(policy_error(format!("no preset {name} version {version}"))),
         };
-        let workspace = if name == "minimal" {
-            None
-        } else {
-            workspace.map(PathBuf::from)
-        };
-        Ok(Policy { inner, workspace })
+        Ok(Policy { inner })
     }
 
     /// A policy from the versioned JSON format (unknown fields are refused).
     #[napi(factory)]
     pub fn from_json(text: String) -> Result<Policy> {
         serde_json::from_str(&text)
-            .map(|inner| Policy {
-                inner,
-                workspace: None,
-            })
+            .map(|inner| Policy { inner })
             .map_err(|e| policy_error(e.to_string()))
     }
 
@@ -185,12 +208,14 @@ impl Policy {
         serde_json::to_string(&self.inner).map_err(|e| policy_error(e.to_string()))
     }
 
-    /// The workspace of a preset, else `null`.
+    /// The policy's `workdir` (a preset's workspace), where its runs start
+    /// unless `cwd` says otherwise; else `null`.
     #[napi(getter)]
     pub fn workspace(&self) -> Option<String> {
-        self.workspace
+        self.inner
+            .workdir
             .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| String::from_utf8_lossy(p.as_bytes()).into_owned())
     }
 }
 
@@ -232,15 +257,14 @@ fn relax(names: &[String]) -> Result<Relax> {
 /// A prepared policy: spawn any number of runs from it.
 #[napi]
 pub struct Cage {
-    inner: Arc<native::Cage>,
+    inner: Arc<procage::Cage>,
     relaxed: Vec<String>,
-    workspace: Option<PathBuf>,
 }
 
 /// What `spawn` is given.
 #[napi(object)]
 pub struct SpawnOptionsJs {
-    /// The working directory; the preset's workspace by default.
+    /// The working directory; the policy's `workdir` by default.
     pub cwd: Option<String>,
     /// The only variables set explicitly.
     pub env: Option<HashMap<String, String>>,
@@ -277,18 +301,17 @@ impl Cage {
         let names = o.relax.unwrap_or_default();
         let (inner, relaxed) = if names.is_empty() {
             (
-                native::Cage::with_options(&policy.inner, &options).map_err(spawn_error)?,
+                procage::Cage::with_options(&policy.inner, &options).map_err(cage_error)?,
                 Vec::new(),
             )
         } else {
             let (cage, taken) =
-                native::Cage::fit(&policy.inner, &options, &relax(&names)?).map_err(spawn_error)?;
+                procage::Cage::fit(&policy.inner, &options, &relax(&names)?).map_err(cage_error)?;
             (cage, taken.iter().map(ToString::to_string).collect())
         };
         Ok(Cage {
             inner: Arc::new(inner),
             relaxed,
-            workspace: policy.workspace.clone(),
         })
     }
 
@@ -309,17 +332,15 @@ impl Cage {
             cage: self.inner.clone(),
             argv,
             options,
-            workspace: self.workspace.clone(),
         })
     }
 }
 
 /// `Cage.spawn` on the thread pool.
 pub struct SpawnTask {
-    cage: Arc<native::Cage>,
+    cage: Arc<procage::Cage>,
     argv: Vec<String>,
     options: Option<SpawnOptionsJs>,
-    workspace: Option<PathBuf>,
 }
 
 impl Task for SpawnTask {
@@ -339,17 +360,18 @@ impl Task for SpawnTask {
             None => (None, None, None, false),
         };
         cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() });
-        if let Some(dir) = cwd.map(PathBuf::from).or_else(|| self.workspace.clone()) {
+        // Without `cwd` the run starts in the policy's `workdir`.
+        if let Some(dir) = cwd.map(PathBuf::from) {
             cmd.current_dir(dir);
         }
         for (k, v) in env.unwrap_or_default() {
             cmd.env(k, v);
         }
-        let mut bound = Grants::new();
+        let mut bound = SpawnArgs::new();
         for (name, path) in grants.unwrap_or_default() {
-            bound = bound.bind(&name, path);
+            bound = bound.grant(&name, path);
         }
-        self.cage.spawn(&mut cmd, &bound).map_err(spawn_error)
+        self.cage.spawn_with(&mut cmd, &bound).map_err(spawn_error)
     }
 
     fn resolve(&mut self, _: Env, child: Child) -> Result<Run> {
@@ -393,6 +415,9 @@ pub struct ViolationJs {
     pub process: String,
     /// The operation (`file-read-data`, a system call, …).
     pub operation: String,
+    /// Its kind: `read`, `write`, `exec`, `connect`, `signal` or `other`
+    /// (an open set).
+    pub kind: String,
     /// What it aimed at, when the kernel says.
     pub target: Option<String>,
     /// The kind of rule that denied it.
@@ -444,7 +469,7 @@ fn wait_for(child: &Shared, timeout: Option<Duration>) -> Result<Option<std::pro
         match with(child, |c| c.try_wait())? {
             Ok(Some(status)) => return Ok(Some(status)),
             Ok(None) => {}
-            Err(e) => return Err(fail("SpawnError", e.to_string(), None)),
+            Err(e) => return Err(io_error(e)),
         }
         if timeout.is_some_and(|t| start.elapsed() >= t) {
             return Ok(None);
@@ -489,7 +514,7 @@ impl Run {
     /// Ends the run: kills the child and every process of the run.
     #[napi]
     pub fn kill(&self) -> Result<()> {
-        with(&self.child, |c| c.kill_all())?.map_err(|e| fail("SpawnError", e.to_string(), None))
+        with(&self.child, |c| c.kill())?.map_err(io_error)
     }
 
     /// The run's violations, on the thread pool.
@@ -558,7 +583,7 @@ impl Task for OutputTask {
 
     fn compute(&mut self) -> Result<Collected> {
         let (stdin, stdout, stderr) = with(&self.child, |c| {
-            (c.stdin.take(), c.stdout.take(), c.stderr.take())
+            (c.take_stdin(), c.take_stdout(), c.take_stderr())
         })?;
         let input = self.input.take();
         let writer = stdin.map(|mut w| {
@@ -573,7 +598,7 @@ impl Task for OutputTask {
         let ended = wait_for(&self.child, self.timeout)?;
         if ended.is_none() {
             // Ending the run closes the pipes, so the readers finish.
-            let _ = with(&self.child, |c| c.kill_all());
+            let _ = with(&self.child, |c| c.kill());
         }
         if let Some(w) = writer {
             let _ = w.join();
@@ -619,6 +644,7 @@ impl Task for ViolationsTask {
                 pid: v.pid,
                 process: v.process.clone(),
                 operation: v.operation.clone(),
+                kind: v.kind.as_str().into(),
                 target: v.target.clone(),
                 denied_by: v.denied_by.to_string(),
                 repeats: v.repeats,

@@ -20,3 +20,10 @@ impl Resolve for SystemResolver {
         Ok((name, 0).to_socket_addrs()?.map(|a| a.ip()).collect())
     }
 }
+
+/// A shared resolver resolves as the one it holds.
+impl<R: Resolve + ?Sized> Resolve for std::sync::Arc<R> {
+    fn resolve(&self, name: &str) -> io::Result<Vec<IpAddr>> {
+        (**self).resolve(name)
+    }
+}

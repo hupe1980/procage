@@ -10,10 +10,12 @@ use scratch_support::Scratch;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use procage::native::{Cage, CageOptions, Grants};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
 use procage::policy::{
     AbsPath, Access, FsRule, FsTarget, Grant, GrantName, HardDenyClass, Policy, presets,
 };
+use procage::{Cage, CageOptions, SpawnArgs};
 use procage::{Receipt, ReceiptBackend, ReceiptCoverage, ReceiptError, policy_digest};
 
 fn scratch(name: &str) -> Scratch {
@@ -30,9 +32,14 @@ fn sh(script: &str) -> Command {
     c
 }
 
-fn run(policy: &Policy, options: &CageOptions, command: &mut Command, grants: &Grants) -> Receipt {
+fn run(
+    policy: &Policy,
+    options: &CageOptions,
+    command: &mut Command,
+    grants: &SpawnArgs,
+) -> Receipt {
     let cage = Cage::with_options(policy, options).unwrap_or_else(|e| panic!("cage: {e}"));
-    let mut child = cage.spawn(command, grants).unwrap();
+    let mut child = cage.spawn_with(command, grants).unwrap();
     child.wait().unwrap();
     child.receipt().expect("a receipt once the child exited")
 }
@@ -44,7 +51,7 @@ fn a_receipt_names_the_cage_and_the_exit() {
         &policy,
         &CageOptions::default(),
         &mut sh("exit 3"),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(receipt.version, 1);
     assert_eq!(receipt.procage, env!("CARGO_PKG_VERSION"));
@@ -88,7 +95,7 @@ fn a_receipt_names_the_cage_and_the_exit() {
 #[test]
 fn no_receipt_while_the_run_is_alive() {
     let cage = Cage::new(&presets::minimal::v3()).unwrap();
-    let mut child = cage.spawn(&mut sh("exec sleep 2"), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh("exec sleep 2")).unwrap();
     assert!(child.receipt().is_none());
     child.wait().unwrap();
     assert!(child.receipt().is_some());
@@ -99,9 +106,9 @@ fn a_run_the_caller_ended_says_so() {
     let mut policy = presets::minimal::v3();
     policy.process.fork = true;
     let cage = Cage::new(&policy).unwrap();
-    let mut child = cage.spawn(&mut sh("sleep 30"), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh("sleep 30")).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     let receipt = child.receipt().unwrap();
     assert!(receipt.exit.ended_by_caller);
     assert_eq!(receipt.exit.code, None);
@@ -122,7 +129,7 @@ fn grant_names_are_listed_sorted_never_their_paths() {
             access: Access::Read,
         });
     }
-    let grants = Grants::new().bind("zeta", &*d).bind("alpha", &*d);
+    let grants = SpawnArgs::new().grant("zeta", &*d).grant("alpha", &*d);
     let receipt = run(&policy, &CageOptions::default(), &mut sh("true"), &grants);
     assert_eq!(receipt.grants, ["alpha", "zeta"]);
     assert!(!receipt.to_json().contains(d.to_str().unwrap()));
@@ -163,7 +170,7 @@ fn anything_accepted_short_of_the_policy_is_listed() {
         &waived,
         &CageOptions::default(),
         &mut sh("true"),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(!receipt.enforced_as_written);
     assert_eq!(receipt.waivers, [HardDenyClass::Persistence]);
@@ -183,7 +190,7 @@ fn anything_accepted_short_of_the_policy_is_listed() {
     };
     let options = CageOptions::default()
         .with_lower(procage::policy::LowerOptions::default().allow(construct));
-    let receipt = run(&approximated, &options, &mut sh("true"), &Grants::new());
+    let receipt = run(&approximated, &options, &mut sh("true"), &SpawnArgs::new());
     assert!(!receipt.enforced_as_written);
     assert_eq!(receipt.approximations.len(), 1, "{receipt:?}");
     assert_eq!(receipt.approximations[0].construct, construct);
@@ -217,7 +224,7 @@ fn a_fit_relaxation_is_listed_with_its_lift() {
         let (cage, relaxed) =
             Cage::fit(&policy, &options, &Relax::new().leave_out_protect()).unwrap();
         assert!(!relaxed.is_empty());
-        let mut child = cage.spawn(&mut sh("true"), &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut sh("true")).unwrap();
         child.wait().unwrap();
         let receipt = child.receipt().unwrap();
         assert!(!receipt.enforced_as_written);
@@ -241,7 +248,7 @@ fn a_receipt_reads_back_and_refuses_what_it_does_not_know() {
         &presets::minimal::v3(),
         &CageOptions::default(),
         &mut sh("true"),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     let json = receipt.to_json();
     assert_eq!(Receipt::from_json(&json).unwrap(), receipt);
@@ -293,7 +300,7 @@ fn a_receipt_keeps_the_run_private() {
         &policy,
         &CageOptions::default(),
         &mut command,
-        &Grants::new(),
+        &SpawnArgs::new(),
     )
     .to_json();
     for canary in [
@@ -308,7 +315,7 @@ fn a_receipt_keeps_the_run_private() {
         &policy,
         &CageOptions::default().with_policy_in_receipt(),
         &mut command,
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(with.policy.as_ref(), Some(&policy));
     assert!(with.to_json().contains("private-canary-path"));
@@ -356,12 +363,37 @@ fn every_part_of_the_policy_is_in_the_digest() {
         FsTarget::Subpath(AbsPath::new("/worl").unwrap()),
     );
     changes.push(c);
+    // The workdir, and one entry of a proxy allowlist.
+    let mut c = p.clone();
+    c.workdir = Some(AbsPath::new("/work/sub").unwrap());
+    changes.push(c);
+    let proxied = |entries: &[&str]| {
+        let mut c = p.clone();
+        c.net = procage::policy::Network::Proxy(
+            procage::policy::Allowlist::new(entries.iter().copied()).unwrap(),
+        );
+        c
+    };
+    let one = proxied(&["crates.io", "*.npmjs.org"]);
+    let other = proxied(&["crates.io", "*.pypi.org"]);
+    assert_ne!(
+        policy_digest(&one),
+        policy_digest(&other),
+        "one allowlist entry"
+    );
+    changes.push(one.clone());
     for (i, c) in changes.iter().enumerate() {
         assert_ne!(policy_digest(c), base, "change {i}");
     }
+    // In its written form (the receipt's policy) both are readable.
+    let json = serde_json::to_string(&one).unwrap();
+    assert!(
+        json.contains("\"*.npmjs.org\"") && json.contains("\"workdir\":\"/work\""),
+        "{json}"
+    );
 }
 
-/// A signal the caller did not send is the child's own end; `kill_all` on a
+/// A signal the caller did not send is the child's own end; `kill` on a
 /// run that already ended does not make it the caller's.
 #[test]
 fn only_the_caller_ending_a_live_run_counts() {
@@ -371,15 +403,15 @@ fn only_the_caller_ending_a_live_run_counts() {
         &policy,
         &CageOptions::default(),
         &mut sh("kill -9 $$"),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(receipt.exit.signal, Some(9));
     assert_eq!(receipt.exit.code, None);
     assert!(!receipt.exit.ended_by_caller);
     let cage = Cage::new(&presets::minimal::v3()).unwrap();
-    let mut child = cage.spawn(&mut sh("exit 0"), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh("exit 0")).unwrap();
     child.wait().unwrap();
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     let receipt = child.receipt().unwrap();
     assert_eq!(receipt.exit.code, Some(0));
     assert!(!receipt.exit.ended_by_caller);
@@ -394,7 +426,7 @@ fn an_observed_run_has_a_count_and_no_paths() {
     let policy = presets::minimal::v3();
     let options = CageOptions::default().with_violations();
     let script = format!("cat {}/secret-canary-3b1e", d.display());
-    let receipt = run(&policy, &options, &mut sh(&script), &Grants::new());
+    let receipt = run(&policy, &options, &mut sh(&script), &SpawnArgs::new());
     assert!(
         matches!(
             receipt.violations.coverage,
@@ -433,7 +465,7 @@ fn requested_paths_stay_in_the_policy() {
     policy.waive.insert(HardDenyClass::TrustHandoff);
     let options = CageOptions::default().with_policy_in_receipt();
     let script = format!("printf '\"}}{{\\n'; touch '{}/\"}}{{x'", d.display());
-    let receipt = run(&policy, &options, &mut sh(&script), &Grants::new());
+    let receipt = run(&policy, &options, &mut sh(&script), &SpawnArgs::new());
     let json = receipt.to_json();
     assert_eq!(Receipt::from_json(&json).unwrap(), receipt);
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -455,7 +487,7 @@ fn relaxations_are_read_strictly() {
         &presets::minimal::v3(),
         &CageOptions::default(),
         &mut sh("true"),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     let json = receipt.to_json();
     assert!(json.contains("\"relaxations\":[]"), "{json}");

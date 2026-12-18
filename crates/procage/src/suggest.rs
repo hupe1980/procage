@@ -6,7 +6,7 @@ use procage_policy::path::AbsPath;
 use procage_policy::suggest::covers;
 use procage_policy::{Access, FsRule, FsTarget, HardDenyClass, Policy, Signals, Suggestion};
 
-use crate::violation::{DeniedBy, Violation};
+use crate::violation::{DeniedBy, Violation, ViolationKind};
 
 /// The narrowest change to `policy` that would allow the operation
 /// `violation` reports on the next spawn, or `None`.
@@ -35,23 +35,19 @@ pub fn suggest(policy: &Policy, violation: &Violation) -> Option<Suggestion> {
         .target
         .as_deref()
         .and_then(|t| AbsPath::new(t).ok());
-    let op = violation.operation.as_str();
     match &violation.denied_by {
-        DeniedBy::NotGranted if op.starts_with("signal") => {
+        DeniedBy::NotGranted if violation.kind == ViolationKind::Signal => {
             (policy.process.signals != Signals::SameUser).then_some(Suggestion::SignalsSameUser)
         }
         DeniedBy::NotGranted => {
             let path = path?;
-            let access = if op.starts_with("file-read") {
-                Access::Read
-            } else if op.starts_with("file-write") {
-                Access::Write
-            } else if op.starts_with("process-exec") || op == "file-map-executable" {
-                Access::Exec
-            } else if op == "network-outbound" {
-                return Some(Suggestion::UnixSocket(path));
-            } else {
-                return None;
+            let access = match violation.kind {
+                ViolationKind::Read => Access::Read,
+                ViolationKind::Write => Access::Write,
+                ViolationKind::Exec => Access::Exec,
+                // A connect aimed at a path is a Unix socket's.
+                ViolationKind::Connect => return Some(Suggestion::UnixSocket(path)),
+                _ => return None,
             };
             Some(Suggestion::Allow(FsRule::new(
                 access,
@@ -90,7 +86,7 @@ fn resolved(rule: &FsRule) -> Option<FsRule> {
     let target = match &rule.target {
         FsTarget::Literal(p) => FsTarget::Literal(resolve(p)?),
         FsTarget::Subpath(p) => FsTarget::Subpath(resolve(p)?),
-        FsTarget::Glob(_) => return None,
+        _ => return None,
     };
     Some(FsRule::new(rule.access, target))
 }
@@ -109,6 +105,7 @@ mod tests {
             pid: 1,
             process: "t".into(),
             operation: operation.into(),
+            kind: ViolationKind::of(operation),
             target: target.map(String::from),
             denied_by,
             received: SystemTime::UNIX_EPOCH,

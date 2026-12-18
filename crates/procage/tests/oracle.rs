@@ -22,11 +22,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use procage::native::{Cage, CageOptions, Grants, SpawnError};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
 use procage::policy::explain::{Answer, Decider, Decision, MODELLED, Op};
 use procage::policy::{
     AbsPath, Access, Base, Exec, FsRule, FsTarget, Grant, GrantName, HardDenyClass, Policy, presets,
 };
+use procage::{Cage, CageOptions, SpawnArgs, SpawnError};
 use scratch::Scratch;
 
 #[cfg(target_os = "macos")]
@@ -238,7 +240,7 @@ fn lanes() -> Vec<Lane> {
         match procage::linux::probe().tier {
             Some(Tier::T1) => vec![Lane::Linux(Tier::T1), Lane::Linux(Tier::T2)],
             Some(Tier::T2) => vec![Lane::Linux(Tier::T2)],
-            None => panic!("this host cannot confine a child"),
+            _ => panic!("this host cannot confine a child"),
         }
     }
 }
@@ -359,11 +361,12 @@ fn policies(lane: Lane, tree: &Tree) -> Vec<(String, Policy)> {
 /// by name, hard-deny classes the target cannot express waived; `None` when
 /// anything else is missing (loopback networking on Linux).
 fn fitted(lane: Lane, tree: &Tree, name: &str, mut policy: Policy) -> Option<(Cage, Policy)> {
-    let mut options = options(lane, tree);
+    let mut lower = procage::policy::LowerOptions::default();
     for _ in 0..4 {
+        let options = options(lane, tree).with_lower(lower.clone());
         let gaps = match Cage::with_options(&policy, &options) {
             Ok(cage) => return Some((cage, policy)),
-            Err(SpawnError::Lower(procage::policy::LowerError::Gaps(gaps))) => gaps,
+            Err(procage::CageError::Lower(procage::policy::LowerError::Gaps(gaps))) => gaps,
             Err(e) => panic!("{lane} {name}: {e}"),
         };
         for gap in gaps {
@@ -374,7 +377,7 @@ fn fitted(lane: Lane, tree: &Tree, name: &str, mut policy: Policy) -> Option<(Ca
                     .find(|c| procage::policy::Construct::of_class(**c) == gap.construct),
             ) {
                 (procage::policy::GapKind::Approximation, _) => {
-                    options.lower.allow_degrade.insert(gap.construct);
+                    lower.allow_degrade.insert(gap.construct);
                 }
                 (_, Some(class)) => {
                     policy.waive.insert(*class);
@@ -428,6 +431,7 @@ fn kind(answer: &Answer) -> &'static str {
         Decider::Setting(_) => "setting",
         Decider::Unhandled => "unhandled",
         Decider::None => "none",
+        _ => "unknown",
     }
 }
 
@@ -461,7 +465,7 @@ fn disagreements(asked: &[Asked]) -> Vec<String> {
 }
 
 /// Asks the kernel through one caged child.
-fn open_all(cage: &Cage, grants: &Grants, questions: &[(Op, PathBuf)]) -> Vec<Kernel> {
+fn open_all(cage: &Cage, grants: &SpawnArgs, questions: &[(Op, PathBuf)]) -> Vec<Kernel> {
     let mut cmd = Command::new(exe());
     cmd.args(["--exact", "oracle_child", "--nocapture", "--test-threads=1"])
         .env("PROCAGE_ORACLE_CHILD", "1")
@@ -469,7 +473,7 @@ fn open_all(cage: &Cage, grants: &Grants, questions: &[(Op, PathBuf)]) -> Vec<Ke
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cage
-        .spawn(&mut cmd, grants)
+        .spawn_with(&mut cmd, grants)
         .expect("spawn the oracle child");
     let mut input = String::new();
     for (op, path) in questions {
@@ -480,19 +484,17 @@ fn open_all(cage: &Cage, grants: &Grants, questions: &[(Op, PathBuf)]) -> Vec<Ke
         };
         input.push_str(&format!("{tag} {}\n", path.display()));
     }
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = child.take_stdin().unwrap();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
     let mut err = String::new();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_string(&mut err)
         .unwrap();
@@ -512,12 +514,12 @@ fn open_all(cage: &Cage, grants: &Grants, questions: &[(Op, PathBuf)]) -> Vec<Ke
 }
 
 /// Asks the kernel to execute `program` in a cage.
-fn exec(cage: &Cage, grants: &Grants, program: &Path) -> Kernel {
+fn exec(cage: &Cage, grants: &SpawnArgs, program: &Path) -> Kernel {
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    match cage.spawn(&mut cmd, grants) {
+    match cage.spawn_with(&mut cmd, grants) {
         Ok(mut child) => match child.wait() {
             Ok(s) if s.success() => Kernel::Allowed,
             Ok(s) => Kernel::Unresolved(s.code().unwrap_or(-1)),
@@ -575,9 +577,9 @@ fn explain_agrees_with_the_kernel() {
                 continue;
             };
             let grants = if policy.grants.iter().any(|g| g.name.as_str() == "out") {
-                Grants::new().bind("out", &tree.granted)
+                SpawnArgs::new().grant("out", &tree.granted)
             } else {
-                Grants::new()
+                SpawnArgs::new()
             };
             let mut questions: Vec<(Op, PathBuf)> = Vec::new();
             for f in &tree.files {
@@ -592,7 +594,7 @@ fn explain_agrees_with_the_kernel() {
             let kernel = open_all(&cage, &grants, &questions);
             let mut asked: Vec<Asked> = Vec::new();
             for ((op, path), k) in questions.iter().zip(kernel) {
-                let answer = cage.explain(op.clone(), path, &grants).unwrap();
+                let answer = cage.explain_with(op.clone(), path, &grants).unwrap();
                 asked.push(Asked {
                     question: format!("{lane} {name}: {op} {}", path.display()),
                     answer,
@@ -613,7 +615,7 @@ fn explain_agrees_with_the_kernel() {
                 Vec::new()
             };
             for (i, program) in tree.programs.iter().enumerate() {
-                let answer = cage.explain(Op::Exec, program, &grants).unwrap();
+                let answer = cage.explain_with(Op::Exec, program, &grants).unwrap();
                 let kernel = match inside.get(i) {
                     Some(k) => *k,
                     None => exec(&cage, &grants, program),
@@ -710,9 +712,9 @@ fn explain_follows_links() {
     };
     let link = tree.work.join("src/link");
     std::os::unix::fs::symlink(&hidden, &link).unwrap();
-    let grants = Grants::new().bind("out", &tree.granted);
-    let through = cage.explain(Op::Read, &link, &grants).unwrap();
-    let direct = cage.explain(Op::Read, &hidden, &grants).unwrap();
+    let grants = SpawnArgs::new().grant("out", &tree.granted);
+    let through = cage.explain_with(Op::Read, &link, &grants).unwrap();
+    let direct = cage.explain_with(Op::Read, &hidden, &grants).unwrap();
     assert_eq!(through, direct);
     assert_eq!(through.decision, Decision::Denied);
     assert!(

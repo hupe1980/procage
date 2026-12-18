@@ -11,7 +11,7 @@ A sandbox profile does not by itself stop a child from inheriting state it shoul
 
 ## Lifetime
 
-The **run** starts at spawn and ends when the `Child` handle is dropped or `Child::kill_all` is called. A child that exits by itself does not end the run: its descendants are still killed when the handle goes.
+The **run** starts at spawn and ends when the `Child` handle is dropped or `Child::kill` is called (`Cage::output` and `Child::output` end it once the child exited). A child that exits by itself does not end the run: its descendants are still killed when the handle goes.
 
 Ending the run kills the child's session and process group, every descendant that can still be found from the child, and, for a forking policy:
 
@@ -20,25 +20,31 @@ Ending the run kills the child's session and process group, every descendant tha
 - **macOS:** the sandbox cannot filter those calls, so each run's processes carry a marker in their profile and are found by it, including descendants reparented to `launchd` and those of a child that already exited. `Lifetime::Tree` behaves like `Run`.
 
 ```rust
-let mut child = cage.spawn(&mut command, &Grants::new())?;
-// ... read its output through the std::process::Child it dereferences to ...
-child.kill_all()?; // or just drop `child`
+let mut child = cage.spawn(&mut command)?;
+let stdout = child.take_stdout(); // piped on `command`
+// ... read it, then:
+child.kill()?; // or just drop `child`
 ```
 
 | `Child` method | Effect |
 |---|---|
-| `kill_all()` | Ends the run and waits for the child |
+| `id()`, `wait()`, `try_wait()` | As std's, for the direct child |
+| `wait_timeout(limit)` | Waits at most `limit`, woken by the kernel (kqueue on macOS, a pidfd on Linux) |
+| `take_stdin()`, `take_stdout()`, `take_stderr()` | The child's pipes, once |
+| `output()`, `output_timeout(limit)` | Collects both streams, waits (a deadline ends the run: `timed_out`), ends the run, and gives an `Output` with the violations and the receipt |
+| `kill()` | Ends the run and waits for the child |
+| `as_std()` | Read access to the `std::process::Child` |
 | `detach()` | Gives up lifetime control and returns the `std::process::Child` |
 | `dropped_env()` | Environment names the passthrough denylist dropped |
 | `tmpdir()` | The run's private `TMPDIR`, if declared |
 | `violations()`, `violation_receiver()` | [What the sandbox denied](@/docs/violations.md) |
 | `receipt()`, `audit()` | The run's [receipt](@/docs/receipts.md) and [audit](@/docs/audits.md): `None` until the child exits; reading either ends the run |
 
-`std::process::Child::kill`, reachable through `Deref`, kills only the direct child.
+`Child` does not dereference to `std::process::Child`: no `kill` or `wait` of the direct child alone can bypass the run.
 
 ## File descriptors
 
-A descriptor opened before the sandbox was applied reads or writes past every path rule (R-21). procage marks every inherited descriptor close-on-exec in the child, so it receives only standard input, output and error, even when the caller forgot `O_CLOEXEC`. `Cage::spawn_with_fds` hands chosen descriptors over at the same numbers, close-on-exec or not; every other descriptor numbered 3 or higher is closed.
+A descriptor opened before the sandbox was applied reads or writes past every path rule (R-21). procage marks every inherited descriptor close-on-exec in the child, so it receives only standard input, output and error, even when the caller forgot `O_CLOEXEC`. `Cage::spawn_with` with `SpawnArgs::new().fd(fd)` hands chosen descriptors over at the same numbers, close-on-exec or not; every other descriptor numbered 3 or higher is closed.
 
 ## Signals
 

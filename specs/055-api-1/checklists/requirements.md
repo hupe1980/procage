@@ -40,7 +40,7 @@
 - Clarified 2026-12-18 by the scope rule (best-in-class UX and DX, no
   overengineering, no dependency without real value): handle without
   `Deref`, one-shot `output`, `Policy::workdir`, `spawn`/`spawn_with`
-  with `SpawnArgs`, the allowlist in the policy (format version 2, reads
-  version 1), `proxy` on by default, errors split by phase with hints,
+  with `SpawnArgs`, the allowlist in the policy (format version 2 only,
+  a hard cut), `proxy` on by default, errors split by phase with hints,
   a `std` feature for path conversions, a portable crate root with
   extension traits, `ViolationKind`, four examples in CI.

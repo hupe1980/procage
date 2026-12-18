@@ -3,15 +3,17 @@
 //!
 //! `just bench` (`cargo bench -p procage --features proxy --bench spawn`;
 //! add `-- --quick` for a short run). Each case spawns a no-op program,
-//! waits for it and ends the run (`kill_all`); the table gives the median,
+//! waits for it and ends the run (`kill`); the table gives the median,
 //! p90 and p99 and the median's overhead over a plain spawn. Run it outside
 //! any other sandbox; numbers are only comparable on one machine.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use procage::native::{Cage, CageOptions, Grants};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
 use procage::policy::{Policy, presets};
+use procage::{Cage, CageOptions};
 
 #[cfg(target_os = "macos")]
 const TRUE: &str = "/usr/bin/true";
@@ -85,21 +87,18 @@ fn audit_tree() -> std::path::PathBuf {
 }
 
 fn spawn_in(cage: &Cage) {
-    let mut child = cage.spawn(&mut command(), &Grants::new()).expect("spawn");
+    let mut child = cage.spawn(&mut command()).expect("spawn");
     child.wait().expect("wait");
-    child.kill_all().expect("end the run");
+    child.kill().expect("end the run");
 }
 
 /// The policy with networking through a proxy of the cage's own.
 #[cfg(feature = "proxy")]
-fn proxied(policy: &Policy) -> (Policy, procage::proxy::Proxy) {
+fn proxied(policy: &Policy) -> Policy {
     let mut p = policy.clone();
-    p.net = procage::policy::Network::Proxy {
-        http: Some(procage::policy::Port::new(3128).expect("port")),
-        socks: None,
-    };
-    let allow = procage::proxy::Allowlist::new(["example.invalid"]).expect("allowlist");
-    (p, procage::proxy::Proxy::new(allow))
+    let allow = procage::policy::Allowlist::new(["example.invalid"]).expect("allowlist");
+    p.net = procage::policy::Network::Proxy(allow);
+    p
 }
 
 fn host() -> String {
@@ -174,6 +173,12 @@ fn main() {
             format!("procage, cached cage{label}"),
             measure(n, || spawn_in(&cage)),
         ));
+        rows.push((
+            format!("procage, cached cage, output{label}"),
+            measure(n, || {
+                cage.output(&mut command()).expect("output");
+            }),
+        ));
         // `Exec::Never`: on Linux every spawn installs the filter with a
         // listener and its supervisor answers the run's exec.
         let mut never = policy.clone();
@@ -228,9 +233,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             let t1 = true;
             if t1 {
-                let (p, proxy) = proxied(&policy);
-                let cage = Cage::with_options(&p, &options.clone().with_proxy(proxy))
-                    .expect("proxied cage");
+                let p = proxied(&policy);
+                let cage = Cage::with_options(&p, &options).expect("proxied cage");
                 rows.push((
                     format!("procage, with a proxy{label}"),
                     measure(n, || spawn_in(&cage)),
@@ -255,9 +259,7 @@ fn main() {
         rows.push((
             format!("procage, handoff audit, {TREE_FILES} files{label}"),
             measure(n / 3, || {
-                let mut child = audited
-                    .spawn(&mut command(), &Grants::new())
-                    .expect("spawn");
+                let mut child = audited.spawn(&mut command()).expect("spawn");
                 child.wait().expect("wait");
                 assert!(child.audit().expect("audit").handoff_complete);
             }),
@@ -267,7 +269,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         let cage = Cage::new(&policy).expect("cage");
-        let profile = cage.plan().profile.clone();
+        let profile = procage::macos::CageExt::plan(&cage).profile.clone();
         rows.push((
             "sandbox-exec -p (same profile)".into(),
             measure(n, || {
@@ -350,13 +352,13 @@ fn main() {
 #[cfg(all(feature = "proxy", target_os = "macos"))]
 fn first_connection(policy: &Policy, n: usize) -> Duration {
     use std::io::{Read, Write};
-    let (p, proxy) = proxied(policy);
-    let cage = Cage::with_options(&p, &CageOptions::default().with_proxy(proxy)).expect("cage");
+    let p = proxied(policy);
+    let cage = Cage::with_options(&p, &CageOptions::default()).expect("cage");
     let mut times: Vec<Duration> = (0..n + 10)
         .map(|_| {
             let mut sleeper = Command::new("/bin/sleep");
             sleeper.arg("5").stdin(Stdio::null());
-            let mut child = cage.spawn(&mut sleeper, &Grants::new()).expect("spawn");
+            let mut child = cage.spawn(&mut sleeper).expect("spawn");
             let addr = sleeper
                 .get_envs()
                 .find(|(k, _)| *k == "HTTPS_PROXY")
@@ -371,7 +373,7 @@ fn first_connection(policy: &Policy, n: usize) -> Duration {
             let mut reply = [0u8; 12];
             s.read_exact(&mut reply).expect("reply");
             let took = start.elapsed();
-            child.kill_all().expect("end the run");
+            child.kill().expect("end the run");
             took
         })
         .skip(10)

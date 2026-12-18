@@ -45,6 +45,8 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod base;
 #[doc(hidden)]
@@ -56,6 +58,7 @@ pub mod glob;
 pub mod linux;
 pub mod lower;
 pub mod name;
+pub mod net;
 pub mod path;
 pub mod policy;
 pub mod presets;
@@ -67,11 +70,12 @@ pub use glob::{Glob, GlobError};
 pub use linux::LinuxPlan;
 pub use lower::{
     CapabilityGap, Construct, Degradation, GapKind, Lift, LowerError, LowerOptions, Outcome,
-    PROGRAM_EXTENSION_CLASS, PROXY_HTTP_PARAM, PROXY_SOCKS_PARAM, PTY_EXTENSION_CLASS, Plan,
-    RUN_MARKER_PARAM, RUN_PREFIX_PARAM, Relax, Relaxation, Relaxed, SeatbeltPlan, Target,
-    TargetError, Tier, lift, lower,
+    PROGRAM_EXTENSION_CLASS, PROXY_HTTP_PARAM, PROXY_HTTP_PORT, PROXY_SOCKS_PARAM,
+    PROXY_SOCKS_PORT, PTY_EXTENSION_CLASS, Plan, RUN_MARKER_PARAM, RUN_PREFIX_PARAM, Relax,
+    Relaxation, Relaxed, SeatbeltPlan, Target, TargetError, Tier, lift, lower,
 };
 pub use name::{GrantName, NameError, Port, Tag};
+pub use net::{Allowlist, AllowlistError};
 pub use path::{AbsPath, PathError};
 pub use policy::{
     Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Grant, HardDenyClass, Ipc, Lifetime, Network,

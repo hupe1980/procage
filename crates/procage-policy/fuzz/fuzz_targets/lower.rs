@@ -41,7 +41,7 @@ fn build(data: &[u8]) -> (Policy, LowerOptions, Vec<Target>) {
                 p.net = match next().unwrap_or(0) % 5 {
                     0 => Network::None,
                     1 => Network::Loopback(Ports::List([port].into())),
-                    2 => Network::Proxy { http: Some(port), socks: None },
+                    2 => Network::Proxy(procage_policy::Allowlist::new(["example.com"]).unwrap()),
                     3 => Network::Ip,
                     _ => Network::All,
                 };

@@ -4,8 +4,8 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 
-use crate::host::canonical;
 use crate::{Host, Protocol, Reason, Refusal, Shared, shown};
+use procage_policy::net::canonical;
 
 const SUCCEEDED: u8 = 0;
 const NOT_ALLOWED: u8 = 2;

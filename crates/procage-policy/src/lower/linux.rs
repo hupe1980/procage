@@ -364,8 +364,11 @@ pub(super) fn lower(
         // listeners are the only endpoints; Landlock allows connecting to
         // their ports only (from ABI 4). T2 has no namespace, and port rules
         // alone are no boundary (TCP Fast Open, MPTCP).
-        Network::Proxy { http, socks } => {
-            let ports: Vec<Port> = http.iter().chain(socks.iter()).copied().collect();
+        Network::Proxy(_) => {
+            let ports: Vec<Port> = [super::PROXY_HTTP_PORT, super::PROXY_SOCKS_PORT]
+                .into_iter()
+                .filter_map(|p| Port::new(p).ok())
+                .collect();
             if t1 {
                 if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
                     let mut families = vec![AF_INET];
@@ -718,10 +721,7 @@ pub(super) fn lower(
     // `ipc.unix_sockets`, seccomp refuses Unix sockets, so the socket classes
     // hold without help; any other setting leaves Unix connects to the
     // backend.
-    let unix_off = matches!(
-        policy.net,
-        Network::None | Network::Proxy { .. } | Network::Ip
-    );
+    let unix_off = matches!(policy.net, Network::None | Network::Proxy(_) | Network::Ip);
     let unix_reachable = !unix_off || !policy.ipc.unix_sockets.is_empty();
     for &class in HardDenyClass::ALL {
         if policy.waive.contains(&class) {

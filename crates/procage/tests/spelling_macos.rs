@@ -7,7 +7,7 @@
 //! spelling of a rule enforces. On a case-sensitive volume a deny also
 //! covers the case variants (it only denies more), but an allow would allow
 //! other files, so allow rules and grants there are refused with
-//! [`SpawnError::CaseSensitive`]. Linux case-folding directories are not
+//! [`CageError::CaseSensitive`]. Linux case-folding directories are not
 //! covered by a lane.
 
 #![cfg(target_os = "macos")]
@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use procage::macos::{Cage, Grants, SpawnError};
 use procage::policy::{AbsPath, Access, Base, FsRule, FsTarget, Grant, GrantName, Policy};
+use procage::{Cage, CageError, SpawnArgs, SpawnError};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -57,17 +57,17 @@ fn base() -> Policy {
 }
 
 /// Whether `script` succeeds under `/bin/sh` in a child caged by `cage`.
-fn runs(cage: &Cage, script: &str, grants: &Grants) -> bool {
+fn runs(cage: &Cage, script: &str, grants: &SpawnArgs) -> bool {
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", script])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cage
-        .spawn(&mut cmd, grants)
+        .spawn_with(&mut cmd, grants)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     let mut err = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+    std::io::Read::read_to_string(&mut child.take_stderr().unwrap(), &mut err).unwrap();
     let ok = child.wait().unwrap().success();
     if std::env::var_os("PROCAGE_SPELLING_DEBUG").is_some() {
         eprintln!("{script}: {ok} {err}");
@@ -102,7 +102,7 @@ fn every_spelling_enforces_on_the_default_volume() {
     p.fs.push(literal(Access::Hide, dir.join("SECRET")));
     p.fs.push(literal(Access::Hide, dir.join(nfc())));
     let cage = Cage::new(&p).unwrap();
-    let none = Grants::new();
+    let none = SpawnArgs::new();
     assert!(
         runs(&cage, &format!("cat '{}'", show(&dir.join("other"))), &none),
         "control"
@@ -221,7 +221,7 @@ fn a_case_sensitive_volume_refuses_allows_and_keeps_denies() {
     std::fs::write(cs.join("A"), "A").unwrap();
     std::fs::write(cs.join("b"), "b").unwrap();
     let refused = |p: &Policy| match Cage::new(p) {
-        Err(SpawnError::CaseSensitive { path }) => path,
+        Err(CageError::CaseSensitive { path }) => path.display().to_string(),
         other => panic!("not refused as case-sensitive: {:?}", other.map(|_| ())),
     };
 
@@ -250,9 +250,10 @@ fn a_case_sensitive_volume_refuses_allows_and_keeps_denies() {
     });
     let cage = Cage::new(&p).unwrap();
     let mut cmd = Command::new("/usr/bin/true");
-    match cage.spawn(&mut cmd, &Grants::new().bind("out", cs.join("a"))) {
-        Err(SpawnError::CaseSensitive { path }) => {
-            assert_eq!(path, cs.join("a").display().to_string());
+    match cage.spawn_with(&mut cmd, &SpawnArgs::new().grant("out", cs.join("a"))) {
+        Err(SpawnError::Grant(procage::GrantError::CaseSensitive { name, path })) => {
+            assert_eq!(name, "out");
+            assert_eq!(path, cs.join("a"));
         }
         other => panic!("grant not refused: {:?}", other.map(|_| ())),
     }
@@ -262,7 +263,7 @@ fn a_case_sensitive_volume_refuses_allows_and_keeps_denies() {
     p.fs.push(rule(Access::Read, &d));
     p.fs.push(literal(Access::Hide, cs.join("a")));
     let cage = Cage::new(&p).unwrap();
-    let none = Grants::new();
+    let none = SpawnArgs::new();
     assert!(
         runs(&cage, &format!("cat '{}'", cs.join("b").display()), &none),
         "control"

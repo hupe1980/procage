@@ -39,6 +39,7 @@ fn quoting_round_trips_or_refuses() {
                 assert!(byte < 0x20 || byte == 0x7f);
                 assert_eq!(input[at], byte);
             }
+            Err(other) => panic!("unknown error {other:?}"),
         }
     }
     assert!(

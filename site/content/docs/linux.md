@@ -16,7 +16,7 @@ Linux has no single sandbox call. procage combines kernel features into a **tier
 | **T2** | Landlock and seccomp only | Landlock ABI 1+ | A Docker container with default settings; hosts that restrict user namespaces (for example Ubuntu's AppArmor restriction) |
 | none | | | Preparing a cage fails with `Unsupported`; procage never runs a child unsandboxed |
 
-`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport Landlock) and whether a user namespace with mounts works, tried in a throwaway child with the same calls the T1 child makes. `Cage::with_options` picks the strongest tier unless `CageOptions::with_tier` asks for one; asking for T1 where it is unavailable is `Unsupported`. Ending a run signals the child, its descendants and its session through process file descriptors, each checked against the start time listed in `/proc`, so a pid reused meanwhile by another process is never signalled; where the seccomp profile refuses them, `probe().pidfd_errno` says so and processes are signalled by pid.
+`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport Landlock) and whether a user namespace with mounts works, tried in a throwaway child with the same calls the T1 child makes. `Cage::with_options` picks the strongest tier unless `CageOptionsExt::with_tier` (`procage::linux`) asks for one; asking for T1 where it is unavailable is `Unsupported`. Ending a run signals the child, its descendants and its session through process file descriptors, each checked against the start time listed in `/proc`, so a pid reused meanwhile by another process is never signalled; where the seccomp profile refuses them, `probe().pidfd_errno` says so and processes are signalled by pid.
 
 ## Spawning
 
@@ -53,11 +53,12 @@ RHEL 9.6 has ABI 5 through backports. procage uses Landlock rights up to ABI 11 
 
 ### Testing against older kernels
 
-`CageOptions::with_landlock_abi` lowers and enforces a policy as on an older kernel: to see which gaps your users' kernels give, or to give every host of a fleet the same plan. A cap above the kernel's ABI has no effect.
+`CageOptionsExt::with_landlock_abi` (`use procage::linux::CageOptionsExt`) lowers and enforces a policy as on an older kernel: to see which gaps your users' kernels give, or to give every host of a fleet the same plan. A cap above the kernel's ABI has no effect.
 
 ```rust
-use procage::linux::{Cage, CageOptions};
+use procage::linux::{CageExt, CageOptionsExt};
 use procage::policy::Policy;
+use procage::{Cage, CageOptions};
 
 // What does this policy get on Debian 12 (Linux 6.1, ABI 2)?
 let cage = Cage::with_options(&Policy::default(), &CageOptions::default().with_landlock_abi(2))?;
@@ -78,7 +79,7 @@ A policy that reads `/` reaches the paths of the `secrets`, `trust-handoff` and 
 
 Each of these is an approximation accepted with `LowerOptions::accept_spawn_snapshot()`. Without a PID namespace, a rule or grant that reaches `/proc` beyond `/proc/self` and `/proc/thread-self` (on `/` or `/proc`, through a symbolic link to them, or a grant bound to such a path) exposes other processes' arguments, though not their environment (R-25): the approximation `proc-other-processes`, accepted only by name (`LowerOptions::allow(Construct::ProcOtherProcesses)`).
 
-Looking for class paths under writable trees walks them; a tree with more entries than `CageOptions::walk_limit` (200,000 by default) fails the spawn with `SpawnError::Walk` rather than going unchecked.
+Looking for class paths under writable trees walks them; a tree with more entries than the walk limit (`CageOptions::with_walk_limit`, 200,000 by default) fails the spawn with `SpawnError::Walk` rather than going unchecked.
 
 ## Unix sockets
 
@@ -110,10 +111,10 @@ The tests (`tests/spawn_linux.rs`, `tests/escape_linux.rs`) run in containers on
 | `CageOptions` | Purpose |
 |---|---|
 | `with_lower(LowerOptions)` | Lowering options: accepted approximations, rule limit |
-| `with_tier(Tier)` | Ask for T1 or T2 instead of the strongest available |
-| `with_landlock_abi(u8)` | Behave as on an older kernel |
-| `with_home(path)` | One more home directory for the data-driven classes |
-| `with_runtime_dir(path)` | One more runtime directory for the socket classes |
+| `with_tier(Tier)` | Ask for T1 or T2 instead of the strongest available (`procage::linux::CageOptionsExt`) |
+| `with_landlock_abi(u8)` | Behave as on an older kernel (`procage::linux::CageOptionsExt`) |
+| `with_home(path)` | One more home directory for the data-driven classes (`procage::linux::CageOptionsExt`) |
+| `with_runtime_dir(path)` | One more runtime directory for the socket classes (`procage::linux::CageOptionsExt`) |
 | `with_walk_limit(usize)` | Entries one spawn may visit looking for class paths under writable trees |
 | `with_violations()` | [Violation reports](@/docs/violations.md) |
 | `with_link_audit(LinkAudit)`, `with_link_exemption(path)`, `with_handoff_audit()` | [Audits](@/docs/audits.md) |

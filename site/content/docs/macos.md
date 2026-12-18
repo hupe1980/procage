@@ -12,9 +12,9 @@ macOS confines processes with **Seatbelt**, the kernel sandbox behind the App Sa
 
 ## Preparing a cage
 
-`procage::macos::Cage::new` (or `with_options`):
+`Cage::new` (or `with_options`) on macOS:
 
-1. refuses with `SpawnError::AlreadySandboxed` if the caller is itself sandboxed (a second profile would fail or be ignored);
+1. refuses with `CageError::AlreadySandboxed` if the caller is itself sandboxed (a second profile would fail or be ignored);
 2. resolves every policy path to the spelling the kernel matches (`/tmp/x` becomes `/private/tmp/x`, firmlinks and symbolic links are followed) and records each rewrite (`Cage::rewrites()`);
 3. lowers the policy to a Seatbelt profile (`Cage::plan()`);
 4. compiles the profile once, in process, and caches the bytecode.
@@ -25,9 +25,9 @@ Seatbelt matches every path case- and Unicode-normalization-insensitively, on ev
 
 - on the default (case-insensitive) volume, a deny or an allow spelled in another case, or composed where the disk has the name decomposed (and the reverse), covers the file;
 - a rule through nested symbolic links, a rule for a name created later in another case, and a rule spelled with the data-volume firmlink cover the file;
-- on a case-sensitive volume, a deny also covers the name's case variants, and an allow rule, an allowed Unix socket, a Seatbelt-layer allow or a grant is refused with `SpawnError::CaseSensitive`, since Seatbelt would allow the variants too, which are other files there. The volume is the one of the path's longest existing prefix (`pathconf(_PC_CASE_SENSITIVE)`).
+- on a case-sensitive volume, a deny also covers the name's case variants, and an allow rule, an allowed Unix socket, a Seatbelt-layer allow or a grant is refused with `CageError::CaseSensitive` (a grant bound there at a spawn: `GrantError::CaseSensitive`), since Seatbelt would allow the variants too, which are other files there. The volume is the one of the path's longest existing prefix (`pathconf(_PC_CASE_SENSITIVE)`).
 
-libsandbox aborts its caller on very large profiles, so a profile with more rules than `CageOptions::compile_limit` (2,000 by default) is refused with `SpawnError::LimitExceeded`; a profile libsandbox rejects is `SpawnError::Compile`.
+libsandbox aborts its caller on very large profiles, so a profile with more rules than the compile limit (2,000 by default; `CageOptionsExt::with_compile_limit` in `procage::macos`) is refused with `CageError::LimitExceeded`; a profile libsandbox rejects is `CageError::Compile`.
 
 ## Spawning
 
@@ -68,6 +68,9 @@ Seatbelt cannot filter `setsid`, so a descendant can leave the child's session a
 |---|---|
 | `procage::macos::is_sandboxed()` | Whether the calling process is sandboxed |
 | `procage::macos::probe()` | Checks the in-child apply method on this release |
-| `Cage::plan()` | The lowered `SeatbeltPlan`: profile text, parameters, grant slots |
-| `Cage::rewrites()` | Policy paths rewritten to the kernel's spelling |
-| `Cage::compiled()` | Whether preparing compiled the profile or found it cached |
+| `CageExt::plan()` | The lowered `SeatbeltPlan`: profile text, parameters, grant slots |
+| `CageExt::rewrites()` | Policy paths rewritten to the kernel's spelling |
+| `CageExt::compiled()` | Whether preparing compiled the profile or found it cached |
+| `CageOptionsExt::with_compile_limit(rules)` | The in-process compile limit |
+
+`CageExt` and `CageOptionsExt` are in `procage::macos`: `use procage::macos::{CageExt, CageOptionsExt};`.

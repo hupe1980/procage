@@ -11,7 +11,7 @@ default:
     @just --list --unsorted
 
 # Every local quality gate, in order; stops at the first failure.
-ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows versions
+ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
 ci-all: ci kf-linux kf-linux-t1 linux linux-t1 linux-no-pidfd
@@ -120,19 +120,65 @@ no-std:
     cargo build -p procage-policy --target thumbv7em-none-eabihf
     cargo build -p procage-policy --target thumbv7em-none-eabihf --features serde
 
-# Without features, procage depends on no async runtime and no proxy.
+# By default procage has the proxy and no async runtime; without default
+# features, neither. Each combination builds.
 features:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "==> gate: features"
-    if cargo tree -p procage -e normal --target all --prefix none | grep -E '^(tokio|mio|futures[a-z-]*|procage-proxy) '; then
-        echo "the default build depends on an optional crate" >&2; exit 1
+    if cargo tree -p procage -e normal --target all --prefix none | grep -E '^(tokio|mio|futures[a-z-]*) '; then
+        echo "the default build depends on an async crate" >&2; exit 1
+    fi
+    cargo tree -p procage -e normal --target all --prefix none | grep -q '^procage-proxy '
+    if cargo tree -p procage -e normal --target all --prefix none --no-default-features | grep -E '^(tokio|mio|futures[a-z-]*|procage-proxy) '; then
+        echo "the build without default features depends on an optional crate" >&2; exit 1
     fi
     cargo tree -p procage -e normal --target all --prefix none --features tokio | grep -q '^tokio '
+    for features in "" "--no-default-features" "--no-default-features --features tokio" "--features tokio"; do
+        cargo check -q -p procage $features
+        cargo check -q -p procage $features --target aarch64-unknown-linux-gnu
+    done
+    # Without the proxy feature a proxy policy builds no cage.
+    cargo test -q --locked -p procage --no-default-features --test portable
 
+# Before 1.0 a minor release may break (0.x). cargo-semver-checks names
+# that bump (0.8 to 0.9) `major`; the check still lists what changed
+# against the published version.
 semver:
     @echo "==> gate: semver"
-    cargo semver-checks -p procage
+    cargo semver-checks -p procage --release-type major
+
+# The README's quick start is the `quickstart` example's, verbatim.
+readme:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> gate: readme"
+    example=$(sed -n '/quick start: begin/,/quick start: end/p' crates/procage/examples/quickstart.rs | sed '1d;$d' | sed 's/^    //')
+    readme=$(sed -n '/<!-- quick start: begin -->/,/<!-- quick start: end -->/p' README.md | sed '1,2d;$d' | sed '$d')
+    if [[ "$example" != "$readme" ]]; then
+        diff <(echo "$example") <(echo "$readme") >&2 || true
+        echo "the README's quick start differs from examples/quickstart.rs" >&2; exit 1
+    fi
+
+# The examples run (macOS; on Linux the presets' trust-handoff class is an
+# approximation the caller accepts by name): the quick start in the crate's
+# directory, the agent's tool call, the async stream and one scripted MCP
+# exchange (`proxy_fetch` needs the network: `cargo run --example proxy_fetch`).
+examples:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> gate: examples"
+    cd crates/procage
+    out=$(cargo run -q --example quickstart); grep -qx 'Cargo.toml' <<< "$out"
+    # A plain path is granted, the hard-deny path stays denied (never waived).
+    out=$(cargo run -q --example agent_tool)
+    grep -qx 'wrote: hello' <<< "$out"; grep -qx '.envrc written: false' <<< "$out"
+    out=$(cargo run -q --features tokio --example tokio_stream); grep -qx 'caged' <<< "$out"
+    out=$(printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"command":["ls"]}}}' \
+        | cargo run -q --example mcp_server)
+    grep -q 'Cargo.toml' <<< "$out"
 
 # The published tree never cites the local planning directories.
 planning-paths:
@@ -255,7 +301,7 @@ linux tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test native --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid, as in 0.8.0.
@@ -315,4 +361,4 @@ linux-t1 tier="T1":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test native --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'

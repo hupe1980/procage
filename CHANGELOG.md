@@ -39,6 +39,48 @@ All notable changes to procage are listed here. The format follows
 
 ### Added
 
+- **The API that 1.0 freezes** (one API on every OS; see Changed and
+  Removed for every replacement):
+  - `Cage`, `Child`, `CageOptions`, `SpawnArgs`, `CageError`,
+    `SpawnError`, `Unsupported`, `GrantError`, `Step`, `end_session` and
+    `TMPDIR_GRANT` at the crate root; `AsyncChild` too (feature `tokio`).
+  - `Cage::output` runs a command to completion: `Output` holds the exit
+    status, standard output and error, the violations and the receipt
+    (`timed_out`, `truncated`). `Child::output`, `Child::output_timeout`
+    (a run past its deadline is ended), `CageOptions::with_output_limit`
+    (default 64 MiB per stream; the rest is read and dropped).
+  - `Child::wait_timeout`, woken by the kernel (kqueue on macOS, a pidfd
+    on Linux); `Child::{id, wait, try_wait, take_stdin, take_stdout,
+    take_stderr, as_std}`.
+  - `Policy::workdir`: where a command that names no directory starts. The
+    workspace presets set it to the workspace. A `workdir` the policy does
+    not let the run read fails the cage (`PolicyError::Workdir`); one that
+    is missing at spawn fails the spawn before the fork
+    (`SpawnError::Workdir`).
+  - `CageError::hint` and `SpawnError::hint`: the remedy, with any that
+    lifts a protection marked and listed last; `{:#}` prints the message,
+    one line per gap, error or finding, and the hint.
+  - `ViolationKind` (`Read`, `Write`, `Exec`, `Connect`, `Signal`,
+    `Other`) and `Violation::kind`: the same on every OS. `suggest` decides
+    by kind.
+  - `CageError::ProxyFeature`, `SpawnError::Workdir`, `SpawnError::Gaps`
+    (capability gaps met at a spawn, Linux), `GrantError::CaseSensitive`
+    (macOS).
+  - `procage::macos::{CageExt, CageOptionsExt}` and
+    `procage::linux::{CageExt, CageOptionsExt}`: what only one OS has.
+  - `procage_policy::net` (`Allowlist`, `AllowlistError`, `Host`,
+    `HostError`, `is_public`; no_std), with `Allowlist` and
+    `AllowlistError` at the crate root; `FsRule::tree`, `FsRule::file`;
+    `AbsPath: TryFrom<&Path>` and `TryFrom<PathBuf>` (feature `std`, which
+    procage enables); `PROXY_HTTP_PORT` and `PROXY_SOCKS_PORT`.
+  - Policy format version 2: `net.proxy` is the allowlist, `workdir` is
+    written when set, and an optional top-level `"$schema"` string is
+    accepted and ignored (never written).
+  - Examples, built and run in CI: `quickstart` (the README's quick start,
+    checked verbatim), `agent_tool`, `proxy_fetch`, `tokio_stream`,
+    `mcp_server`.
+  - Python and Node.js: violations carry `kind`, errors carry `hint`, and
+    `Policy.workspace` reads the policy's `workdir`.
 - `Base::V4` (JSON `"v4"`): V3, with the benign probes developer tools
   make on macOS 27.2 also denied quietly: `system-info` of the type
   `vfs.disk-space` only (the free-space query), reads of Apple's private
@@ -53,7 +95,7 @@ All notable changes to procage are listed here. The format follows
 - `sbpl::Filter::InfoType` (`(info-type "…")`).
 - `linux::Probe::pidfd_errno`.
 - Benchmarks: a proxied case and the proxy's first-connection latency;
-  every case now ends its run with `kill_all`.
+  every case now ends its run with `Child::kill`.
 - The handoff audit finds git directories by layout, whatever their name
   (a `HEAD` file beside `objects` and `refs`, or beside `commondir`), and
   lists the ones a run created, the changed `config`, `config.worktree`,
@@ -64,11 +106,66 @@ All notable changes to procage are listed here. The format follows
 
 ### Changed
 
+- **Breaking (a hard cut: no aliases, no shims):**
+  - `procage::native::{Cage, Child, CageOptions, …}` and the same names
+    in `procage::macos` and `procage::linux` → the crate root
+    (`procage::{Cage, Child, CageOptions, …}`).
+  - `cage.spawn(&mut cmd, &Grants::new())` → `cage.spawn(&mut cmd)`;
+    `Grants::new().bind(name, path)` → `SpawnArgs::new().grant(name,
+    path)`; `cage.spawn_with_fds(&mut cmd, &grants, &[fd])` →
+    `cage.spawn_with(&mut cmd, &SpawnArgs::new().grant(..).fd(fd))`; the
+    same for `exec`, `exec_session` and `spawn_async` (`spawn_async_with`).
+  - `Cage::new`, `Cage::with_options`, `Cage::fit` and `explain` return
+    `CageError` (was `SpawnError`); spawning returns `SpawnError`.
+    `SpawnError::Lower(LowerError::Gaps(..))` at a spawn →
+    `SpawnError::Gaps(..)`; from building a cage →
+    `CageError::Lower(..)`. `SpawnError::Path::path`,
+    `CaseSensitive::path` are `PathBuf` (were `String`).
+  - `Cage::explain(op, path, &grants)` → `Cage::explain(op, path)` and
+    `Cage::explain_with(op, path, &args)`.
+  - `child.kill_all()` → `child.kill()` (ends the whole run);
+    `AsyncChild::kill_all` → `AsyncChild::kill`.
+  - `Child` and `AsyncChild` no longer dereference to the std or tokio
+    child: `child.wait()` and `try_wait()` are their own methods,
+    `child.stdout.take()` → `child.take_stdout()` (also `stdin`, `stderr`),
+    `child.wait_with_output()` → `child.output()`, the std child's fields
+    through `child.as_std()`, `child.id()`.
+  - `Network::Proxy { http, socks }` plus `CageOptions::with_proxy(Proxy::new(allow))`
+    → `Network::Proxy(allow)`; each run gets both protocols. A proxy of
+    your own → `Network::Loopback(ports)` and the proxy variables on the
+    command. `CageOptions::with_proxy_limits` and `with_proxy_resolver`
+    set what `Proxy::with_limits` and `with_resolver` did.
+  - The `proxy` feature is on by default (`default-features = false`
+    leaves it out; a `Network::Proxy` policy then fails with
+    `CageError::ProxyFeature`).
+  - `CageOptions` is one type with private fields: set it with its
+    `with_…` methods. `options.with_tier(t)`, `with_home`,
+    `with_runtime_dir`, `with_landlock_abi` → the same after `use
+    procage::linux::CageOptionsExt;`; `with_compile_limit` → `use
+    procage::macos::CageOptionsExt;`. `cage.plan()`, `rewrites()`,
+    `compiled()`, `tier()`, `landlock_abi()` → `use
+    procage::macos::CageExt;` (or `linux::CageExt`).
+  - `procage::macos::probe()` and `is_sandboxed()` fail with
+    `Unsupported` (was `SpawnError`).
+  - Policy JSON: `"version": 2` only. A version-1 document is refused with
+    an error naming version 2 (`net.proxy` holds the allowlist).
+  - Errors: `{}` is one line; remedies moved from the message to
+    `hint()` (shown by `{:#}`). `LowerError` lists gaps on one line with
+    `{}`, one per line with `{:#}`.
+  - `#[non_exhaustive]` on the enums a later release may extend (the
+    errors, `FsTarget`, `Exec`, `Signals`, `Lifetime`, `EnvPolicy`, `Tty`,
+    `Tier`, `Target`, `Plan`, `Outcome`, `GapKind`, the explain and diff
+    types, the Seatbelt and Linux plan types, `procage_proxy::Protocol`,
+    `ApplyMethod`); closed and documented as such: `Access`, `Ports`,
+    `Host`, `seatbelt::Effect`, `explain::Direction`.
+  - `procage_proxy::{Allowlist, AllowlistError, Host, HostError,
+    is_public}` are re-exported from `procage_policy::net` (one parser; a
+    differential test of ten million inputs found no difference).
 - The docs, examples and bindings recommend base V4 and presets v4.
 - CI also runs weekly, so a new runner image is tested without a commit;
   the macOS escape suite with violation reporting runs on base V4 (it ran
   on V3).
-- macOS, `CageOptions::with_proxy`: the listeners belong to the cage, one
+- macOS, a cage's proxy: the listeners belong to the cage, one
   set per run running at once, each compiled once; a proxied spawn no
   longer compiles a profile (measured: from about 10 ms to the cached
   cost). Connections queued on a set when a run ends are closed unserved.
@@ -83,6 +180,24 @@ All notable changes to procage are listed here. The format follows
   link counts in batches (`getattrlistbulk`); it finds exactly what the
   entry-by-entry walk finds, and still runs in full before every spawn.
 - `presets::git_dir` is replaced by `presets::git_entries`.
+
+### Removed
+
+- `procage::native` → the crate root.
+- `Grants` → `SpawnArgs`.
+- `Cage::spawn_with_fds`, `exec_with_fds`, `exec_session_with_fds`,
+  `spawn_async_with_fds` → `spawn_with`, `exec`, `exec_session`,
+  `spawn_async_with` with `SpawnArgs::fd`.
+- `CageOptions::with_proxy` → `Network::Proxy(allowlist)` in the policy.
+- The public fields of `CageOptions` → its `with_…` methods.
+- `Deref`/`DerefMut` of `Child` and `AsyncChild` → their own methods and
+  `as_std`.
+- `kill_all` → `kill`.
+- `SpawnError::Lower`, `SpawnError::Explain`, `SpawnError::CaseSensitive`,
+  `SpawnError::LimitExceeded` → `CageError::{Lower, Explain,
+  CaseSensitive, LimitExceeded}` (spawn-time gaps: `SpawnError::Gaps`).
+- `PolicyError::EmptyProxy` (an allowlist is never empty).
+- Reading policy format version 1.
 
 ### Fixed
 

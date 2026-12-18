@@ -1,14 +1,14 @@
-//! The portable surface: this file uses only `procage::native` and the
-//! subset both backends share, and builds and runs on macOS and Linux
-//! without `cfg` in the test bodies.
+//! The portable surface: this file uses only the crate root, which is the
+//! same on every OS, and builds and runs on macOS and Linux without `cfg`
+//! in the test bodies.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use procage::native::{Cage, CageOptions, Child, Grants};
 use procage::policy::{Access, Base, Grant, GrantName, LowerOptions, Policy, Tty};
+use procage::{Cage, CageError, CageOptions, Child, SpawnArgs, SpawnError};
 
 fn policy() -> Policy {
     let mut p = Policy::default();
@@ -33,7 +33,7 @@ fn data_dir() -> std::path::PathBuf {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::fs::canonicalize(std::env::temp_dir())
         .unwrap()
-        .join(format!("procage-native-{}-{n}", std::process::id()));
+        .join(format!("procage-portable-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("f"), "granted").unwrap();
     dir
@@ -71,26 +71,23 @@ fn a_granted_file_is_read_through_the_common_subset() {
     let mut cmd = quiet("/bin/cat", dir.join("f").to_str().unwrap());
     cmd.stdout(Stdio::piped());
     let child = cage
-        .spawn_with_fds(&mut cmd, &Grants::new().bind("data", &dir), &[])
+        .spawn_with(&mut cmd, &SpawnArgs::new().grant("data", &dir))
         .unwrap();
     assert!(child.dropped_env().is_empty());
     assert!(child.tmpdir().is_none());
-    let out = child.detach().wait_with_output().unwrap();
+    let out = child.output().unwrap();
+    assert!(out.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), "granted");
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn kill_all_and_detach_have_the_same_meaning() {
+fn kill_and_detach_have_the_same_meaning() {
     let cage = cage(&policy());
-    let mut child = cage
-        .spawn(&mut quiet("/bin/sleep", "30"), &Grants::new())
-        .unwrap();
-    child.kill_all().unwrap();
+    let mut child = cage.spawn(&mut quiet("/bin/sleep", "30")).unwrap();
+    child.kill().unwrap();
     assert!(gone_within(&mut child, Duration::from_secs(2)));
-    let child = cage
-        .spawn(&mut quiet("/bin/sleep", "30"), &Grants::new())
-        .unwrap();
+    let child = cage.spawn(&mut quiet("/bin/sleep", "30")).unwrap();
     let mut detached = child.detach();
     assert!(alive(detached.id()));
     detached.kill().unwrap();
@@ -103,8 +100,32 @@ fn errors_explain_themselves() {
     p.tty = Tty::NewPty;
     let cage = Cage::new(&p).unwrap();
     // No handle would hold the terminal: refused before the process changes.
-    let err = cage.exec(&mut Command::new("/bin/true"), &Grants::new());
+    let err = cage.exec(&mut Command::new("/bin/true"), &SpawnArgs::new());
     assert!(err.to_string().contains("Tty::NewPty"), "{err}");
+    // An undeclared grant: one line plain, the remedy with `{:#}`.
+    let err = cage
+        .spawn_with(
+            &mut quiet("/bin/echo", "x"),
+            &SpawnArgs::new().grant("nope", "/"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SpawnError::Grant(_)), "{err:?}");
+    let plain = err.to_string();
+    assert!(!plain.contains('\n'), "{plain}");
+    let hint = err.hint().expect("a remedy");
+    assert_eq!(format!("{err:#}"), format!("{plain}\nhint: {hint}"));
+}
+
+/// A policy that contradicts itself is a cage error with every item.
+#[test]
+fn a_contradiction_is_a_cage_error() {
+    use procage::policy::{AbsPath, Exec, FsRule};
+    let mut p = policy();
+    p.process.exec = Exec::Never;
+    p.fs.push(FsRule::tree(Access::Exec, AbsPath::new("/usr").unwrap()));
+    let err = Cage::new(&p).unwrap_err();
+    assert!(matches!(err, CageError::Lower(_)), "{err:?}");
+    assert!(err.hint().is_some(), "{err}");
 }
 
 /// Fitting is part of the subset: a policy every host enforces relaxes
@@ -119,9 +140,9 @@ fn fitting_has_the_same_shape() {
         Cage::fit(&policy(), &options, &relax).unwrap_or_else(|e| panic!("{e}"));
     assert!(relaxed.is_empty(), "{relaxed:?}");
     let mut c = cage
-        .spawn(
+        .spawn_with(
             &mut quiet("/bin/echo", "ok"),
-            &Grants::new().bind("data", data_dir()),
+            &SpawnArgs::new().grant("data", data_dir()),
         )
         .unwrap();
     assert!(c.wait().unwrap().success());
@@ -137,9 +158,9 @@ fn violation_records_have_the_same_shape() {
         .with_violations();
     let cage = Cage::with_options(&policy(), &options).unwrap_or_else(|e| panic!("{e}"));
     let mut child = cage
-        .spawn(
+        .spawn_with(
             &mut quiet("/bin/echo", "ok"),
-            &Grants::new().bind("data", data_dir()),
+            &SpawnArgs::new().grant("data", data_dir()),
         )
         .unwrap();
     assert!(child.wait().unwrap().success());
@@ -154,5 +175,41 @@ fn violation_records_have_the_same_shape() {
     );
     for v in &record {
         assert!(!v.operation.is_empty());
+        assert!(!v.kind.as_str().is_empty());
     }
+}
+
+/// Without the `proxy` feature a policy that needs the run's proxy builds no
+/// cage, and the error names the feature.
+#[cfg(not(feature = "proxy"))]
+#[test]
+fn a_proxy_policy_needs_the_proxy_feature() {
+    let mut p = policy();
+    p.net =
+        procage::policy::Network::Proxy(procage::policy::Allowlist::new(["example.com"]).unwrap());
+    let err = Cage::new(&p).unwrap_err();
+    assert!(matches!(err, CageError::ProxyFeature), "{err:?}");
+    assert!(err.hint().is_some_and(|h| h.contains("proxy")), "{err:#}");
+}
+
+/// A workdir the policy does not grant builds no cage, and the error names
+/// the directory.
+#[test]
+fn an_ungranted_workdir_builds_no_cage() {
+    let mut p = policy();
+    let dir = procage::policy::AbsPath::new("/procage-no-such-workdir").unwrap();
+    p.workdir = Some(dir.clone());
+    let err = Cage::new(&p).unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            CageError::Lower(procage::policy::LowerError::Invalid(errors))
+                if errors.contains(&procage::policy::PolicyError::Workdir { path: dir.clone() })
+        ),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string().contains("/procage-no-such-workdir"),
+        "{err}"
+    );
 }

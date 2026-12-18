@@ -467,12 +467,57 @@ impl Proc {
                     return Err(io::Error::other("pid out of range"));
                 };
                 // ECHILD: reaped meanwhile; `try_wait` gives its status.
-                match crate::native::wait_exit(pid) {
+                match crate::backend::wait_exit(pid) {
                     Ok(()) => {}
                     Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {}
                     Err(e) => return Err(e),
                 }
             },
         }
+    }
+}
+
+/// `path` as a std path.
+pub(crate) fn path_of(path: &procage_policy::AbsPath) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(path.as_bytes()))
+}
+
+/// Starts `command` in `workdir` (the policy's) when it names no directory
+/// of its own. Set before the program is looked up, so a relative program
+/// is found where it runs; std changes the directory in the child before
+/// the cage's sequence runs.
+pub(crate) fn start_in(
+    command: &mut Command,
+    workdir: Option<&std::path::Path>,
+) -> Result<(), crate::SpawnError> {
+    let Some(dir) = workdir else {
+        return Ok(());
+    };
+    if command.get_current_dir().is_some() {
+        return Ok(());
+    }
+    match std::fs::metadata(dir) {
+        Ok(meta) if meta.is_dir() => {
+            command.current_dir(dir);
+            Ok(())
+        }
+        Ok(_) => Err(crate::SpawnError::Workdir {
+            path: dir.to_path_buf(),
+            error: io::Error::from_raw_os_error(libc::ENOTDIR),
+        }),
+        Err(error) => Err(crate::SpawnError::Workdir {
+            path: dir.to_path_buf(),
+            error,
+        }),
+    }
+}
+
+/// Without the `proxy` feature a `Network::Proxy` policy has no proxy.
+#[cfg(not(feature = "proxy"))]
+pub(crate) fn no_proxy(policy: &procage_policy::Policy) -> Result<(), crate::CageError> {
+    match policy.net {
+        procage_policy::Network::Proxy(_) => Err(crate::CageError::ProxyFeature),
+        _ => Ok(()),
     }
 }

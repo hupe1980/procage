@@ -264,7 +264,7 @@ pub(crate) fn decide(
                     GapKind::Approximation,
                     p.display().to_string(),
                 )),
-                Tier::T2 => out.gaps.push(gap(
+                _ => out.gaps.push(gap(
                     f.construct,
                     GapKind::Unsupported,
                     p.display().to_string(),

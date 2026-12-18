@@ -13,18 +13,18 @@ use procage_policy::linux::{AccessFs, Mount, RuleTarget};
 
 use super::classes::Cover;
 use super::sys::{self, ChildMount};
-use super::{SpawnError, Step, Unsupported};
+use crate::{SpawnError, Step, Unsupported};
 
 fn c_path(path: &Path) -> Result<CString, SpawnError> {
     CString::new(path.as_os_str().as_bytes()).map_err(|_| SpawnError::Path {
-        path: path.to_string_lossy().into_owned(),
+        path: path.to_path_buf(),
         error: io::Error::from_raw_os_error(libc::EINVAL),
     })
 }
 
 fn path_error(path: &Path, errno: i32) -> SpawnError {
     SpawnError::Path {
-        path: path.to_string_lossy().into_owned(),
+        path: path.to_path_buf(),
         error: io::Error::from_raw_os_error(errno),
     }
 }
@@ -45,6 +45,9 @@ fn rule_path(
         // The lowering reports glob rules as gaps on Linux.
         RuleTarget::ExpandGlob(_) => Err(SpawnError::Unsupported(Unsupported::Setting {
             setting: "glob rules on Linux",
+        })),
+        _ => Err(SpawnError::Unsupported(Unsupported::Setting {
+            setting: "a rule target this backend does not know",
         })),
     }
 }
@@ -142,7 +145,7 @@ pub(super) fn ruleset(
             // The lowering refuses write rules around a hidden path; a grant
             // is bound only now.
             return Err(match &rule.target {
-                RuleTarget::Grant(name) => SpawnError::Grant(super::GrantError::Covers {
+                RuleTarget::Grant(name) => SpawnError::Grant(crate::GrantError::Covers {
                     name: name.as_str().to_owned(),
                     hidden: around[0].clone(),
                 }),
@@ -443,6 +446,11 @@ pub(super) fn mounts(
                 };
                 (p, m)
             }
+            _ => {
+                return Err(SpawnError::Unsupported(Unsupported::Setting {
+                    setting: "a mount this backend does not know",
+                }));
+            }
         };
         out.push((depth(&p.path), mount));
     }
@@ -542,9 +550,30 @@ pub(super) fn id_map(id: u32) -> Vec<u8> {
 /// Turns a spawn error carrying a step code into [`SpawnError::Apply`].
 pub(super) fn decode(error: io::Error) -> SpawnError {
     if let Some((step, errno)) = error.raw_os_error().and_then(sys::decode_step)
-        && let Some(step) = Step::from_code(step)
+        && let Some(step) = step_of(step)
     {
         return SpawnError::Apply { step, errno };
     }
     SpawnError::Io(error)
+}
+
+/// The step a child's failure code names.
+fn step_of(code: u32) -> Option<Step> {
+    use sys::steps::*;
+    Some(match code {
+        SESSION => Step::Session,
+        LIFETIME => Step::Lifetime,
+        NAMESPACES => Step::Namespaces,
+        ID_MAP => Step::IdMap,
+        MOUNTS => Step::Mounts,
+        CAPABILITIES => Step::Capabilities,
+        RLIMIT => Step::Rlimit,
+        FDS => Step::Fds,
+        NO_NEW_PRIVS => Step::NoNewPrivs,
+        LANDLOCK => Step::Landlock,
+        SECCOMP => Step::Seccomp,
+        VERIFY => Step::Verify,
+        LISTENER => Step::Listener,
+        _ => return None,
+    })
 }

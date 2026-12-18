@@ -8,16 +8,17 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use procage::native::{self, CageOptions, Child, Grants};
 use procage::policy::path::AbsPath;
 use procage::policy::{
     self as pp, Construct, HardDenyClass, LowerError, LowerOptions, Relax, Relaxation,
 };
+use procage::{CageError, CageOptions, Child, SpawnArgs};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
@@ -153,17 +154,44 @@ fn lower_error(py: Python<'_>, e: &LowerError) -> PyErr {
     }
 }
 
-/// The exception for a spawn error, with procage's message.
-fn spawn_error(py: Python<'_>, e: native::SpawnError) -> PyErr {
-    let message = e.to_string();
-    match &e {
-        native::SpawnError::Lower(lower) => lower_error(py, lower),
-        native::SpawnError::Unsupported(_) => UnsupportedError::new_err(message),
-        #[cfg(target_os = "macos")]
-        native::SpawnError::AlreadySandboxed => AlreadySandboxedError::new_err(message),
-        native::SpawnError::Grant(_) => GrantError::new_err(message),
-        _ => SpawnError::new_err(message),
+/// `err` with its `hint` attribute: what to do about it, or `None`.
+fn hinted(py: Python<'_>, err: PyErr, hint: Option<String>) -> PyErr {
+    if let Err(e) = err.value(py).setattr("hint", hint) {
+        return e;
     }
+    err
+}
+
+/// The exception for a cage error, with procage's message and hint.
+fn cage_error(py: Python<'_>, e: CageError) -> PyErr {
+    let message = e.to_string();
+    let err = match &e {
+        CageError::Lower(lower) => lower_error(py, lower),
+        CageError::Unsupported(_) | CageError::ProxyFeature => UnsupportedError::new_err(message),
+        CageError::AlreadySandboxed => AlreadySandboxedError::new_err(message),
+        CageError::Grant(_) => GrantError::new_err(message),
+        CageError::Path { .. } | CageError::Explain(_) => PolicyError::new_err(message),
+        _ => SpawnError::new_err(message),
+    };
+    hinted(py, err, e.hint())
+}
+
+/// The exception for a spawn error, with procage's message and hint.
+fn spawn_error(py: Python<'_>, e: procage::SpawnError) -> PyErr {
+    let message = e.to_string();
+    let err = match &e {
+        procage::SpawnError::Gaps(found) => lower_error(py, &LowerError::Gaps(found.clone())),
+        procage::SpawnError::Unsupported(_) => UnsupportedError::new_err(message),
+        procage::SpawnError::AlreadySandboxed => AlreadySandboxedError::new_err(message),
+        procage::SpawnError::Grant(_) => GrantError::new_err(message),
+        _ => SpawnError::new_err(message),
+    };
+    hinted(py, err, e.hint())
+}
+
+/// An I/O error of a running child, as `SpawnError`.
+fn io_error(py: Python<'_>, e: std::io::Error) -> PyErr {
+    spawn_error(py, procage::SpawnError::Io(e))
 }
 
 /// `path` as an absolute path; a trailing slash (not the root's) is
@@ -179,8 +207,6 @@ fn abs(path: &std::path::Path, what: &str) -> PyResult<AbsPath> {
 #[pyclass(frozen, module = "procage._native")]
 struct Policy {
     inner: pp::Policy,
-    /// The workspace a preset was made for: the default working directory.
-    workspace: Option<PathBuf>,
 }
 
 #[pymethods]
@@ -221,18 +247,14 @@ impl Policy {
                 )));
             }
         };
-        let workspace = if name == "minimal" { None } else { workspace };
-        Ok(Policy { inner, workspace })
+        Ok(Policy { inner })
     }
 
     /// A policy from the versioned JSON format (unknown fields are refused).
     #[staticmethod]
     fn from_json(text: &str) -> PyResult<Policy> {
         serde_json::from_str(text)
-            .map(|inner| Policy {
-                inner,
-                workspace: None,
-            })
+            .map(|inner| Policy { inner })
             .map_err(|e| PolicyError::new_err(e.to_string()))
     }
 
@@ -241,11 +263,14 @@ impl Policy {
         serde_json::to_string(&self.inner).map_err(|e| PolicyError::new_err(e.to_string()))
     }
 
-    /// The workspace of a preset (the default working directory of its
-    /// runs), else `None`.
+    /// The policy's `workdir`, where its runs start unless `cwd` says
+    /// otherwise (a preset's workspace), else `None`.
     #[getter]
     fn workspace(&self) -> Option<PathBuf> {
-        self.workspace.clone()
+        self.inner
+            .workdir
+            .as_ref()
+            .map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p.as_bytes())))
     }
 
     fn __repr__(&self) -> String {
@@ -293,9 +318,8 @@ fn stdio(mode: &str, which: &str) -> PyResult<Stdio> {
 /// A prepared policy: spawn any number of runs from it, from any thread.
 #[pyclass(frozen, module = "procage._native")]
 struct Cage {
-    inner: native::Cage,
+    inner: procage::Cage,
     relaxed: Vec<String>,
-    workspace: Option<PathBuf>,
 }
 
 #[pymethods]
@@ -322,26 +346,23 @@ impl Cage {
         if violations {
             options = options.with_violations();
         }
-        let policy_workspace = policy.workspace.clone();
         let policy = &policy.inner;
         if relax.is_empty() {
             let inner = py
-                .detach(|| native::Cage::with_options(policy, &options))
-                .map_err(|e| spawn_error(py, e))?;
+                .detach(|| procage::Cage::with_options(policy, &options))
+                .map_err(|e| cage_error(py, e))?;
             return Ok(Cage {
                 inner,
                 relaxed: Vec::new(),
-                workspace: policy_workspace,
             });
         }
         let named = self::relax(&relax)?;
         let (inner, taken) = py
-            .detach(|| native::Cage::fit(policy, &options, &named))
-            .map_err(|e| spawn_error(py, e))?;
+            .detach(|| procage::Cage::fit(policy, &options, &named))
+            .map_err(|e| cage_error(py, e))?;
         Ok(Cage {
             inner,
             relaxed: taken.iter().map(ToString::to_string).collect(),
-            workspace: policy_workspace,
         })
     }
 
@@ -351,7 +372,7 @@ impl Cage {
         self.relaxed.clone()
     }
 
-    /// Spawns `args` in this cage, in `cwd` or else the preset's workspace.
+    /// Spawns `args` in this cage, in `cwd` or else the policy's `workdir`.
     /// Only the variables in `env` are set explicitly; the policy decides
     /// which of the caller's reach the child.
     #[pyo3(signature = (args, *, cwd=None, env=None, grants=None, stdin="null", stdout="pipe", stderr="pipe"))]
@@ -375,19 +396,19 @@ impl Cage {
             .stdin(stdio(stdin, "stdin")?)
             .stdout(stdio(stdout, "stdout")?)
             .stderr(stdio(stderr, "stderr")?);
-        // A preset's workspace is the default working directory.
-        if let Some(dir) = cwd.or_else(|| self.workspace.clone()) {
+        // Without `cwd` the run starts in the policy's `workdir`.
+        if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
         for (k, v) in env.unwrap_or_default() {
             cmd.env(k, v);
         }
-        let mut bound = Grants::new();
+        let mut bound = SpawnArgs::new();
         for (name, path) in grants.unwrap_or_default() {
-            bound = bound.bind(&name, path);
+            bound = bound.grant(&name, path);
         }
         let child = py
-            .detach(|| self.inner.spawn(&mut cmd, &bound))
+            .detach(|| self.inner.spawn_with(&mut cmd, &bound))
             .map_err(|e| spawn_error(py, e))?;
         Ok(Run {
             pid: child.id(),
@@ -422,7 +443,7 @@ impl Run {
             match status {
                 Ok(Some(status)) => return Ok(Some(code(status))),
                 Ok(None) => {}
-                Err(e) => return Err(SpawnError::new_err(e.to_string())),
+                Err(e) => return Err(Python::attach(|py| io_error(py, e))),
             }
             if timeout.is_some_and(|t| start.elapsed() >= Duration::from_secs_f64(t)) {
                 return Ok(None);
@@ -457,10 +478,10 @@ impl Run {
     }
 
     /// The exit code once the child has exited, else `None`.
-    fn poll(&self) -> PyResult<Option<i32>> {
+    fn poll(&self, py: Python<'_>) -> PyResult<Option<i32>> {
         match self.with(|c| c.try_wait())? {
             Ok(status) => Ok(status.map(code)),
-            Err(e) => Err(SpawnError::new_err(e.to_string())),
+            Err(e) => Err(io_error(py, e)),
         }
     }
 
@@ -474,8 +495,8 @@ impl Run {
 
     /// Ends the run: kills the child and every process of the run.
     fn kill(&self, py: Python<'_>) -> PyResult<()> {
-        py.detach(|| self.with(|c| c.kill_all()))?
-            .map_err(|e| SpawnError::new_err(e.to_string()))
+        py.detach(|| self.with(|c| c.kill()))?
+            .map_err(|e| io_error(py, e))
     }
 
     /// Writes `input` to standard input (then closes it), reads standard
@@ -489,7 +510,7 @@ impl Run {
         timeout: Option<f64>,
     ) -> PyResult<Streams<'py>> {
         let (stdin, stdout, stderr) =
-            self.with(|c| (c.stdin.take(), c.stdout.take(), c.stderr.take()))?;
+            self.with(|c| (c.take_stdin(), c.take_stdout(), c.take_stderr()))?;
         let (out, err, ended) = py.detach(|| {
             let writer = stdin.map(|mut w| {
                 std::thread::spawn(move || {
@@ -525,7 +546,8 @@ impl Run {
     }
 
     /// The run's violations as dicts: `pid`, `process`, `operation`,
-    /// `target`, `denied_by`, `repeats` and `message`. Empty unless the cage
+    /// `kind` (`read`, `write`, `exec`, `connect`, `signal` or `other`; an
+    /// open set), `target`, `denied_by`, `repeats` and `message`. Empty unless the cage
     /// reports violations.
     fn violations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let record = py.detach(|| self.with(|c| c.violations()))?;
@@ -535,6 +557,7 @@ impl Run {
             d.set_item("pid", v.pid)?;
             d.set_item("process", &v.process)?;
             d.set_item("operation", &v.operation)?;
+            d.set_item("kind", v.kind.as_str())?;
             d.set_item("target", v.target.clone())?;
             d.set_item("denied_by", v.denied_by.to_string())?;
             d.set_item("repeats", v.repeats)?;

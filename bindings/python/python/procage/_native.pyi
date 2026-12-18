@@ -1,7 +1,11 @@
 import os
+import pathlib
 from typing import Any, Literal
 
-class Error(Exception): ...
+class Error(Exception):
+    hint: str | None
+    """What to do about it, when procage knows a remedy."""
+
 class PolicyError(Error): ...
 
 class CapabilityGapError(Error):
@@ -21,7 +25,9 @@ class Policy:
     def from_json(text: str) -> Policy: ...
     def to_json(self) -> str: ...
     @property
-    def workspace(self) -> str | None: ...
+    def workspace(self) -> pathlib.Path | None:
+        """The policy's `workdir`: where its runs start unless `cwd` says
+        otherwise (a preset's workspace)."""
 
 class Cage:
     def __init__(

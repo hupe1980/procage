@@ -171,6 +171,7 @@ fn comparable(plan: Plan) -> Plan {
             p.waivers.clear();
             Plan::Linux(p)
         }
+        other => other,
     }
 }
 
@@ -240,6 +241,7 @@ fn abis(tier: Tier, column: Column) -> Vec<u8> {
     let mut out: Vec<u8> = match tier {
         Tier::T1 => vec![1, 8, 12],
         Tier::T2 => vec![4, 5, 6, 8, 9, 12],
+        _ => unreachable!("two tiers"),
     };
     if let Column::Abi { n, .. } = column {
         out.extend([n.saturating_sub(1), n]);

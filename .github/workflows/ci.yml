@@ -40,7 +40,7 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: just,cargo-deny,cargo-semver-checks
-      - run: just fmt-check lint doc deny msrv no-std semver features planning-paths workflows
+      - run: just fmt-check lint doc deny msrv no-std semver features planning-paths workflows readme
       - name: The macOS backend (lint and docs, cross-checked)
         run: |
           cargo clippy --workspace --all-targets --all-features --target aarch64-apple-darwin -- -D warnings
@@ -82,7 +82,7 @@ jobs:
       - name: Secret directories the hard-deny tests check
         run: mkdir -p ~/.ssh ~/.aws ~/.gnupg
       - name: Caged children (spawn tests)
-        run: cargo test --locked -p procage --lib --test spawn_macos --test suggest_macos --test native --test exec --test receipts --test audit --test oracle --test pty
+        run: cargo test --locked -p procage --lib --test spawn_macos --test suggest_macos --test portable --test output --test exec --test receipts --test audit --test oracle --test pty
       - name: Spelling matrix (the default volume and a case-sensitive APFS image)
         run: cargo test --locked -p procage --test spelling_macos
       - name: Escape suite
@@ -100,6 +100,11 @@ jobs:
         env:
           PROCAGE_ESCAPE_BASE: v4
           PROCAGE_ESCAPE_VIOLATIONS: "1"
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        with:
+          tool: just
+      - name: Examples (the quick start, an agent's tool call, async, MCP)
+        run: just examples
       - name: Lowered profiles compile (well-formedness only)
         run: cargo test --locked -p procage-kernel-facts --test policy_compiles
       - name: Python for the wheel
@@ -156,7 +161,7 @@ jobs:
       - name: Kernel facts
         run: cargo test --locked -p procage-kernel-facts --test kernel_facts
       - name: Caged children and escape suite
-        run: cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test native --test exec --test receipts --test audit --test oracle --test pty
+        run: cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty
       - name: Escape suite, the async handle and the proxy (tokio, proxy)
         run: cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy
         env:
@@ -165,6 +170,10 @@ jobs:
         run: cargo test --locked -p procage --test escape_linux
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
+      # The presets' trust-handoff class is an approximation on Linux, which
+      # the examples do not accept: they build here and run on macOS.
+      - name: Examples build
+        run: cargo build --locked -p procage --examples --features tokio
       - name: Spawn benchmark (indicative; never fails on timing)
         run: cargo bench --locked -p procage --bench spawn -- --quick
       - name: Python for the wheel

@@ -267,6 +267,8 @@ impl Targets {
                     t.globs
                         .push((PathBuf::from(prefix), source.to_string(), hidden));
                 }
+                // The lowering refuses a target it does not know first.
+                _ => {}
             }
         }
         t.literal.sort();
@@ -305,7 +307,7 @@ pub(crate) struct LinkResult {
 pub(crate) fn links(targets: &Targets, limit: usize) -> LinkResult {
     #[cfg(target_os = "macos")]
     {
-        let mut bulk = crate::macos::BulkLister::new();
+        let mut bulk = crate::backend::BulkLister::new();
         links_with(targets, limit, &mut |dir, dev| bulk.list(dir, dev))
     }
     #[cfg(not(target_os = "macos"))]
@@ -961,17 +963,6 @@ impl RunAudit {
     }
 }
 
-/// The message of a refused spawn.
-pub(crate) fn refusal(findings: &[LinkFinding]) -> String {
-    let list: Vec<String> = findings.iter().map(ToString::to_string).collect();
-    format!(
-        "a protected, hidden or class file has another name, which path rules do not cover: {}; \
-         remove the extra name, exempt a store whose files are never rewritten with \
-         CageOptions::with_link_exemption, or choose LinkAudit::Report or LinkAudit::Off by name",
-        list.join(", ")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1326,7 +1317,7 @@ mod tests {
                     ..Targets::default()
                 };
                 let each = links_with(&targets, limit, &mut list_each);
-                let mut bulk = crate::macos::BulkLister::new();
+                let mut bulk = crate::backend::BulkLister::new();
                 let batched = links_with(&targets, limit, &mut |dir, dev| bulk.list(dir, dev));
                 assert_eq!(each, batched, "tree {tree}, caller {caller}, limit {limit}");
                 compared += 1;
@@ -1405,9 +1396,9 @@ mod tests {
                 symbolic: false,
             },
         ];
-        let text = refusal(&found);
-        assert!(text.contains("/w/.env has 2 names"), "{text}");
-        assert!(text.contains("/home/u/.ssh/id has 3 names"), "{text}");
+        let text = format!("{:#}", crate::SpawnError::HardLinks(found.to_vec()));
+        assert!(text.contains("\n  - /w/.env has 2 names"), "{text}");
+        assert!(text.contains("\n  - /home/u/.ssh/id has 3 names"), "{text}");
         assert!(
             text.contains("LinkAudit::Report") && text.contains("LinkAudit::Off"),
             "{text}"

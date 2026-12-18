@@ -14,6 +14,8 @@ categories = ["os", "no-std"]
 [features]
 # A versioned data format for policies (serde, no_std + alloc).
 serde = ["dep:serde"]
+# Conversions from `std::path::Path` and `PathBuf` into `AbsPath`.
+std = []
 # `seatbelt::Operation::Other`: operation names outside the closed list.
 unstable-operations = []
 

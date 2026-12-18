@@ -23,12 +23,13 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use procage::linux::{
-    Cage, CageOptions, Child, GrantError, Grants, SpawnError, Step, Unsupported, probe, testing,
-};
+use procage::linux::{CageExt, CageOptionsExt, probe, testing};
 use procage::policy::{
     AbsPath, Access, Base, Construct, EnvPolicy, Exec, FsRule, FsTarget, GapKind, Grant, GrantName,
     HardDenyClass, LowerError, LowerOptions, Network, Policy, Signals, Tier,
+};
+use procage::{
+    Cage, CageError, CageOptions, Child, GrantError, SpawnArgs, SpawnError, Step, Unsupported,
 };
 
 const EACCES: i32 = 13;
@@ -126,14 +127,12 @@ fn finish(mut child: Child, timeout: Duration) -> Output {
         stderr: Vec::new(),
     };
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_end(&mut out.stdout)
         .unwrap();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_end(&mut out.stderr)
         .unwrap();
@@ -155,9 +154,9 @@ fn result(out: &Output) -> String {
 }
 
 /// Runs `action` in a caged child of `cage`; returns its result line.
-fn run_in(cage: &Cage, action: &str, grants: &Grants) -> String {
+fn run_in(cage: &Cage, action: &str, grants: &SpawnArgs) -> String {
     let child = cage
-        .spawn(&mut child_command(action), grants)
+        .spawn_with(&mut child_command(action), grants)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     result(&finish(child, Duration::from_secs(20)))
 }
@@ -166,13 +165,13 @@ fn run_in(cage: &Cage, action: &str, grants: &Grants) -> String {
 fn in_child(action: &str, policy: Policy, tier: Tier) -> String {
     let cage = Cage::with_options(&child_policy(policy), &options(tier))
         .unwrap_or_else(|e| panic!("cage: {e}"));
-    run_in(&cage, action, &Grants::new())
+    run_in(&cage, action, &SpawnArgs::new())
 }
 
 fn tiers() -> Vec<Tier> {
     match host_tier() {
         Tier::T1 => vec![Tier::T1, Tier::T2],
-        Tier::T2 => vec![Tier::T2],
+        _ => vec![Tier::T2],
     }
 }
 
@@ -383,14 +382,14 @@ fn a_grant_applies_to_its_spawn_only() {
         let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
         let read = format!("read:{}/f", data.display());
         assert_eq!(
-            run_in(&cage, &read, &Grants::new().bind("data", &data)),
+            run_in(&cage, &read, &SpawnArgs::new().grant("data", &data)),
             "ok"
         );
-        assert_eq!(run_in(&cage, &read, &Grants::new()), EACCES.to_string());
+        assert_eq!(run_in(&cage, &read, &SpawnArgs::new()), EACCES.to_string());
         let err = cage
-            .spawn(
+            .spawn_with(
                 &mut child_command(&read),
-                &Grants::new().bind("other", &data),
+                &SpawnArgs::new().grant("other", &data),
             )
             .unwrap_err();
         assert!(
@@ -398,9 +397,9 @@ fn a_grant_applies_to_its_spawn_only() {
             "{err}"
         );
         let err = cage
-            .spawn(
+            .spawn_with(
                 &mut child_command(&read),
-                &Grants::new().bind("data", data.join("missing")),
+                &SpawnArgs::new().grant("data", data.join("missing")),
             )
             .unwrap_err();
         assert!(
@@ -485,7 +484,7 @@ fn t2_cannot_protect_inside_a_writable_tree() {
     ));
     let p = for_tier(p, Tier::T2);
     let err = Cage::with_options(&p, &options(Tier::T2)).unwrap_err();
-    let SpawnError::Lower(LowerError::Gaps(gaps)) = &err else {
+    let CageError::Lower(LowerError::Gaps(gaps)) = &err else {
         panic!("{err}");
     };
     assert!(
@@ -522,7 +521,7 @@ fn t1_on_a_host_without_user_namespaces_is_unsupported() {
     assert!(
         matches!(
             err,
-            SpawnError::Unsupported(Unsupported::Tier {
+            CageError::Unsupported(Unsupported::Tier {
                 requested: Tier::T1,
                 ..
             })
@@ -540,9 +539,7 @@ fn a_missing_policy_path_fails_before_any_child_runs() {
             FsTarget::Subpath(abs("/nonexistent/procage")),
         ));
         let cage = Cage::with_options(&p, &options(tier)).unwrap();
-        let err = cage
-            .spawn(&mut Command::new("/bin/true"), &Grants::new())
-            .unwrap_err();
+        let err = cage.spawn(&mut Command::new("/bin/true")).unwrap_err();
         assert!(matches!(err, SpawnError::Path { .. }), "{tier}: {err}");
     }
 }
@@ -558,7 +555,7 @@ fn a_failed_step_is_named_and_the_target_does_not_run() {
         let marker = dir.join(format!("ran-{tier}"));
         let mut cmd = Command::new("/bin/touch");
         cmd.arg(&marker);
-        let err = cage.spawn(&mut cmd, &Grants::new()).unwrap_err();
+        let err = cage.spawn(&mut cmd).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -605,13 +602,13 @@ fn t1_masks_secrets_in_a_readable_home() {
     assert!(err.to_string().contains("hd-secrets"), "{err}");
     let cage = Cage::with_options(&p, &options(Tier::T1).with_home(&home)).unwrap();
     assert_eq!(
-        run_in(&cage, &ops, &Grants::new()),
+        run_in(&cage, &ops, &SpawnArgs::new()),
         format!("ok ok {EACCES} {EACCES} {EACCES}")
     );
     // Waived: readable.
     p.waive.insert(HardDenyClass::Secrets);
     let cage = Cage::with_options(&p, &options(Tier::T1).with_home(&home)).unwrap();
-    assert_eq!(run_in(&cage, &ops, &Grants::new()), "ok ok ok ok ok");
+    assert_eq!(run_in(&cage, &ops, &SpawnArgs::new()), "ok ok ok ok ok");
     assert!(cage.plan().waivers.contains(&HardDenyClass::Secrets));
 }
 
@@ -675,7 +672,10 @@ fn t1_makes_persistence_paths_read_only() {
         home.display(),
         home.display()
     );
-    assert_eq!(run_in(&cage, &ops, &Grants::new()), format!("{EROFS} ok"));
+    assert_eq!(
+        run_in(&cage, &ops, &SpawnArgs::new()),
+        format!("{EROFS} ok")
+    );
 }
 
 #[test]
@@ -684,7 +684,7 @@ fn t2_cannot_enforce_classes_a_rule_reaches() {
     let mut p = base();
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs(&w))));
     let err = Cage::with_options(&p, &options(Tier::T2)).unwrap_err();
-    let SpawnError::Lower(LowerError::Gaps(gaps)) = &err else {
+    let CageError::Lower(LowerError::Gaps(gaps)) = &err else {
         panic!("{err}");
     };
     assert!(
@@ -723,9 +723,9 @@ fn t2_refuses_a_grant_that_reaches_secrets() {
     });
     let cage = Cage::with_options(&p, &options(Tier::T2).with_home(&home)).unwrap();
     let err = cage
-        .spawn(
+        .spawn_with(
             &mut child_command("session"),
-            &Grants::new().bind("home", &home),
+            &SpawnArgs::new().grant("home", &home),
         )
         .unwrap_err();
     assert!(
@@ -742,7 +742,8 @@ fn t2_refuses_a_grant_that_reaches_secrets() {
     let notes = home.join("docs");
     std::fs::create_dir_all(&notes).unwrap();
     assert!(
-        run_in(&cage, "session", &Grants::new().bind("home", &notes)).contains("session-leader")
+        run_in(&cage, "session", &SpawnArgs::new().grant("home", &notes))
+            .contains("session-leader")
     );
 }
 
@@ -758,9 +759,7 @@ fn an_oversized_writable_tree_fails_the_spawn() {
     let mut p = base();
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs(&w))));
     let cage = Cage::with_options(&p, &options(Tier::T1).with_walk_limit(10)).unwrap();
-    let err = cage
-        .spawn(&mut Command::new("/bin/true"), &Grants::new())
-        .unwrap_err();
+    let err = cage.spawn(&mut Command::new("/bin/true")).unwrap_err();
     assert!(matches!(err, SpawnError::Walk { limit: 10, .. }), "{err}");
 }
 
@@ -784,10 +783,7 @@ fn base_v1_runs_ordinary_programs() {
         cmd.args(["-c", &script])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = finish(
-            cage.spawn(&mut cmd, &Grants::new()).unwrap(),
-            Duration::from_secs(10),
-        );
+        let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(10));
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(
             stdout.lines().collect::<Vec<_>>(),
@@ -815,15 +811,14 @@ fn descriptors_reach_the_child_only_when_handed_over() {
     for tier in tiers() {
         let cage = Cage::with_options(&child_policy(base()), &options(tier)).unwrap();
         assert_eq!(
-            run_in(&cage, &format!("fd:{fd}"), &Grants::new()),
+            run_in(&cage, &format!("fd:{fd}"), &SpawnArgs::new()),
             "open=false"
         );
-        assert_eq!(run_in(&cage, "fdcount", &Grants::new()), "fdcount=0");
+        assert_eq!(run_in(&cage, "fdcount", &SpawnArgs::new()), "fdcount=0");
         let child = cage
-            .spawn_with_fds(
+            .spawn_with(
                 &mut child_command(&format!("fd:{fd}")),
-                &Grants::new(),
-                &[file.as_fd()],
+                &SpawnArgs::new().fd(file.as_fd()),
             )
             .unwrap();
         assert_eq!(result(&finish(child, Duration::from_secs(10))), "open=true");
@@ -850,7 +845,7 @@ fn ignored_signals_are_reset_for_the_child() {
         let mut cmd = child_command("signals");
         ignore(&mut cmd);
         let child = cage
-            .spawn(&mut cmd, &Grants::new())
+            .spawn(&mut cmd)
             .unwrap_or_else(|e| panic!("{tier:?} spawn: {e}"));
         assert_eq!(
             result(&finish(child, Duration::from_secs(20))),
@@ -878,10 +873,8 @@ fn dropping_the_handle_kills_every_descendant() {
         let mut p = base();
         p.process.fork = true;
         let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
-        let mut child = cage
-            .spawn(&mut child_command("sleepers"), &Grants::new())
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
+        let mut child = cage.spawn(&mut child_command("sleepers")).unwrap();
+        let stdout = child.take_stdout().unwrap();
         let line = std::io::BufReader::new(stdout)
             .lines()
             .find_map(|l| {
@@ -923,9 +916,7 @@ fn outer_env() -> String {
     p.env = EnvPolicy::Passthrough { deny: vec![] };
     let tier = host_tier();
     let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
-    let child = cage
-        .spawn(&mut child_command("env"), &Grants::new())
-        .unwrap();
+    let child = cage.spawn(&mut child_command("env")).unwrap();
     let dropped = child.dropped_env().join(",");
     let seen = result(&finish(child, Duration::from_secs(10)));
     let has = |name: &str| seen.split(',').any(|w| w == name);
@@ -950,7 +941,7 @@ fn cleared_env() -> String {
         let mut cmd = child_command("env");
         cmd.env_clear().env("PROCAGE_CHILD", "env").env("A", "1");
         result(&finish(
-            cage.spawn(&mut cmd, &Grants::new()).unwrap(),
+            cage.spawn(&mut cmd).unwrap(),
             Duration::from_secs(10),
         ))
     };
@@ -1008,9 +999,7 @@ fn the_tmpdir_grant_gives_a_private_directory() {
             access: Access::Write,
         });
         let cage = Cage::with_options(&child_policy(for_tier(p, tier)), &options(tier)).unwrap();
-        let child = cage
-            .spawn(&mut child_command("tmpdir"), &Grants::new())
-            .unwrap();
+        let child = cage.spawn(&mut child_command("tmpdir")).unwrap();
         let dir = child.tmpdir().unwrap().to_path_buf();
         let r = result(&finish(child, Duration::from_secs(10)));
         assert_eq!(r, format!("{} wrote=true", dir.display()), "{tier}");
@@ -1036,7 +1025,7 @@ fn many_spawns_from_many_threads_are_all_caged() {
                     ])
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
-                    let child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+                    let child = cage.spawn(&mut cmd).unwrap();
                     let out = finish(child, Duration::from_secs(10));
                     // /proc is outside the base profile: reading it fails.
                     assert_eq!(out.status.code(), Some(0));
@@ -1108,7 +1097,7 @@ fn t1_mounts_from_a_busy_multithreaded_parent() {
                     cmd.args(["-c", &script])
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped());
-                    let child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+                    let child = cage.spawn(&mut cmd).unwrap();
                     let out = finish(child, Duration::from_secs(10));
                     assert_eq!(out.status.code(), Some(0));
                 }
@@ -1176,7 +1165,7 @@ fn t1_hide_leaves_nothing_readable() {
         run_in(
             &cage,
             &format!("list:{d}/h;read:{d}/h/f;read:{d}/file"),
-            &Grants::new()
+            &SpawnArgs::new()
         ),
         format!("{EACCES} {EACCES} {EACCES}")
     );
@@ -1195,10 +1184,7 @@ fn base_v2_runs_programs_on_linux() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = finish(
-            cage.spawn(&mut cmd, &Grants::new()).unwrap(),
-            Duration::from_secs(10),
-        );
+        let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(10));
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{tier}");
     }
 }
@@ -1231,7 +1217,7 @@ fn t2_hide_is_piecewise() {
     ));
     let p = child_policy(p);
     match Cage::with_options(&p, &options(Tier::T2)) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => {
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => {
             let hide = gaps
                 .iter()
                 .find(|g| g.construct == Construct::FsHide)
@@ -1246,9 +1232,7 @@ fn t2_hide_is_piecewise() {
     let action = format!(
         "read:{d}/file;read:{d}/sub/x;read:{d}/h/f;read:{d}/link/f;list:{d}/h;sleep:300;read:{d}/later"
     );
-    let child = cage
-        .spawn(&mut child_command(&action), &Grants::new())
-        .unwrap();
+    let child = cage.spawn(&mut child_command(&action)).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     std::fs::write(r.join("later"), "new").unwrap();
     let first = result(&finish(child, Duration::from_secs(10)));
@@ -1271,7 +1255,7 @@ fn t2_hide_inside_a_writable_tree_is_refused() {
     ));
     p.waive.insert(HardDenyClass::TrustHandoff);
     match Cage::with_options(&child_policy(p), &t2_snapshot()) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => assert!(
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => assert!(
             gaps.iter()
                 .any(|g| g.construct == Construct::FsHide && g.kind == GapKind::Unsupported),
             "{gaps:?}"
@@ -1299,7 +1283,10 @@ fn t2_a_write_grant_around_a_hidden_path_fails_the_spawn() {
     p.waive.insert(HardDenyClass::TrustHandoff);
     let cage = Cage::with_options(&child_policy(p), &t2_snapshot()).unwrap();
     let err = cage
-        .spawn(&mut child_command("read:/"), &Grants::new().bind("out", &r))
+        .spawn_with(
+            &mut child_command("read:/"),
+            &SpawnArgs::new().grant("out", &r),
+        )
         .map(drop)
         .unwrap_err();
     match &err {
@@ -1327,14 +1314,16 @@ fn t2_reading_everything_except_secrets() {
     ));
     // Reading everything reaches other processes' /proc entries.
     let options = t2_snapshot().with_home(&home);
-    let lower = options.lower.clone().allow(Construct::ProcOtherProcesses);
+    let lower = LowerOptions::default()
+        .accept_spawn_snapshot()
+        .allow(Construct::ProcOtherProcesses);
     let cage = Cage::with_options(&child_policy(p), &options.with_lower(lower)).unwrap();
     let h = home.display();
     assert_eq!(
         run_in(
             &cage,
             &format!("read:{h}/.ssh/id_ed25519;read:{h}/notes;read:/etc/hostname"),
-            &Grants::new()
+            &SpawnArgs::new()
         ),
         format!("{EACCES} ok ok")
     );
@@ -1358,9 +1347,7 @@ fn latency() {
     let mut times = Vec::new();
     for _ in 0..50 {
         let start = Instant::now();
-        let mut child = cage
-            .spawn(&mut Command::new("/bin/true"), &Grants::new())
-            .unwrap();
+        let mut child = cage.spawn(&mut Command::new("/bin/true")).unwrap();
         child.wait().unwrap();
         times.push(start.elapsed());
     }
@@ -1399,7 +1386,7 @@ fn older_kernels_keep_writes_the_network_and_hard_denies() {
                     w.display(),
                     o.display()
                 ),
-                &Grants::new(),
+                &SpawnArgs::new(),
             );
             assert_eq!(
                 got,
@@ -1424,7 +1411,7 @@ fn the_abi_cap_only_lowers() {
     assert!(
         matches!(
             err,
-            SpawnError::Unsupported(Unsupported::Landlock { abi: 0, needed: 1 })
+            CageError::Unsupported(Unsupported::Landlock { abi: 0, needed: 1 })
         ),
         "{err}"
     );
@@ -1462,7 +1449,7 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
         }
         let capped = options(tier).with_landlock_abi(5.min(kernel));
         match Cage::with_options(&child_policy(with(Signals::SelfAndChildren)), &capped) {
-            Err(SpawnError::Lower(LowerError::Gaps(gaps))) => {
+            Err(CageError::Lower(LowerError::Gaps(gaps))) => {
                 assert!(
                     gaps.iter()
                         .any(|g| g.construct == Construct::SignalsSelfAndChildren),
@@ -1472,7 +1459,11 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
             other => panic!("{tier}: expected the signal gap, got {other:?}"),
         }
         let cage = Cage::with_options(&child_policy(with(Signals::SameUser)), &capped).unwrap();
-        assert_eq!(run_in(&cage, &action, &Grants::new()), "ok", "{tier} ABI 5");
+        assert_eq!(
+            run_in(&cage, &action, &SpawnArgs::new()),
+            "ok",
+            "{tier} ABI 5"
+        );
     }
     assert!(
         sleeper.try_wait().unwrap().is_none(),
@@ -1549,7 +1540,7 @@ fn a_fitted_cage_gives_up_only_what_was_named() {
             o = o.display(),
             w = w.display()
         ),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(got, format!("{EACCES} {EPERM} ok ok"));
 
@@ -1570,7 +1561,7 @@ fn a_fitted_cage_gives_up_only_what_was_named() {
         .waive(HardDenyClass::TrustHandoff)
         .no_unix_sockets();
     match Cage::fit(&p, &old, &without) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => {
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => {
             let constructs: Vec<Construct> = gaps.iter().map(|g| g.construct).collect();
             assert_eq!(constructs, [Construct::SignalsSelfAndChildren]);
         }
@@ -1612,9 +1603,7 @@ fn refusing() -> Policy {
 /// Spawns `action`, waits for the exit and returns the result line and
 /// the record read right after it.
 fn reported(cage: &Cage, action: &str) -> (String, procage::Violations) {
-    let mut child = cage
-        .spawn(&mut child_command(action), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut child_command(action)).unwrap();
     let start = Instant::now();
     while child.try_wait().unwrap().is_none() {
         assert!(start.elapsed() < patience(20), "child hung");
@@ -1622,8 +1611,7 @@ fn reported(cage: &Cage, action: &str) -> (String, procage::Violations) {
     }
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -1676,9 +1664,7 @@ fn refused_calls_are_reported_with_their_reason() {
 #[test]
 fn reporting_is_off_by_default_on_linux() {
     let cage = Cage::with_options(&child_policy(refusing()), &options(host_tier())).unwrap();
-    let mut child = cage
-        .spawn(&mut child_command("syscall:ptrace"), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut child_command("syscall:ptrace")).unwrap();
     child.wait().unwrap();
     let record = child.violations();
     assert_eq!(record.coverage(), &procage::Coverage::Off);
@@ -1713,14 +1699,14 @@ fn a_refused_call_suggests_its_class_waiver() {
 }
 
 /// The receiver yields while the child runs, the record stays open
-/// while a process of the run is left, and kill_all completes it.
+/// while a process of the run is left, and kill completes it.
 #[test]
 fn a_record_completes_when_the_run_ends() {
     let cage = reporting(refusing(), host_tier());
     let mut child = cage
-        .spawn(
+        .spawn_with(
             &mut child_command("syscall:ptrace;sleep:5000"),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     let rx = child.violation_receiver().expect("SystemCalls");
@@ -1729,7 +1715,7 @@ fn a_record_completes_when_the_run_ends() {
         .expect("a live violation");
     assert_eq!(v.operation, "ptrace");
     assert!(!child.violations().complete());
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     let record = child.violations();
     assert!(record.complete(), "{record:#?}");
     assert_eq!(by_op(&record, "ptrace").len(), 1);
@@ -1754,20 +1740,17 @@ fn a_surviving_descendant_keeps_the_record_open() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     child.wait().unwrap();
     assert!(!child.violations().complete());
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     assert!(child.violations().complete());
 }
 
 #[test]
 fn concurrent_runs_keep_their_own_calls() {
     let cage = reporting(refusing(), host_tier());
-    let spawn = |action: &str| {
-        cage.spawn(&mut child_command(action), &Grants::new())
-            .unwrap()
-    };
+    let spawn = |action: &str| cage.spawn(&mut child_command(action)).unwrap();
     let (mut a, mut b) = (
         spawn("syscall:ptrace;sleep:300"),
         spawn("syscall:setsid;sleep:300"),
@@ -1791,9 +1774,9 @@ fn concurrent_runs_keep_their_own_calls() {
 fn a_detached_run_is_still_answered() {
     let cage = reporting(refusing(), host_tier());
     let child = cage
-        .spawn(
+        .spawn_with(
             &mut child_command("sleep:200;syscall:ptrace;syscall:setsid"),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap()
         .detach();
@@ -1892,10 +1875,12 @@ fn a_cover_the_caller_cannot_reach_does_not_fail_the_spawn() {
         .allow(Construct::of_class(HardDenyClass::ContainerEngines))
         .accept_spawn_snapshot();
     let opts = options(Tier::T1).with_runtime_dir(&dir).with_lower(lower);
-    let result = Cage::with_options(&p, &opts).and_then(|cage| {
-        let mut cmd = Command::new("/bin/true");
-        cage.spawn(&mut cmd, &Grants::new())
-    });
+    let result = Cage::with_options(&p, &opts)
+        .map_err(|e| e.to_string())
+        .and_then(|cage| {
+            let mut cmd = Command::new("/bin/true");
+            cage.spawn(&mut cmd).map_err(|e| e.to_string())
+        });
     // Restored before asserting, so the scratch directory can be removed.
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut child = result.unwrap_or_else(|e| panic!("spawn: {e}"));
@@ -1935,7 +1920,7 @@ fn a_socket_removed_during_the_spawn_does_not_fail_it() {
     for i in 0..300 {
         let mut cmd = Command::new("/bin/true");
         let mut child = cage
-            .spawn(&mut cmd, &Grants::new())
+            .spawn(&mut cmd)
             .unwrap_or_else(|e| panic!("spawn {i}: {e}"));
         assert!(child.wait().unwrap().success(), "spawn {i}");
     }
@@ -1948,7 +1933,7 @@ fn a_socket_removed_during_the_spawn_does_not_fail_it() {
 
 /// A cage for `exec` on `tier`, with `base` and fork; `Exec::Program`'s and
 /// (with `unsupervised`) `Exec::Never`'s approximations accepted.
-fn exec_cage(tier: Tier, exec: Exec, base: Base, reporting: bool) -> Result<Cage, SpawnError> {
+fn exec_cage(tier: Tier, exec: Exec, base: Base, reporting: bool) -> Result<Cage, CageError> {
     let mut p = Policy::default();
     p.base = base;
     p.process.exec = exec;
@@ -1976,12 +1961,11 @@ fn run_program(cage: &Cage, program: &str, args: &[&str]) -> (String, bool) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cage
-        .spawn(&mut c, &Grants::new())
+        .spawn(&mut c)
         .unwrap_or_else(|e| panic!("{program}: {e}"));
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -2033,14 +2017,11 @@ fn program_only_settings_refuse_scripts_and_bad_interpreters() {
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cage = exec_cage(host_tier(), Exec::Never, Base::V1, false).unwrap();
     let err = cage
-        .spawn(&mut Command::new(&script), &Grants::new())
+        .spawn(&mut Command::new(&script))
         .map(|_| ())
         .unwrap_err();
     assert!(matches!(err, SpawnError::Script { .. }), "{err}");
-    let err = cage
-        .spawn(&mut Command::new(&bad), &Grants::new())
-        .map(|_| ())
-        .unwrap_err();
+    let err = cage.spawn(&mut Command::new(&bad)).map(|_| ()).unwrap_err();
     assert!(
         matches!(&err, SpawnError::Interpreter { reason, .. } if reason.contains("not absolute")),
         "{err}"
@@ -2057,11 +2038,10 @@ fn a_refused_exec_is_reported() {
         c.args(["-c", "echo started; /bin/echo no 2>/dev/null; exit 0"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        let mut child = cage.spawn(&mut c, &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut c).unwrap();
         let mut out = String::new();
         child
-            .stdout
-            .take()
+            .take_stdout()
             .unwrap()
             .read_to_string(&mut out)
             .unwrap();
@@ -2112,7 +2092,7 @@ fn exec_never_without_a_listener_is_a_gap() {
     p.process.exec = Exec::Never;
     p.process.fork = true;
     let opts = CageOptions::default().with_tier(tier).with_lower(masked());
-    let Err(SpawnError::Lower(LowerError::Gaps(gaps))) = Cage::with_options(&p, &opts) else {
+    let Err(CageError::Lower(LowerError::Gaps(gaps))) = Cage::with_options(&p, &opts) else {
         panic!("expected the exec-never gap");
     };
     assert_eq!(
@@ -2133,17 +2113,15 @@ fn exec_never_without_a_listener_is_a_gap() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cage.spawn(&mut c, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut c).unwrap();
     let (mut out, mut err) = (String::new(), String::new());
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_string(&mut err)
         .unwrap();
@@ -2169,7 +2147,7 @@ fn program_reexecutes_itself_and_nothing_else() {
     p.base = Base::V1;
     p.process.exec = Exec::Program;
     let opts = CageOptions::default().with_tier(tier).with_lower(masked());
-    let Err(SpawnError::Lower(LowerError::Gaps(gaps))) = Cage::with_options(&p, &opts) else {
+    let Err(CageError::Lower(LowerError::Gaps(gaps))) = Cage::with_options(&p, &opts) else {
         panic!("expected the exec-program gap");
     };
     assert!(
@@ -2186,11 +2164,10 @@ fn program_reexecutes_itself_and_nothing_else() {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
-        let mut child = cage.spawn(&mut c, &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut c).unwrap();
         let mut out = String::new();
         child
-            .stdout
-            .take()
+            .take_stdout()
             .unwrap()
             .read_to_string(&mut out)
             .unwrap();
@@ -2224,7 +2201,7 @@ fn a_command_spawns_again() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for _ in 0..2 {
-        let child = cage.spawn(&mut c, &Grants::new()).unwrap();
+        let child = cage.spawn(&mut c).unwrap();
         let out = finish(child, Duration::from_secs(10));
         assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
     }
@@ -2250,7 +2227,7 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
     // sh waits, without using the CPU, until its standard input closes.
     let mut sh = Command::new("/bin/sh");
     sh.args(["-c", "read line"]).stdin(Stdio::piped());
-    let mut other = cage.spawn(&mut sh, &Grants::new()).unwrap();
+    let mut other = cage.spawn(&mut sh).unwrap();
     let (out, _) = run_program(
         &cage,
         "/bin/bash",
@@ -2282,7 +2259,7 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
     // holds that descriptor until it executes (ETXTBSY).
     let mut tries = 0;
     let mut child = loop {
-        match cage.spawn(&mut c, &Grants::new()) {
+        match cage.spawn(&mut c) {
             Err(SpawnError::Io(e)) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 100 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(10));
@@ -2294,8 +2271,7 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
     std::fs::write(&go, "").unwrap();
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -2352,8 +2328,8 @@ fn ending_runs_signals_no_stranger() {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-            let mut child = cage.spawn(&mut sh, &Grants::new()).unwrap();
-            child.kill_all().unwrap();
+            let mut child = cage.spawn(&mut sh).unwrap();
+            child.kill().unwrap();
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let sentinels = churn.join().unwrap();
@@ -2374,7 +2350,7 @@ fn ending_runs_signals_no_stranger() {
     }
 }
 
-/// Eight threads end 1,000 reporting runs: every `kill_all` returns, and
+/// Eight threads end 1,000 reporting runs: every `kill` returns, and
 /// every record is complete.
 #[test]
 fn reporting_runs_end_from_many_threads() {
@@ -2389,9 +2365,9 @@ fn reporting_runs_end_from_many_threads() {
                         t.stdin(Stdio::null())
                             .stdout(Stdio::null())
                             .stderr(Stdio::null());
-                        let mut child = cage.spawn(&mut t, &Grants::new()).unwrap();
+                        let mut child = cage.spawn(&mut t).unwrap();
                         child.wait().unwrap();
-                        child.kill_all().unwrap();
+                        child.kill().unwrap();
                         assert!(child.violations().complete(), "{tier}");
                     }
                 })

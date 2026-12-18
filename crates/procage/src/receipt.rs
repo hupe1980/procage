@@ -79,6 +79,7 @@ fn canonical(policy: &Policy) -> Policy {
             deny.sort();
             deny.dedup();
         }
+        _ => {}
     }
     if let Some(layer) = &mut p.linux {
         layer.syscalls_deny.sort();
@@ -282,7 +283,7 @@ pub struct ReceiptExit {
     /// The signal, when a signal ended the child.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
-    /// True when the caller ended the run (`kill_all`) while it was running.
+    /// True when the caller ended the run (`kill`) while it was running.
     pub ended_by_caller: bool,
 }
 

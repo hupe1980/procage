@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use procage::native::{Cage, CageOptions, Grants};
-use procage::policy::{AbsPath, Access, FsRule, FsTarget, Network, Policy, Port};
-use procage::proxy::{Allowlist, Proxy, Resolve};
+use procage::policy::{AbsPath, Access, Allowlist, FsRule, FsTarget, Network, Policy};
+use procage::proxy::Resolve;
+use procage::{Cage, CageOptions};
 
 fn abs(p: impl AsRef<Path>) -> AbsPath {
     AbsPath::new(p.as_ref().as_os_str().as_encoded_bytes()).unwrap()
@@ -22,7 +22,15 @@ fn exe() -> PathBuf {
 }
 
 /// A policy that runs this test binary with the network through a proxy
-/// (HTTP and SOCKS5; the ports are the policy's, not the run's).
+/// for `entries` (HTTP and SOCKS5).
+fn policy_for(entries: &[&str]) -> Policy {
+    let mut p = policy();
+    p.net = Network::Proxy(Allowlist::new(entries).unwrap());
+    p
+}
+
+/// A policy that runs this test binary, its network through a proxy for
+/// `allowed.test`.
 fn policy() -> Policy {
     let mut p = Policy::default();
     #[cfg(target_os = "macos")]
@@ -50,10 +58,7 @@ fn policy() -> Policy {
             FsTarget::Subpath(abs(exe().parent().unwrap())),
         ));
     }
-    p.net = Network::Proxy {
-        http: Some(Port::new(3128).unwrap()),
-        socks: Some(Port::new(1080).unwrap()),
-    };
+    p.net = Network::Proxy(Allowlist::new(["allowed.test"]).unwrap());
     p
 }
 
@@ -70,16 +75,15 @@ impl Resolve for Local {
     }
 }
 
-fn proxy(entries: &[&str]) -> Proxy {
-    Proxy::new(Allowlist::new(entries).unwrap()).with_resolver(Local)
-}
-
-fn options(proxy: Proxy) -> CageOptions {
+fn options() -> CageOptions {
     #[cfg(target_os = "linux")]
-    let options = CageOptions::default().with_tier(procage::policy::Tier::T1);
+    let options = {
+        use procage::linux::CageOptionsExt;
+        CageOptions::default().with_tier(procage::policy::Tier::T1)
+    };
     #[cfg(target_os = "macos")]
     let options = CageOptions::default();
-    options.with_proxy(proxy)
+    options.with_proxy_resolver(Local)
 }
 
 /// Whether this host can run the proxy tier (always on macOS; T1 on Linux).
@@ -118,11 +122,10 @@ fn run(cage: &Cage, action: &str) -> (Vec<String>, procage::Violations) {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -131,7 +134,7 @@ fn run(cage: &Cage, action: &str) -> (Vec<String>, procage::Violations) {
         .lines()
         .filter_map(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
         .collect();
-    let _ = child.kill_all();
+    let _ = child.kill();
     (results, child.violations())
 }
 
@@ -260,8 +263,8 @@ fn only_allowed_hosts_are_reached_and_refusals_are_reported() {
         return;
     }
     let port = echo();
-    let opts = options(proxy(&["allowed.test", "127.0.0.1"])).with_violations();
-    let cage = Cage::with_options(&policy(), &opts).unwrap();
+    let opts = options().with_violations();
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &opts).unwrap();
     let (got, record) = run(
         &cage,
         &format!(
@@ -295,8 +298,7 @@ fn every_direct_route_fails() {
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let udp = host_udp.local_addr().unwrap().port();
-    let cage =
-        Cage::with_options(&policy(), &options(proxy(&["allowed.test", "127.0.0.1"]))).unwrap();
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap();
     // Linux adds the routes only raw system calls reach.
     #[cfg_attr(target_os = "macos", allow(unused_mut))]
     let mut attempts: Vec<String> = [
@@ -333,14 +335,11 @@ fn a_run_reaches_only_its_own_listener() {
         return;
     }
     let port = echo();
-    let narrow = Cage::with_options(
-        &policy(),
-        &options(proxy(&["other.test"])).with_violations(),
-    )
-    .unwrap();
+    let narrow =
+        Cage::with_options(&policy_for(&["other.test"]), &options().with_violations()).unwrap();
     let wide = Cage::with_options(
-        &policy(),
-        &options(proxy(&["allowed.test", "127.0.0.1"])).with_violations(),
+        &policy_for(&["allowed.test", "127.0.0.1"]),
+        &options().with_violations(),
     )
     .unwrap();
     // A run of the wide cage holds its listener open.
@@ -350,11 +349,10 @@ fn a_run_reaches_only_its_own_listener() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut holder = wide.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut holder = wide.spawn(&mut cmd).unwrap();
     let mut out = String::new();
     holder
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -382,26 +380,20 @@ fn a_run_reaches_only_its_own_listener() {
             .count()
     };
     assert!(refused(&record) >= 1, "{record:#?}");
-    let _ = holder.kill_all();
+    let _ = holder.kill();
     let held = holder.violations();
     assert_eq!(refused(&held), 0, "{held:#?}");
-}
-
-#[test]
-fn a_cage_without_its_proxy_policy_is_refused() {
-    let mut p = policy();
-    p.net = Network::None;
-    assert!(Cage::with_options(&p, &options(proxy(&["allowed.test"]))).is_err());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn tier_t2_refuses_a_proxy_only_cage() {
+    use procage::linux::CageOptionsExt;
     let opts = CageOptions::default()
         .with_tier(procage::policy::Tier::T2)
-        .with_proxy(proxy(&["allowed.test"]));
+        .with_proxy_resolver(Local);
     match Cage::with_options(&policy(), &opts) {
-        Err(procage::linux::SpawnError::Lower(procage::policy::LowerError::Gaps(gaps))) => {
+        Err(procage::CageError::Lower(procage::policy::LowerError::Gaps(gaps))) => {
             assert!(
                 gaps.iter()
                     .any(|g| g.construct == procage::policy::Construct::NetProxy),
@@ -417,18 +409,17 @@ fn tier_t2_refuses_a_proxy_only_cage() {
 /// Spawns `action` in `cage` and reads its output to the end; the handle
 /// is returned unended, so the run still holds its slot.
 #[cfg(target_os = "macos")]
-fn hold(cage: &Cage, action: &str) -> (procage::native::Child, Vec<String>) {
+fn hold(cage: &Cage, action: &str) -> (procage::Child, Vec<String>) {
     let mut cmd = Command::new(exe());
     cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
         .env("PROCAGE_CHILD", action)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -451,8 +442,7 @@ fn http_addr(url: &str) -> String {
 fn sequential_runs_reuse_the_first_slot_without_compiling() {
     use procage::macos::testing;
     let port = echo();
-    let cage =
-        Cage::with_options(&policy(), &options(proxy(&["allowed.test", "127.0.0.1"]))).unwrap();
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap();
     let compiles = testing::compiles();
     let mut addrs = std::collections::BTreeSet::new();
     for _ in 0..20 {
@@ -478,8 +468,8 @@ fn concurrent_runs_reach_only_their_own_slot() {
     use procage::macos::testing;
     let port = echo();
     let cage = Cage::with_options(
-        &policy(),
-        &options(proxy(&["allowed.test", "127.0.0.1"])).with_violations(),
+        &policy_for(&["allowed.test", "127.0.0.1"]),
+        &options().with_violations(),
     )
     .unwrap();
     let (mut a, got_a) = hold(
@@ -502,10 +492,10 @@ fn concurrent_runs_reach_only_their_own_slot() {
     );
     assert_eq!(&got_b[2..], ["ok", "403"], "{got_b:?}");
     assert_eq!(testing::proxy_slots(&cage), (0, 2, 0));
-    a.kill_all().unwrap();
-    b.kill_all().unwrap();
+    a.kill().unwrap();
+    b.kill().unwrap();
     assert_eq!(testing::proxy_slots(&cage), (2, 0, 0));
-    let refused = |c: &mut procage::native::Child| -> Vec<String> {
+    let refused = |c: &mut procage::Child| -> Vec<String> {
         c.violations()
             .iter()
             .filter(|v| v.denied_by == procage::DeniedBy::Allowlist)
@@ -530,13 +520,13 @@ fn concurrent_runs_reach_only_their_own_slot() {
 fn a_queued_connection_is_closed_unserved() {
     let port = echo();
     let cage = Cage::with_options(
-        &policy(),
-        &options(proxy(&["allowed.test", "127.0.0.1"])).with_violations(),
+        &policy_for(&["allowed.test", "127.0.0.1"]),
+        &options().with_violations(),
     )
     .unwrap();
     let (mut first, got) = hold(&cage, "env:HTTPS_PROXY");
     let addr = http_addr(&got[0]);
-    first.kill_all().unwrap();
+    first.kill().unwrap();
     // Queued while the slot is free (only an unsandboxed process can).
     let mut stray = TcpStream::connect(&addr).unwrap();
     write!(stray, "CONNECT evil.test:{port} HTTP/1.1\r\n\r\n").unwrap();
@@ -555,7 +545,7 @@ fn a_queued_connection_is_closed_unserved() {
         "served: {}",
         String::from_utf8_lossy(&reply)
     );
-    next.kill_all().unwrap();
+    next.kill().unwrap();
     assert!(
         next.violations()
             .iter()
@@ -572,8 +562,7 @@ fn a_queued_connection_is_closed_unserved() {
 fn a_detached_survivor_reaches_no_later_listener() {
     use procage::macos::testing;
     let port = echo();
-    let cage =
-        Cage::with_options(&policy(), &options(proxy(&["allowed.test", "127.0.0.1"]))).unwrap();
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap();
     let mut cmd = Command::new(exe());
     cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
         .env(
@@ -583,9 +572,9 @@ fn a_detached_survivor_reaches_no_later_listener() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut survivor = cage.spawn(&mut cmd, &Grants::new()).unwrap();
-    let mut to = survivor.stdin.take().unwrap();
-    let mut from = std::io::BufReader::new(survivor.stdout.take().unwrap());
+    let mut survivor = cage.spawn(&mut cmd).unwrap();
+    let mut to = survivor.take_stdin().unwrap();
+    let mut from = std::io::BufReader::new(survivor.take_stdout().unwrap());
     let own = loop {
         let mut line = String::new();
         assert!(std::io::BufRead::read_line(&mut from, &mut line).unwrap() > 0);

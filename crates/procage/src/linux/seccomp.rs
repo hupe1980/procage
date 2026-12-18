@@ -162,6 +162,8 @@ fn verdict(action: Action, notify: bool) -> u32 {
         Action::Eperm if notify => return libc::SECCOMP_RET_USER_NOTIF,
         Action::Eperm => libc::EPERM,
         Action::Enosys => libc::ENOSYS,
+        // An action this version does not know denies.
+        _ => libc::EPERM,
     };
     RET_ERRNO | (errno as u32 & 0xffff)
 }
@@ -215,6 +217,7 @@ fn body(condition: &Condition, deny: Insn) -> Result<Vec<Insn>, String> {
                 deny,
             ]
         }
+        _ => return Err("a seccomp condition this version does not know".into()),
     })
 }
 

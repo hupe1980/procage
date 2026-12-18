@@ -1,6 +1,9 @@
 //! The serialised form (feature `serde`).
 //!
-//! - A policy is written with `"version": 1`; any other version is refused.
+//! - A policy is written with `"version": 2`; any other version is refused
+//!   (version 1 with the remedy: rewrite it as version 2).
+//! - An optional top-level `"$schema"` string (the JSON Schema an editor
+//!   validates the file against) is read and ignored, and never written.
 //! - Every map refuses unknown fields, because an unknown field may be a
 //!   restriction written by a newer writer.
 //! - Every value is read through its constructor, so a document cannot hold
@@ -50,20 +53,23 @@ impl TryFrom<PathRepr> for AbsPath {
     }
 }
 
-/// The schema version; only 1 exists.
+/// The format version written and read.
+pub(crate) const VERSION: u32 = 2;
+
+/// The schema version; only [`VERSION`] is read.
 #[derive(Clone, Copy)]
 pub(crate) struct Version;
 
 impl Serialize for Version {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u32(1)
+        serializer.serialize_u32(VERSION)
     }
 }
 
 impl<'de> Deserialize<'de> for Version {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let version = u32::deserialize(deserializer)?;
-        if version == 1 {
+        if version == VERSION {
             Ok(Version)
         } else {
             Err(serde::de::Error::custom(UnsupportedVersion(version)))
@@ -75,7 +81,17 @@ struct UnsupportedVersion(u32);
 
 impl fmt::Display for UnsupportedVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unsupported policy version {}", self.0)
+        match self.0 {
+            1 => write!(
+                f,
+                "policy format version 1 is not read: rewrite the document as version {VERSION} \
+                 (`net.proxy` holds the allowlist; see the policy format reference)"
+            ),
+            v => write!(
+                f,
+                "unsupported policy format version {v}: this reader reads version {VERSION}"
+            ),
+        }
     }
 }
 
@@ -83,6 +99,9 @@ impl fmt::Display for UnsupportedVersion {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PolicyRepr {
+    /// The JSON Schema an editor validates against; read and ignored.
+    #[serde(rename = "$schema", default, skip_serializing)]
+    schema: Option<String>,
     version: Version,
     #[serde(default)]
     fs: Vec<FsRule>,
@@ -102,6 +121,8 @@ pub(crate) struct PolicyRepr {
     base: Base,
     #[serde(default)]
     preset: Option<PresetTag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workdir: Option<AbsPath>,
     #[serde(default)]
     waive: BTreeSet<HardDenyClass>,
     #[serde(default)]
@@ -115,6 +136,7 @@ pub(crate) struct PolicyRepr {
 impl From<Policy> for PolicyRepr {
     fn from(p: Policy) -> Self {
         Self {
+            schema: None,
             version: Version,
             fs: p.fs,
             net: p.net,
@@ -125,6 +147,7 @@ impl From<Policy> for PolicyRepr {
             tty: p.tty,
             base: p.base,
             preset: p.preset,
+            workdir: p.workdir,
             waive: p.waive,
             grants: p.grants,
             seatbelt: p.seatbelt,
@@ -135,7 +158,7 @@ impl From<Policy> for PolicyRepr {
 
 impl From<PolicyRepr> for Policy {
     fn from(r: PolicyRepr) -> Self {
-        let _ = r.version;
+        let _ = (r.version, r.schema);
         Policy {
             fs: r.fs,
             net: r.net,
@@ -146,6 +169,7 @@ impl From<PolicyRepr> for Policy {
             tty: r.tty,
             base: r.base,
             preset: r.preset,
+            workdir: r.workdir,
             waive: r.waive,
             grants: r.grants,
             seatbelt: r.seatbelt,

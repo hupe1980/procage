@@ -1,47 +1,48 @@
 //! # procage
 //!
-//! Process sandboxing for Rust. procage runs a child process
-//! in a cage on macOS (Seatbelt, applied through libsandbox rather than the
-//! deprecated `/usr/bin/sandbox-exec`) and on Linux (Landlock, seccomp and
-//! namespaces), without helper binaries. It is meant for commands that run
-//! untrusted, adaptive code as your user: an LLM agent's tool calls, a
-//! project's build scripts.
+//! Process sandboxing for Rust. procage runs a child process in a cage on
+//! macOS (Seatbelt, applied through libsandbox rather than the deprecated
+//! `/usr/bin/sandbox-exec`) and on Linux (Landlock, seccomp and namespaces),
+//! without helper binaries. It is meant for commands that run untrusted,
+//! adaptive code as your user: an LLM agent's tool calls, a project's build
+//! scripts.
 //!
-//! **Status.** Pre-1.0: the API may change between minor versions. The
-//! backends are `macos` and `linux` (tiers T1 and
-//! T2); each module states its limits, and the [threat model](threat_model)
-//! lists every known escape class and its status.
+//! The API is the same on every OS: [`Cage`], [`Child`], [`CageOptions`],
+//! [`SpawnArgs`] and the errors are at the crate root. What only one OS has
+//! is in `procage::macos` or `procage::linux`, behind an extension trait. Each backend
+//! states its limits, and the [threat model](threat_model) lists every
+//! known escape class and its status.
 //!
 //! Policies are written with [`policy`] (the `procage-policy` crate): a
-//! portable intent layer, lowered for each backend.
+//! portable intent layer, lowered for each backend. The presets cover the
+//! common cases.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use procage::native::{Cage, Grants}; // procage::macos or procage::linux
-//! use procage::policy::{AbsPath, Access, Base, FsRule, FsTarget, Policy};
+//! use procage::{Cage, policy::{AbsPath, presets}};
 //!
-//! let mut policy = Policy::default();
-//! policy.base = Base::V4; // what ordinary programs and developer tools need
-//! policy.fs.push(FsRule::new(Access::Read, FsTarget::Subpath(AbsPath::new("/tmp/project")?)));
-//!
-//! let cage = Cage::new(&policy)?;
-//! let status = cage
-//!     .spawn(&mut std::process::Command::new("/bin/ls"), &Grants::new())?
-//!     .wait()?;
-//! # let _ = status;
+//! let workspace = AbsPath::try_from(std::env::current_dir()?)?;
+//! let cage = Cage::new(&presets::agent_readonly::v3(&workspace))?;
+//! let out = cage.output(&mut std::process::Command::new("ls"))?;
+//! print!("{}", String::from_utf8_lossy(&out.stdout));
 //! # Ok(())
 //! # }
 //! ```
 //!
+//! A policy's `workdir` is where a command that names no directory starts;
+//! the workspace presets set it to the workspace. An error says what to do
+//! about it: `{:#}` prints the message, one line per item and the remedy
+//! (`hint: …`), which [`CageError::hint`] and [`SpawnError::hint`] also
+//! give.
+//!
 //! # Lifetime and hygiene
 //!
-//! The run ends when the [`Child`](native::Child) handle is dropped or
-//! `kill_all` is called: every process the run started is killed,
-//! double-forked descendants included. The child receives only standard
-//! input, output and error (hand others over with `spawn_with_fds`); its
-//! environment follows the policy's [`EnvPolicy`](policy::EnvPolicy) (see
-//! [`hygiene`]); declaring the `tmpdir` grant gives each run a private
-//! `TMPDIR`.
+//! The run ends when the [`Child`] handle is dropped or [`Child::kill`] is
+//! called: every process the run started is killed, double-forked
+//! descendants included. The child receives only standard input, output and
+//! error (hand others over with [`SpawnArgs::fd`]); its environment follows
+//! the policy's [`EnvPolicy`](policy::EnvPolicy) (see [`hygiene`]);
+//! declaring the `tmpdir` grant gives each run a private `TMPDIR`.
 //!
 //! # Helpers: becoming the caged command
 //!
@@ -49,22 +50,22 @@
 //! `tokio::process::Command` with `kill_on_drop`. It holds the pid, the
 //! pipes and the exit status, and it kills the process when it is done.
 //! Give that code a small helper program instead of the command. The helper
-//! builds the cage and calls `Cage::exec`, which confines the helper itself
+//! builds the cage and calls [`Cage::exec`], which confines the helper itself
 //! and executes the command in its place:
 //!
 //! ```no_run
 //! # fn main() {
 //! use std::process::Command;
-//! use procage::native::{Cage, Grants};
+//! use procage::{Cage, SpawnArgs};
 //! use procage::policy::{Base, Policy};
 //!
 //! let mut policy = Policy::default();
 //! policy.base = Base::V4;
-//! let cage = Cage::new(&policy).unwrap_or_else(|e| panic!("{e}"));
+//! let cage = Cage::new(&policy).unwrap_or_else(|e| panic!("{e:#}"));
 //! let mut command = Command::new("/usr/bin/env");
 //! command.current_dir("/tmp"); // a directory the policy lets it read
-//! let err = cage.exec(&mut command, &Grants::new()); // returns only on failure
-//! eprintln!("helper: {err}");
+//! let err = cage.exec(&mut command, &SpawnArgs::new()); // returns only on failure
+//! eprintln!("helper: {err:#}");
 //! std::process::exit(126);
 //! # }
 //! ```
@@ -91,10 +92,10 @@
 //! in `main`). On Linux, descendants cannot leave the process group under
 //! the default [`Lifetime::Run`](policy::Lifetime::Run), and the command
 //! dies with the helper's parent. On macOS a descendant that starts its own
-//! session is not reached by the group kill; use `Cage::spawn`, whose handle
-//! finds it, when that matters. For a command whose descendants start
-//! process groups (test runners), use `Cage::exec_session`: start the
-//! helper as a plain child and end the run with `end_session(pid)` before
+//! session is not reached by the group kill; use [`Cage::spawn`], whose
+//! handle finds it, when that matters. For a command whose descendants start
+//! process groups (test runners), use [`Cage::exec_session`]: start the
+//! helper as a plain child and end the run with [`end_session`] before
 //! reaping it. The `examples/exec_helper.rs` program in the repository is a
 //! complete helper.
 //!
@@ -104,17 +105,17 @@
 //! each part as a capability gap: procage never runs a child under a weaker
 //! policy on its own. A harness that would rather run with a known, stated
 //! limit than not at all names the relaxations it accepts and calls
-//! `Cage::fit`. It gets the cage and the list of what was relaxed, each with
-//! what would lift it, to show its user:
+//! [`Cage::fit`]. It gets the cage and the list of what was relaxed, each
+//! with what would lift it, to show its user:
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use procage::native::{Cage, CageOptions};
-//! use procage::policy::{AbsPath, Access, FsRule, FsTarget, HardDenyClass, Policy, Relax};
+//! use procage::{Cage, CageOptions};
+//! use procage::policy::{AbsPath, Access, FsRule, HardDenyClass, Policy, Relax};
 //!
 //! let mut policy = Policy::default();
-//! policy.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(AbsPath::new("/w")?)));
-//! policy.fs.push(FsRule::new(Access::Protect, FsTarget::Subpath(AbsPath::new("/w/.git")?)));
+//! policy.fs.push(FsRule::tree(Access::Write, AbsPath::new("/w")?));
+//! policy.fs.push(FsRule::tree(Access::Protect, AbsPath::new("/w/.git")?));
 //!
 //! let relax = Relax::new()
 //!     .leave_out_protect() // e.g. `.git` inside a writable workspace
@@ -142,52 +143,52 @@
 //!
 //! A denied operation reaches the caged program as `EPERM`, which it may
 //! print, swallow or misreport. A cage built with
-//! `CageOptions::with_violations` also tells the harness: after the child
-//! exits, `Child::violations` lists each denied operation with the process,
-//! the target and the kind of rule that denied it, so the harness can
-//! explain the failure or ask its user for a grant.
+//! [`CageOptions::with_violations`] also tells the harness: after the child
+//! exits, [`Output::violations`] (or [`Child::violations`]) lists each
+//! denied operation with the process, its [kind](ViolationKind), the target
+//! and the kind of rule that denied it, so the harness can explain the
+//! failure or ask its user for a grant ([`suggest`]).
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use std::process::Command;
-//! use procage::native::{Cage, CageOptions, Grants};
+//! use procage::{Cage, CageOptions, ViolationKind};
 //! # let policy = procage::policy::Policy::default();
 //!
 //! let cage = Cage::with_options(&policy, &CageOptions::default().with_violations())?;
-//! let mut child = cage.spawn(&mut Command::new("/usr/bin/make"), &Grants::new())?;
-//! child.wait()?;
-//! for v in &child.violations() {
-//!     eprintln!("sandbox: {v}");
-//!     // make (pid 812) was denied file-write-create /Users/a/out.o: not granted by the policy
+//! let out = cage.output(&mut Command::new("/usr/bin/make"))?;
+//! for v in &out.violations {
+//!     if v.kind == ViolationKind::Write {
+//!         eprintln!("sandbox: {v}");
+//!         // make (pid 812) was denied file-write-create /Users/a/out.o: not granted by the policy
+//!     }
 //! }
 //! # Ok(())
 //! # }
 //! ```
 //!
 //! A record says whether it is complete and what it can show ([`Coverage`]):
-//! every denial on macOS, every refused system call on Linux. Identical denials are merged into one entry with a count
-//! ([`Violation::repeats`]). Reporting is diagnostic. Enforcement never
-//! depends on it.
+//! every denial on macOS, every refused system call on Linux. Identical
+//! denials are merged into one entry with a count ([`Violation::repeats`]).
+//! Reporting is diagnostic. Enforcement never depends on it.
 //!
 //! # Receipts: evidence of how a run was caged
 //!
-//! When a run has exited, its child handle gives a [`Receipt`]: the policy's
-//! digest ([`policy_digest`]), the preset and base, the backend and tier, the
-//! OS release and build or the kernel release, everything the cage accepted short of the policy
-//! (approximations, `fit` relaxations, waivers, and one field that says
-//! whether there was any), the violation record's coverage and count, and
-//! how the run ended. Store it with the command's output:
+//! When a run has exited, its output (or [`Child::receipt`]) gives a
+//! [`Receipt`]: the policy's digest ([`policy_digest`]), the preset and base,
+//! the backend and tier, the OS release and build or the kernel release,
+//! everything the cage accepted short of the policy (approximations, `fit`
+//! relaxations, waivers, and one field that says whether there was any),
+//! the violation record's coverage and count, and how the run ended. Store
+//! it with the command's output:
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use procage::native::{Cage, Grants};
-//! use procage::policy::presets;
+//! use procage::{Cage, policy::presets};
 //!
 //! let cage = Cage::new(&presets::minimal::v3())?;
-//! let mut child = cage.spawn(&mut std::process::Command::new("/bin/ls"), &Grants::new())?;
-//! child.wait()?;
-//! let receipt = child.receipt().expect("the child exited");
-//! println!("{}", receipt.to_json());
+//! let out = cage.output(&mut std::process::Command::new("/bin/ls"))?;
+//! println!("{}", out.receipt.to_json());
 //! # Ok(())
 //! # }
 //! ```
@@ -196,7 +197,7 @@
 //! it outside every path a later run may write. An empty, complete violation
 //! record in it does not prove that nothing was denied (macOS reports are
 //! best effort). It holds no environment value, argument or path unless the
-//! cage was built with `CageOptions::with_policy_in_receipt`, which adds
+//! cage was built with [`CageOptions::with_policy_in_receipt`], which adds
 //! every path of the policy to each receipt. A reader refuses a newer version
 //! or an unknown field. See the [`receipt`] module for the details.
 //!
@@ -204,31 +205,31 @@
 //!
 //! Before every spawn, a protected, hidden or credential file with a second
 //! name (a hard link) outside the protected set refuses the spawn
-//! (`SpawnError::HardLinks`; see `CageOptions::with_link_exemption` and
-//! [`LinkAudit`]). With `CageOptions::with_handoff_audit`, `Child::audit`
-//! lists the trust-handoff files, symbolic links and git directories (by
-//! name or by layout) a run created or changed. See the [`audit`] module.
+//! ([`SpawnError::HardLinks`]; see [`CageOptions::with_link_exemption`] and
+//! [`LinkAudit`]). With [`CageOptions::with_handoff_audit`],
+//! [`Child::audit`] lists the trust-handoff files, symbolic links and git
+//! directories (by name or by layout) a run created or changed. See the
+//! [`audit`] module.
 //!
 //! # Egress through an allowlist (proxy)
 //!
-//! With the `proxy` feature, a `Network::Proxy` policy and
-//! `CageOptions::with_proxy`, each run reaches only the hosts an allowlist
-//! names, through a proxy of its own (`procage::proxy`), and no other route:
+//! A `Network::Proxy` policy names the hosts a run may reach in its
+//! [`Allowlist`](policy::Allowlist). Each run reaches them through a proxy
+//! of its own (feature `proxy`, on by default; [`proxy`]) and no other route:
 //! macOS and Linux tier T1; a gap on T2. Refusals are in the run's
 //! violations.
 //!
 //! # Async (tokio)
 //!
 //! With the `tokio` feature, `Cage::spawn_async` takes a
-//! `tokio::process::Command` and returns an `AsyncChild` that dereferences
-//! to `tokio::process::Child`: await its exit and read its pipes on the
-//! runtime. The checks, the child sequence and the errors are the std
-//! path's; dropping the handle or awaiting `AsyncChild::kill_all` ends the
-//! run as it does for [`native::Child`]. `AsyncChild::violation_stream`
-//! yields the run's violations as they happen and ends when the record is
-//! complete. Without a runtime on the calling thread the spawn fails with
-//! `SpawnError::NoRuntime` before forking. Without the feature procage has
-//! no async dependency.
+//! `tokio::process::Command` and returns an `AsyncChild`, with the methods
+//! of [`Child`] as `async` where they wait. The checks, the child sequence
+//! and the errors are the std path's; dropping the handle or awaiting
+//! `AsyncChild::kill` ends the run as it does for [`Child`].
+//! `AsyncChild::violation_stream` yields the run's violations as they
+//! happen and ends when the record is complete. Without a runtime on the
+//! calling thread the spawn fails with [`SpawnError::NoRuntime`] before
+//! forking. Without the feature procage has no async dependency.
 //!
 //! Read the [threat model](threat_model) for the adversary, the scope, the
 //! limits of an OS sandbox and the status of every known escape class.
@@ -236,45 +237,161 @@
 pub use procage_policy as policy;
 
 pub mod hygiene;
-
-#[cfg(target_os = "linux")]
-pub mod linux;
-
-#[cfg(target_os = "macos")]
-pub mod macos;
 pub mod threat_model;
 
-/// The backend of the system procage is built for: `procage::macos` on macOS,
-/// `procage::linux` on Linux.
-///
-/// Code that uses only the subset both backends share builds on both
-/// without `cfg`: [`Cage::new`](native::Cage::new),
-/// [`Cage::with_options`](native::Cage::with_options) and
-/// [`Cage::fit`](native::Cage::fit) with
-/// [`CageOptions::default`](native::CageOptions)`().with_lower(…)`,
-/// [`Cage::spawn`](native::Cage::spawn),
-/// [`Cage::spawn_with_fds`](native::Cage::spawn_with_fds),
-/// [`Grants::new`](native::Grants::new)`().bind(…)`, and the
-/// [`Child`](native::Child) methods `kill_all`, `detach`, `dropped_env`,
-/// `tmpdir` and `receipt`. Errors are each backend's own [`SpawnError`](native::SpawnError),
-/// with a `Display` message.
 #[cfg(target_os = "macos")]
-pub use macos as native;
-
-/// The backend of the system procage is built for: `procage::macos` on macOS,
-/// `procage::linux` on Linux.
+#[path = "macos/mod.rs"]
+mod backend;
 #[cfg(target_os = "linux")]
-pub use linux as native;
+#[path = "linux/mod.rs"]
+mod backend;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod error;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod handle;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod options;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use backend::{Cage, Child};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use error::{CageError, GrantError, SpawnError, Step, Unsupported};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use handle::Output;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use options::{CageOptions, SpawnArgs};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use unix::TMPDIR_GRANT;
+
+/// Ends the run of a [`Cage::exec_session`] helper: kills every live
+/// process of the user in session `pid` (the helper's pid), then its process
+/// group. Call it before reaping the helper, while the session's id cannot
+/// belong to another process. Pids 0 and 1 are ignored.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn end_session(pid: u32) {
+    backend::end_session(pid);
+}
+
+/// What only macOS has: the probe of the in-child apply method, whether the
+/// calling process is sandboxed, the path rewrites of a cage, and the
+/// options and cage methods of [`CageOptionsExt`](macos::CageOptionsExt)
+/// and [`CageExt`](macos::CageExt).
+///
+/// The backend applies Seatbelt through libsandbox's private interface,
+/// resolved at runtime: every policy path is resolved to the spelling the
+/// kernel matches (`/tmp/x` becomes `/private/tmp/x`, a
+/// [`PathRewrite`](macos::PathRewrite)), the policy is lowered, and the
+/// profile is compiled once per cage. A spawn forks a child that applies
+/// the compiled profile with system calls only, confirms that it is
+/// sandboxed, consumes the spawn's grant tokens, and only then executes its
+/// target; if any step fails, the target never runs and the error names the
+/// step.
+///
+/// Resolution also lets the child read the *metadata* of each symbolic link
+/// a policy path passes through, and of `/etc`, `/tmp` and `/var`: the
+/// kernel needs it to look up a path in the spelling the caller uses.
+///
+/// **Limits:** the base profiles are curated for macOS 26.6.2 (V4's quiet
+/// denies for 27.2.1); [`Base::V1`](procage_policy::Base::V1) does not run
+/// Xcode's tool shims (`/usr/bin/git`, `/usr/bin/python3`): use
+/// [`Base::V4`](procage_policy::Base::V4). With `Tty::Inherit` the child runs
+/// in its own process group, so its reads from the shared terminal stop with
+/// `SIGTTIN`, like a background job.
+#[cfg(target_os = "macos")]
+pub mod macos {
+    #[doc(hidden)]
+    pub use crate::backend::testing;
+    pub use crate::backend::{
+        ApplyMethod, CageExt, CageOptionsExt, PathRewrite, is_sandboxed, probe,
+    };
+}
+
+/// What only Linux has: the host probe ([`probe`](linux::probe())), the
+/// newest Landlock ABI the backend uses, and the options and cage methods
+/// of [`CageOptionsExt`](linux::CageOptionsExt) and
+/// [`CageExt`](linux::CageExt) (tier, homes, runtime directories, the
+/// Landlock ABI cap).
+///
+/// Linux has no single sandbox call. procage combines kernel features into
+/// a **tier**, chosen by what the host allows:
+///
+/// - **T1**: user, mount, IPC, UTS and (unless the policy allows all
+///   networking) network namespaces, mounts, Landlock and seccomp. Needs
+///   unprivileged user namespaces.
+/// - **T2**: Landlock and seccomp only, as in a Docker container with
+///   default settings or on a host that restricts user namespaces.
+/// - Without either, making a cage fails with
+///   [`Unsupported`]. procage never runs a child
+///   unsandboxed.
+///
+/// A cage lowers a policy for the tier and the kernel's Landlock ABI; a
+/// construct the tier cannot enforce is a capability gap when the cage is
+/// made. A spawn builds everything in the parent (the Landlock ruleset, the
+/// seccomp filter, the mounts and id maps) and forks a child that applies it
+/// with system calls only: session, parent-death signal, namespaces and
+/// mounts (T1), capabilities dropped, resource limits, inherited descriptors
+/// marked close-on-exec, `no_new_privs`, Landlock, seccomp, and a check that
+/// seccomp and `no_new_privs` hold. If any step fails, the target never runs
+/// and the error names the step.
+///
+/// **Kernels.** Both tiers need Landlock, from ABI 1 (Linux 5.13). Each
+/// newer ABI makes more of a policy exact; what an older one cannot express
+/// is a capability gap or, where noted, a stricter rule:
+///
+/// | ABI | Linux | For example | What changes below it |
+/// |---|---|---|---|
+/// | 1 | 5.13 | Ubuntu 22.04 (5.15) | No sandbox below. |
+/// | 3 | 6.2 | Ubuntu 22.04 HWE, 23.10 (6.5) | Landlock cannot deny truncation: procage refuses `truncate(2)` by path and `open` with `O_TRUNC` without write access everywhere, also inside writable paths (truncate through a descriptor opened for writing instead), and `openat2` fails with `ENOSYS`. Debian 12 (6.1) is at ABI 2. |
+/// | 4 | 6.7 | Ubuntu 24.04 (6.8) | No TCP rules: with the network off, seccomp still refuses IP sockets, but a TCP socket the caller hands over can connect. |
+/// | 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: `Signals::SelfAndChildren` is a gap. A harness that needs signals may choose `Signals::SameUser` (every process of the same user) and tell its user. Abstract Unix sockets are not scoped. |
+/// | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is a gap on T2 and an approximation on T1. |
+/// | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send. |
+///
+/// procage uses the rights up to ABI [`BACKEND_MAX_ABI`](linux::BACKEND_MAX_ABI).
+/// Distributions backport Landlock (RHEL 9.6 has ABI 5), so
+/// [`probe`](linux::probe()) asks the kernel rather than reading its
+/// version, and [`CageOptionsExt::with_landlock_abi`](linux::CageOptionsExt::with_landlock_abi)
+/// lowers and enforces a policy as on an older kernel.
+///
+/// **Hard-deny classes, hidden paths and sockets.** The data-driven classes
+/// (`secrets`, `trust-handoff`, `persistence`) hold where no rule reaches
+/// their paths. Where one does, T1 masks the paths that exist at spawn (an
+/// approximation the caller accepts by name) and T2 cannot enforce them (a
+/// gap). A hidden path that no write rule reaches is kept out on T2 by
+/// granting the trees around it entry by entry, as listed at spawn
+/// (accepted with
+/// [`LowerOptions::accept_spawn_snapshot`](procage_policy::LowerOptions::accept_spawn_snapshot)).
+/// With `Network::All` (or `ipc.unix_sockets` set) the `service-handoff` and
+/// `container-engines` classes keep the child from the D-Bus buses, the
+/// systemd managers and container engines, found in the system locations and
+/// every runtime directory when the cage is made and at each spawn.
+///
+/// **Limits:** no PID namespace or private `/proc`, so signal scoping needs
+/// Landlock ABI 6; with `Lifetime::Tree`, a descendant that double-forks and
+/// starts its own session outlives the run; no loopback networking (a gap on
+/// both tiers); `Network::Proxy` needs T1; on T2, Unix-socket restrictions
+/// need Landlock ABI 9, and protect (and hide inside a writable tree) are
+/// gaps; glob rules are gaps on both tiers; the probe is cached per process.
+#[cfg(target_os = "linux")]
+pub mod linux {
+    #[doc(hidden)]
+    pub use crate::backend::testing;
+    pub use crate::backend::{BACKEND_MAX_ABI, CageExt, CageOptionsExt, Probe, probe};
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod audit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use audit::{Audit, HandoffFinding, HandoffKind, LinkAudit, LinkFinding};
 #[cfg(all(feature = "tokio", any(target_os = "macos", target_os = "linux")))]
 mod async_child;
+#[cfg(all(feature = "tokio", any(target_os = "macos", target_os = "linux")))]
+pub use async_child::AsyncChild;
 #[cfg(all(feature = "proxy", any(target_os = "macos", target_os = "linux")))]
 mod proxied;
-/// The egress proxy a cage runs per run (feature `proxy`; see
-/// `CageOptions::with_proxy`).
+/// The egress proxy a cage runs for each run of a `Network::Proxy` policy
+/// (feature `proxy`, on by default).
 #[cfg(feature = "proxy")]
 pub use procage_proxy as proxy;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -303,4 +420,4 @@ pub mod violation;
 #[cfg(all(feature = "tokio", any(target_os = "macos", target_os = "linux")))]
 pub use violation::ViolationStream;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use violation::{Coverage, DeniedBy, Violation, Violations};
+pub use violation::{Coverage, DeniedBy, Violation, ViolationKind, Violations};

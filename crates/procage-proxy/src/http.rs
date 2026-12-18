@@ -3,8 +3,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-use crate::allow::split_port;
 use crate::{Host, Protocol, Reason, Refusal, Shared, shown};
+use procage_policy::net::split_port;
 
 /// The longest request head read.
 const MAX_HEAD: usize = 16 * 1024;

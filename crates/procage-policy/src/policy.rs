@@ -19,6 +19,10 @@ use crate::path::AbsPath;
 use crate::seatbelt;
 
 /// The kind of access a file rule or grant gives.
+///
+/// Closed: these five kinds are the model of file access (allow read,
+/// write or exec; take write or all access away), and every backend lowers
+/// each of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -47,6 +51,7 @@ pub enum Access {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum FsTarget {
     /// Exactly this path.
     Literal(AbsPath),
@@ -75,9 +80,28 @@ impl FsRule {
     pub fn new(access: Access, target: FsTarget) -> Self {
         Self { access, target }
     }
+
+    /// A rule giving `access` to `path` and everything below it
+    /// ([`FsTarget::Subpath`]).
+    ///
+    /// ```
+    /// use procage_policy::{AbsPath, Access, FsRule};
+    /// let rule = FsRule::tree(Access::Write, AbsPath::new("/work")?);
+    /// # Ok::<(), procage_policy::PathError>(())
+    /// ```
+    pub fn tree(access: Access, path: AbsPath) -> Self {
+        Self::new(access, FsTarget::Subpath(path))
+    }
+
+    /// A rule giving `access` to exactly `path` ([`FsTarget::Literal`]).
+    pub fn file(access: Access, path: AbsPath) -> Self {
+        Self::new(access, FsTarget::Literal(path))
+    }
 }
 
 /// A set of ports.
+///
+/// Closed: every port, or a list of them.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -105,13 +129,16 @@ pub enum Network {
     None,
     /// Connect to and listen on the loopback interface.
     Loopback(Ports),
-    /// Connect only to a proxy listening on loopback.
-    Proxy {
-        /// HTTP (CONNECT) proxy port.
-        http: Option<Port>,
-        /// SOCKS5 proxy port.
-        socks: Option<Port>,
-    },
+    /// Connect only to the run's own proxy, which reaches the hosts the
+    /// allowlist names and nothing else. Each run gets the proxy on
+    /// loopback listeners of its own (HTTP `CONNECT` and SOCKS5, both
+    /// decided by this allowlist), and the proxy variables (`HTTP_PROXY`,
+    /// `HTTPS_PROXY`, `ALL_PROXY`) name them. macOS and Linux tier T1; a
+    /// gap on T2. Needs procage's `proxy` feature (on by default).
+    ///
+    /// A proxy of the caller's own on a fixed loopback port is
+    /// [`Network::Loopback`] with the proxy variables set on the command.
+    Proxy(crate::net::Allowlist),
     /// Connect to and listen on any IP address. Unix sockets only at
     /// [`Ipc::unix_sockets`], as with the network off, so the D-Bus and
     /// container-engine sockets stay out of reach on every Linux tier. On
@@ -133,6 +160,7 @@ pub enum Network {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum Exec {
     /// Where an [`Access::Exec`] rule, a grant or the base allows it.
     #[default]
@@ -167,6 +195,7 @@ impl Exec {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum Signals {
     /// Itself and its descendants.
     SelfAndChildren,
@@ -191,6 +220,7 @@ pub enum Signals {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum Lifetime {
     /// Every process the child starts belongs to the run and is killed when
     /// it ends, wherever it was reparented and also after the child exited.
@@ -262,6 +292,7 @@ pub struct Ipc {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case", deny_unknown_fields)
 )]
+#[non_exhaustive]
 pub enum EnvPolicy {
     /// Only these variables are passed.
     Allowlist(Vec<String>),
@@ -305,6 +336,7 @@ pub struct Rlimits {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "kebab-case")
 )]
+#[non_exhaustive]
 pub enum Tty {
     /// No controlling terminal.
     #[default]
@@ -538,6 +570,12 @@ pub struct Policy {
     pub base: Base,
     /// The preset this policy was built from, if any (informational).
     pub preset: Option<PresetTag>,
+    /// The directory a run starts in when its command names none (a
+    /// directory set on the command wins). It gives no access: a read,
+    /// write or exec rule of the policy must cover it
+    /// ([`PolicyError::Workdir`]). Every preset that takes a workspace sets
+    /// it to the workspace; `None` starts runs in the caller's directory.
+    pub workdir: Option<AbsPath>,
     /// Hard-deny classes removed by name.
     pub waive: BTreeSet<HardDenyClass>,
     /// Per-spawn grants.
@@ -550,12 +588,18 @@ pub struct Policy {
 
 /// A policy whose parts contradict each other.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum PolicyError {
     /// `Exec::Never` or `Exec::Program` together with an `Exec` rule or
     /// grant.
     ExecConflict,
-    /// `Network::Proxy` with neither port set.
-    EmptyProxy,
+    /// The `workdir` is not readable under the policy's own rules: no read,
+    /// write or exec rule (literal or subpath) covers it, or a hide rule
+    /// does. A run would start where it cannot read.
+    Workdir {
+        /// The directory.
+        path: AbsPath,
+    },
     /// `Ports::List` with no port.
     EmptyPorts,
     /// A grant whose access is protect or hide.
@@ -587,9 +631,11 @@ impl fmt::Display for PolicyError {
                 "exec is `never` or `program` (only the spawned program) but a rule or \
                      grant allows exec: remove it, or use `granted`",
             ),
-            PolicyError::EmptyProxy => {
-                f.write_str("proxy network names neither an http nor a socks port")
-            }
+            PolicyError::Workdir { path } => write!(
+                f,
+                "the workdir {path} is not readable under the policy: add a read rule for it, \
+                 or choose a directory a rule grants"
+            ),
             PolicyError::EmptyPorts => f.write_str("a port list is empty"),
             PolicyError::GrantAccess { name } => {
                 write!(f, "grant {name} must give read, write or exec")
@@ -615,6 +661,25 @@ fn ports_ok(ports: &Ports) -> bool {
 }
 
 impl Policy {
+    /// Whether a read, write or exec rule (literal or subpath) covers
+    /// `dir` and no hide rule does.
+    fn grants_reading(&self, dir: &AbsPath) -> bool {
+        let covers = |rule: &FsRule| match &rule.target {
+            FsTarget::Literal(p) => p == dir,
+            FsTarget::Subpath(p) => dir.starts_with_path(p),
+            FsTarget::Glob(_) => false,
+        };
+        let granted = self
+            .fs
+            .iter()
+            .any(|r| matches!(r.access, Access::Read | Access::Write | Access::Exec) && covers(r));
+        let hidden = self
+            .fs
+            .iter()
+            .any(|r| r.access == Access::Hide && covers(r));
+        granted && !hidden
+    }
+
     /// Checks the rules that span several fields. [`crate::lower()`] calls it
     /// first; it returns every problem, not only the first.
     pub fn validate(&self) -> Result<(), Vec<PolicyError>> {
@@ -624,13 +689,15 @@ impl Policy {
         if self.process.exec.program_only() && (grants_exec || rules_exec) {
             errors.push(PolicyError::ExecConflict);
         }
-        match &self.net {
-            Network::Proxy {
-                http: None,
-                socks: None,
-            } => errors.push(PolicyError::EmptyProxy),
-            Network::Loopback(ports) if !ports_ok(ports) => errors.push(PolicyError::EmptyPorts),
-            _ => {}
+        if let Network::Loopback(ports) = &self.net
+            && !ports_ok(ports)
+        {
+            errors.push(PolicyError::EmptyPorts);
+        }
+        if let Some(dir) = &self.workdir
+            && !self.grants_reading(dir)
+        {
+            errors.push(PolicyError::Workdir { path: dir.clone() });
         }
         let mut names = BTreeSet::new();
         for grant in &self.grants {

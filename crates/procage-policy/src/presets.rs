@@ -72,6 +72,9 @@
 //! | [`build::v1`] | as `agent_workspace`, plus loopback network |
 //! | [`build::v2`], [`build::v3`], [`build::v4`] | as `build::v1`, plus Unix sockets in the workspace |
 //!
+//! Every preset that takes a workspace sets [`Policy::workdir`](crate::Policy::workdir)
+//! to it: a run whose command names no directory starts there.
+//!
 //! Every preset keeps the default [`Lifetime::Run`](crate::Lifetime::Run):
 //! the processes a forking preset's child starts end with the run. On Linux
 //! `setsid` fails inside them; their macOS profiles end with
@@ -542,6 +545,7 @@ fn workspace(p: &mut Policy, root: &AbsPath, access: &[Access]) {
     });
     p.process.fork = true;
     p.process.signals = Signals::SelfAndChildren;
+    p.workdir = Some(root.clone());
 }
 
 /// `minimal`: a base profile and nothing else.

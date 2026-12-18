@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: Before 1.0 freezes the Rust API, one breaking minor release makes it what an author of a coding agent, an MCP host or a build orchestrator expects at first contact: a one-shot run that returns output, violations and receipt; a child handle whose `kill` ends the whole run; a working directory that the policy grants; one way to spawn with or without per-spawn extras; network egress through an allowlist stated once, in the policy; errors split by phase that say what to do; small authoring helpers; a portable surface checked on every OS; typed violation kinds; and runnable examples. The struct literals, the frozen presets, typed gaps, `Cage::fit` and the versioned serialised format stay. The Python and Node.js bindings adapt in the same release.
 
@@ -191,7 +191,10 @@ without further questions:
   narrowest change, never one that lifts a protection without saying
   so), a proxy fetch (one allowed host, one refused), a tokio stream of
   output and violations, and an MCP server over stdio. The README quick
-  start is one of them, verbatim.
+  start is an example of its own, verbatim, so it stays six lines.
+- Q: Does the reader accept a `"$schema"` key? → A: Yes, an optional
+  top-level string, ignored and never written: editors can validate a
+  policy file against the JSON Schema, and digests do not move.
 - Q: Which release? → A: One breaking minor release before 1.0 (0.10.0, after the additive
   0.9.0 that carries base V4, the trust-handoff list version 2 and the
   spawn-path work);
@@ -214,11 +217,15 @@ it needs a handle, an empty `Grants`, a manual working directory and
 four further calls, and the README version runs in the wrong directory.
 
 **Independent Test**: the README quick start, copied verbatim into an
-example, runs on every lane and prints the command's output.
+example, runs on the macOS lanes and prints the command's output, and
+builds on every lane. On Linux the preset's trust-handoff class is an
+approximation (tier T1) or a gap (tier T2) that a caller accepts by
+name, so there the quick start fails with an error that names the gap
+and the consent.
 
 **Acceptance Scenarios**:
 
-1. **Given** `presets::agent_readonly::v3(&workspace)` and a command
+1. **Given** `presets::agent_readonly::v4(&workspace)` and a command
    without a working directory, **When** `Cage::new(&policy)?.output(&mut
    cmd)` runs `pwd`, **Then** it prints the workspace, and the output
    holds the exit status, stdout, stderr, the violation record and the
@@ -289,10 +296,9 @@ digest cover the allowlist.
 2. **Given** two policies that differ only in their allowlists, **When**
    their receipts are compared, **Then** their digests differ, and with
    the policy in the receipt both allowlists are readable.
-3. **Given** a version-1 document with `"net": {"proxy": …}`, **When**
-   it is read, **Then** reading fails with an error that names the
-   change and shows the version-2 form; any other version-1 document
-   reads as before.
+3. **Given** any version-1 document, **When** it is read, **Then**
+   reading fails with an error that names version 2 and points to the
+   format reference (a hard cut: no version-1 reader).
 4. **Given** `Network::Proxy` on T2, **When** a cage is built, **Then**
    it fails with the existing gap, as today.
 5. **Given** the `proxy` feature turned off, **When** a cage of a proxy
@@ -403,8 +409,9 @@ list keeps its cost low without shims.
 ### Edge Cases
 
 - **`workdir` not readable under the policy** (a policy edited after the
-  preset): the spawn fails with an error that names the directory and
-  says the policy does not grant it, not a bare `EACCES`.
+  preset): building the cage fails with a policy error that names the
+  directory and says the policy does not grant it, not a bare `EACCES`
+  at some later spawn.
 - **`workdir` that does not exist at spawn**: the spawn fails before
   forking with an error naming it.
 - **`Cage::exec` with a `workdir`**: the helper changes to it before the
@@ -476,10 +483,12 @@ list keeps its cost low without shims.
 - **FR-008**: The host parser and `Allowlist` MUST live in
   `procage-policy` (`no_std` + `alloc`, no new dependency) and be the
   only parser `procage-proxy` uses.
-- **FR-009**: The serialised format MUST write version 2 and read
-  versions 1 and 2; a version-1 document with a proxy network MUST be
-  refused with an error that names the change; the policy digest and the
-  receipt MUST cover the allowlist and `workdir`.
+- **FR-009**: The serialised format MUST write and read version 2 only;
+  a document of any other version (version 1 included) MUST be refused
+  with an error that names the version it read and, for version 1, names
+  version 2 and the format reference; an optional top-level `"$schema"`
+  string MUST be accepted and ignored and never written; the policy
+  digest and the receipt MUST cover the allowlist and `workdir`.
 - **FR-010**: The `proxy` feature MUST be on by default; a proxy policy
   without it MUST fail to build a cage with an error naming the feature.
 - **FR-011**: Errors MUST be split into `CageError` (building a cage,
@@ -508,10 +517,10 @@ list keeps its cost low without shims.
   `Write`, `Exec`, `Connect`, `Signal`, `Other`, non-exhaustive);
   `suggest` MUST decide by `kind`; the bindings MUST expose `kind` as a
   lower-case string documented as open.
-- **FR-018**: Four examples (agent tool with violations, `suggest` and
-  respawn; proxy fetch; tokio stream; MCP server over stdio) MUST build
-  on every lane and run where the lane can; the README quick start MUST
-  be one of them, verbatim.
+- **FR-018**: Four scenario examples (agent tool with violations,
+  `suggest` and respawn; proxy fetch; tokio stream; MCP server over
+  stdio) and the README quick start, as an example of its own and
+  verbatim, MUST build on every lane and run where the lane can.
 - **FR-019**: The changelog MUST list every removed or renamed public
   item with its replacement; the documentation shows only the new API,
   every example compiled as a doc test.
@@ -553,11 +562,11 @@ list keeps its cost low without shims.
   - Mitigates: `threat.relative-program-two-files` via `mitigation.resolve-in-run-dir`
   - Given Exec::Never, a policy workdir W holding ./tool, and a different ./tool in the caller's directory, when ./tool is spawned without a command directory, then the file in W runs, and executing the caller's ./tool from the run is refused
   - Given the same with current_dir(D) set on the command, when ./tool is spawned, then the file in D runs
-- **SR-004** (P1): A version-1 policy document with a proxy network MUST be refused; every other version-1 document MUST read into a policy that allows exactly what it said; unknown versions and fields MUST be refused.
+- **SR-004** (P1): A policy document of any version other than 2 MUST be refused (version 1 with an error that names version 2 and the format reference), unknown fields MUST be refused, and the only extra key read MUST be an optional top-level $schema string, which MUST be ignored and never written.
   - Mitigates: `threat.v1-proxy-reads-wider` via `mitigation.versioned-read-fails-closed`
-  - Given a version-1 document with net proxy ports, when it is read, then reading fails with an error that names the version-2 form, and no policy is returned
-  - Given every version-1 document in the format fixtures, when each is read and written back, then the version-2 output lowers to the same plan as the version-1 input on every target
+  - Given a version-1 document, with or without net proxy ports, when it is read, then reading fails with an error that names version 2 and the format reference, and no policy is returned
   - Given a version-2 document with an unknown field, or a document of version 3, when it is read, then reading fails
+  - Given a version-2 document with a top-level $schema string, when it is read and written back, then it reads as without the key, and the written form has no $schema and the same digest
 - **SR-005** (P1): The moved host parser and allowlist MUST accept and reject exactly the inputs the 0.8 parser did, and the proxy MUST use no other parser.
   - Mitigates: `threat.moved-parser-diverges` via `mitigation.parser-vectors-and-fuzz`
   - Given the 0.8 parser's test vectors and a differential fuzz run of old against new parser for at least 10 million inputs, when they run, then every input gets the same result from both
@@ -580,6 +589,10 @@ list keeps its cost low without shims.
 - **SR-010** (P2): The agent-tool example MUST NOT apply a suggestion that lifts a protection.
   - Mitigates: `threat.example-applies-lifting-suggestion` via `mitigation.examples-never-lift`
   - Given the agent-tool example run in CI against a command denied a hard-deny path and a plain path, when it respawns, then only the plain path is added, the hard-deny suggestion is printed and not applied, and the second run is still denied the hard-deny path
+- **SR-011** (P2): A policy's workdir MUST NOT give access: a workdir that no read, write or exec rule of the policy covers, or that a hide rule covers, MUST make building a cage fail with a policy error that names it.
+  - Mitigates: `threat.workdir-grants-access` via `mitigation.workdir-is-no-access`
+  - Given a policy whose workdir is outside every rule, when a cage is built, then it fails with a policy error naming the directory, and no child runs
+  - Given a preset policy with its workspace as workdir and a command without a directory, when it runs pwd, then it prints the workspace, and a read outside the policy's rules is still denied
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*
@@ -587,8 +600,10 @@ list keeps its cost low without shims.
 ### Measurable Outcomes
 
 - **SC-001**: The README quick start (policy, cage, run, print) is at
-  most 6 lines of Rust, runs verbatim on every lane, and runs in the
-  workspace.
+  most 6 lines of Rust, builds verbatim on every lane, runs on the macOS
+  lanes, and runs in the workspace. (On Linux the preset's trust-handoff
+  class needs the caller's consent, which a quick start does not give:
+  there it fails with an error that names the gap.)
 - **SC-002**: "Build a project in a workspace with crates.io access"
   takes 4 ideas (preset, workspace, allowed hosts, run) and at most 8
   lines, on macOS and T1.

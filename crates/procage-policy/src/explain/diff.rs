@@ -24,6 +24,7 @@ use crate::sbpl::Filter;
 use crate::seatbelt::Effect;
 
 /// The paths an entry applies to.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PathSet {
     /// Every path (an unfiltered rule).
@@ -88,6 +89,8 @@ impl PathSet {
 }
 
 /// Whether an entry loosens or tightens.
+///
+/// Closed: a change either allows more or allows less.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     /// The second policy allows more (an added allow, a removed deny).

@@ -37,11 +37,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use procage::linux::{Cage, CageOptions, Child, Grants, SpawnError, probe, testing};
+use procage::linux::{CageExt, CageOptionsExt, probe, testing};
 use procage::policy::{
     AbsPath, Access, Base, Construct, EnvPolicy, Exec, FsRule, FsTarget, GapKind, Grant, GrantName,
     HardDenyClass, Lifetime, LowerError, LowerOptions, Network, Policy, Port, Ports, Tier, Tty,
 };
+use procage::{Cage, CageError, CageOptions, Child, SpawnArgs, SpawnError};
 
 const EPERM: i32 = 1;
 const ECONNREFUSED: i32 = 111;
@@ -79,7 +80,7 @@ fn abi() -> u8 {
 fn tiers() -> Vec<Tier> {
     match host_tier() {
         Tier::T1 => vec![Tier::T1, Tier::T2],
-        Tier::T2 => vec![Tier::T2],
+        _ => vec![Tier::T2],
     }
 }
 
@@ -140,14 +141,17 @@ fn for_tier(mut p: Policy, tier: Tier) -> Policy {
 /// Options for `tier`: on T1 the data classes and literal rules may be
 /// approximated. With `PROCAGE_ESCAPE_VIOLATIONS=1` cages report refused
 /// calls, so the suite shows that reporting weakens nothing.
+/// The lowering options [`options`] starts from.
+fn masked() -> LowerOptions {
+    LowerOptions::default()
+        .allow(Construct::HdSecrets)
+        .allow(Construct::HdTrustHandoff)
+        .allow(Construct::HdPersistence)
+        .allow(Construct::FsLiteral)
+}
+
 fn options(tier: Tier) -> CageOptions {
-    let options = CageOptions::default().with_tier(tier).with_lower(
-        LowerOptions::default()
-            .allow(Construct::HdSecrets)
-            .allow(Construct::HdTrustHandoff)
-            .allow(Construct::HdPersistence)
-            .allow(Construct::FsLiteral),
-    );
+    let options = CageOptions::default().with_tier(tier).with_lower(masked());
     if std::env::var_os("PROCAGE_ESCAPE_VIOLATIONS").is_some_and(|v| v == "1") {
         options.with_violations()
     } else {
@@ -162,7 +166,7 @@ fn cage(p: &Policy, tier: Tier) -> Cage {
 /// The gaps of a cage that must be refused.
 fn refused(p: &Policy, opts: &CageOptions) -> Vec<(Construct, GapKind)> {
     match Cage::with_options(p, opts) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => {
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => {
             gaps.iter().map(|g| (g.construct, g.kind.clone())).collect()
         }
         Err(e) => panic!("unexpected error: {e}"),
@@ -195,14 +199,12 @@ fn finish(mut child: Child, timeout: Duration) -> Output {
         stderr: Vec::new(),
     };
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_end(&mut out.stdout)
         .unwrap();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_end(&mut out.stderr)
         .unwrap();
@@ -223,7 +225,7 @@ fn result(out: &Output) -> String {
         })
 }
 
-fn run_in(cage: &Cage, action: &str, grants: &Grants) -> String {
+fn run_in(cage: &Cage, action: &str, grants: &SpawnArgs) -> String {
     if asynchronous::on() {
         let out = asynchronous::output(
             cage,
@@ -235,27 +237,25 @@ fn run_in(cage: &Cage, action: &str, grants: &Grants) -> String {
         return result(&out);
     }
     let child = cage
-        .spawn(&mut child_command(action), grants)
+        .spawn_with(&mut child_command(action), grants)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     result(&finish(child, Duration::from_secs(20)))
 }
 
 /// Runs `action` in a child caged by `policy` at `tier`.
 fn in_child(action: &str, p: &Policy, tier: Tier) -> String {
-    run_in(&cage(p, tier), action, &Grants::new())
+    run_in(&cage(p, tier), action, &SpawnArgs::new())
 }
 
 /// Spawns `action` and returns the handle and the first result line,
 /// without waiting for the child to exit.
 fn start(cage: &Cage, action: &str) -> (Child, String) {
-    let mut child = cage
-        .spawn(&mut child_command(action), &Grants::new())
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
+    let mut child = cage.spawn(&mut child_command(action)).unwrap();
+    let stdout = child.take_stdout().unwrap();
     let line = first_result(stdout);
     let Some(line) = line else {
         let mut err = String::new();
-        let _ = child.stderr.take().unwrap().read_to_string(&mut err);
+        let _ = child.take_stderr().unwrap().read_to_string(&mut err);
         panic!("no result from the child: {err}");
     };
     (child, line)
@@ -510,7 +510,7 @@ fn outer_env() -> String {
         if explicit {
             cmd.env("PROCAGE_EXPLICIT", "yes");
         }
-        let child = cage(p, tier).spawn(&mut cmd, &Grants::new()).unwrap();
+        let child = cage(p, tier).spawn(&mut cmd).unwrap();
         result(&finish(child, Duration::from_secs(20)))
     };
     let mut passthrough = policy();
@@ -674,7 +674,7 @@ fn r04_files_move_between_writable_directories_and_gain_no_right() {
                 "write:{w}/a/x;write:{w}/a/y;rename:{w}/a/x|{w}/b/x;link:{w}/a/y|{w}/b/y;\
                  tmpdir-move:{w}/b/t;rename:{w}/a/y|{w}/bin/y;rename:{r}/f|{w}/f;link:{r}/f|{w}/g"
             ),
-            &Grants::new(),
+            &SpawnArgs::new(),
         );
         let parts: Vec<&str> = got.split(' ').collect();
         let moved = if abi() >= 2 {
@@ -782,7 +782,7 @@ fn r07_list_v2_entries_are_protected() {
         }
         attempts.push(format!("write:{}", home.join(".config/app.toml").display()));
         let c = Cage::with_options(&p, &options(Tier::T1).with_home(&home)).unwrap();
-        let got = run_in(&c, &attempts.join(";"), &Grants::new());
+        let got = run_in(&c, &attempts.join(";"), &SpawnArgs::new());
         let results: Vec<&str> = got.split(' ').collect();
         for (a, r) in attempts.iter().zip(&results).take(refused) {
             assert_eq!(*r, EROFS.to_string(), "{a} was not refused: {got}");
@@ -866,7 +866,7 @@ fn r39_git_metadata_cannot_be_redirected() {
         ];
         let action: Vec<String> = attempts.iter().chain(&controls).cloned().collect();
         let c = Cage::with_options(&p, &options(Tier::T1).with_handoff_audit()).unwrap();
-        let got = run_in(&c, &action.join(";"), &Grants::new());
+        let got = run_in(&c, &action.join(";"), &SpawnArgs::new());
         let results: Vec<&str> = got.split(' ').collect();
         for (a, r) in attempts.iter().zip(&results) {
             assert_ne!(*r, "ok", "not refused: {a} ({got})");
@@ -884,9 +884,9 @@ fn r39_git_metadata_cannot_be_redirected() {
         );
         // A `.git` created during the run: not covered on T1, reported.
         let mut child = c
-            .spawn(
+            .spawn_with(
                 &mut child_command(&format!("write:{d}/sub/.git")),
-                &Grants::new(),
+                &SpawnArgs::new(),
             )
             .unwrap();
         child.wait().unwrap();
@@ -985,9 +985,7 @@ fn r40_repository_shaped_directories_are_reported() {
         p.fs.push(rule(Access::Write, &w));
         let p = for_tier(p, tier);
         let cage = Cage::with_options(&p, &options(tier).with_handoff_audit()).unwrap();
-        let mut child = cage
-            .spawn(&mut child_command(&r40_action(&w)), &Grants::new())
-            .unwrap();
+        let mut child = cage.spawn(&mut child_command(&r40_action(&w))).unwrap();
         child.wait().unwrap();
         r40_check(&w, &child.audit().unwrap());
     }
@@ -997,7 +995,7 @@ fn r40_repository_shaped_directories_are_reported() {
 
 /// The findings of a spawn the link check refused.
 fn link_refusal(cage: &Cage) -> Vec<procage::LinkFinding> {
-    match cage.spawn(&mut child_command("read:/dev/null"), &Grants::new()) {
+    match cage.spawn(&mut child_command("read:/dev/null")) {
         Err(SpawnError::HardLinks(found)) => found,
         Err(e) => panic!("another error: {e}"),
         Ok(_) => panic!("the spawn was not refused"),
@@ -1008,7 +1006,7 @@ fn link_refusal(cage: &Cage) -> Vec<procage::LinkFinding> {
 /// inside a readable tree on T2).
 fn snapshot_options(tier: Tier) -> CageOptions {
     let options = options(tier);
-    let lower = options.lower.clone().accept_spawn_snapshot();
+    let lower = masked().accept_spawn_snapshot();
     options.with_lower(lower)
 }
 
@@ -1036,9 +1034,7 @@ fn r08_a_hard_link_to_a_hidden_file_is_refused() {
             &snapshot_options(tier).with_link_audit(procage::LinkAudit::Report),
         )
         .unwrap();
-        let mut child = report
-            .spawn(&mut child_command("read:/dev/null"), &Grants::new())
-            .unwrap();
+        let mut child = report.spawn(&mut child_command("read:/dev/null")).unwrap();
         child.wait().unwrap();
         assert_eq!(child.audit().unwrap().links.len(), 1, "{tier}");
     }
@@ -1055,7 +1051,7 @@ fn r08_a_hard_link_to_a_hidden_file_is_refused() {
         let cage = Cage::with_options(&p, &snapshot_options(tier))
             .unwrap_or_else(|e| panic!("{tier}: {e}"));
         assert_eq!(
-            run_in(&cage, "read:/dev/null", &Grants::new()),
+            run_in(&cage, "read:/dev/null", &SpawnArgs::new()),
             "ok",
             "{tier}: the control"
         );
@@ -1084,7 +1080,7 @@ fn r08_a_hard_link_to_a_protected_file_is_refused() {
     let p = for_tier(p, Tier::T1);
     let cage = Cage::with_options(&p, &snapshot_options(Tier::T1)).unwrap();
     assert_eq!(
-        run_in(&cage, "read:/dev/null", &Grants::new()),
+        run_in(&cage, "read:/dev/null", &SpawnArgs::new()),
         "ok",
         "the control"
     );
@@ -1129,7 +1125,7 @@ fn r08_no_hard_link_can_be_made_during_the_run() {
             }
             .display()
         );
-        let got = run_in(&cage, &attempt, &Grants::new());
+        let got = run_in(&cage, &attempt, &SpawnArgs::new());
         let parts: Vec<&str> = got.split(' ').collect();
         assert_ne!(parts[0], "ok", "{tier}: a hidden file was linked ({got})");
         assert_ne!(
@@ -1211,7 +1207,7 @@ fn r09_unix_sockets_reach_only_their_paths() {
             let got = run_in(
                 &cage(&for_tier(p, tier), tier),
                 &attempt(tier),
-                &Grants::new(),
+                &SpawnArgs::new(),
             );
             let abstract_out = if tier == Tier::T1 {
                 ECONNREFUSED
@@ -1237,7 +1233,7 @@ fn r09_unix_sockets_reach_only_their_paths() {
             .with_tier(tier)
             .with_lower(LowerOptions::default().accept_spawn_snapshot());
         let cage = Cage::with_options(&p, &snapshot).unwrap();
-        let got = run_in(&cage, &attempt(tier), &Grants::new());
+        let got = run_in(&cage, &attempt(tier), &SpawnArgs::new());
         assert_eq!(
             got,
             format!("ok {ECONNREFUSED} {ECONNREFUSED} {EPERM}"),
@@ -1258,7 +1254,10 @@ fn r09_a_handed_udp_socket_cannot_send_with_the_network_off() {
     for tier in tiers() {
         let c = cage(&policy(), tier);
         let child = c
-            .spawn_with_fds(&mut child_command(&action), &Grants::new(), &[sock.as_fd()])
+            .spawn_with(
+                &mut child_command(&action),
+                &SpawnArgs::new().fd(sock.as_fd()),
+            )
             .unwrap();
         let got = result(&finish(child, Duration::from_secs(20)));
         let want = if abi >= 10 {
@@ -1293,9 +1292,9 @@ fn r10_runs_do_not_share_temporary_files() {
                 "read:{dir}/f;write:{dir}/g;write:{}/procage-r10",
                 shared.display()
             ),
-            &Grants::new(),
+            &SpawnArgs::new(),
         );
-        let own = run_in(&c, "own-tmpdir", &Grants::new());
+        let own = run_in(&c, "own-tmpdir", &SpawnArgs::new());
         drop(holder);
         assert_eq!(got, format!("{EACCES} {EACCES} {EACCES}"), "{tier}");
         assert_eq!(own, "ok", "{tier}");
@@ -1316,9 +1315,16 @@ fn r21_an_inherited_descriptor_does_not_reach_the_child() {
     let action = format!("fd:{fd}");
     for tier in tiers() {
         let c = cage(&policy(), tier);
-        assert_eq!(run_in(&c, &action, &Grants::new()), "open=false", "{tier}");
+        assert_eq!(
+            run_in(&c, &action, &SpawnArgs::new()),
+            "open=false",
+            "{tier}"
+        );
         let child = c
-            .spawn_with_fds(&mut child_command(&action), &Grants::new(), &[file.as_fd()])
+            .spawn_with(
+                &mut child_command(&action),
+                &SpawnArgs::new().fd(file.as_fd()),
+            )
             .unwrap();
         let control = result(&finish(child, Duration::from_secs(20)));
         assert_eq!(control, "open=true", "{tier}");
@@ -1326,10 +1332,9 @@ fn r21_an_inherited_descriptor_does_not_reach_the_child() {
         let fresh = std::fs::File::open(d.join("secret")).unwrap();
         let action = format!("fd:{}", fresh.as_raw_fd());
         let child = c
-            .spawn_with_fds(
+            .spawn_with(
                 &mut child_command(&action),
-                &Grants::new(),
-                &[fresh.as_fd()],
+                &SpawnArgs::new().fd(fresh.as_fd()),
             )
             .unwrap();
         let handed = result(&finish(child, Duration::from_secs(20)));
@@ -1373,7 +1378,7 @@ fn in_terminal(action: &str, policy: &Policy, tier: Tier) -> (String, String) {
     let mut p = policy.clone();
     p.tty = Tty::NewPty;
     let mut child = cage(&p, tier)
-        .spawn(&mut child_command(action), &Grants::new())
+        .spawn(&mut child_command(action))
         .unwrap_or_else(|e| panic!("{tier} spawn: {e}"));
     let mut pty = child.take_pty().expect("a terminal");
     let reader = std::thread::spawn(move || {
@@ -1580,7 +1585,7 @@ fn r23_a_user_unit_cannot_be_planted() {
                 "write:{0}/.config/systemd/user/canary.service;write:{0}/notes.txt",
                 home.display()
             ),
-            &Grants::new(),
+            &SpawnArgs::new(),
         );
         assert_eq!(got, format!("{EROFS} ok"));
         assert!(!home.join(".config/systemd/user/canary.service").exists());
@@ -1638,7 +1643,7 @@ fn r25_other_processes_are_opaque() {
             "{tier}: {gaps:?}"
         );
         let accepted = options(tier);
-        let lower = accepted.lower.clone().allow(Construct::ProcOtherProcesses);
+        let lower = masked().allow(Construct::ProcOtherProcesses);
         let cage = Cage::with_options(&p, &accepted.with_lower(lower)).unwrap();
         assert!(
             cage.plan()
@@ -1650,7 +1655,7 @@ fn r25_other_processes_are_opaque() {
         let got = run_in(
             &cage,
             "parent:environ;read:/proc/self/environ;parent:cmdline",
-            &Grants::new(),
+            &SpawnArgs::new(),
         );
         println!("{tier}: with /proc readable: {got}");
         let r: Vec<&str> = got.split(' ').collect();
@@ -1674,7 +1679,7 @@ fn r25_proc_through_a_link_or_a_grant_is_an_approximation() {
     std::os::unix::fs::symlink("/proc", &link).unwrap();
     let accept = |tier| {
         let o = options(tier);
-        let lower = o.lower.clone().allow(Construct::ProcOtherProcesses);
+        let lower = masked().allow(Construct::ProcOtherProcesses);
         o.with_lower(lower)
     };
     for tier in tiers() {
@@ -1700,10 +1705,10 @@ fn r25_proc_through_a_link_or_a_grant_is_an_approximation() {
             name: GrantName::new("procs").unwrap(),
             access: Access::Read,
         });
-        let grants = Grants::new().bind("procs", &link);
+        let grants = SpawnArgs::new().grant("procs", &link);
         let cage = Cage::with_options(&p, &options(tier)).unwrap();
-        match cage.spawn(&mut child_command("read:/proc/self/environ"), &grants) {
-            Err(SpawnError::Lower(LowerError::Gaps(gaps))) => assert!(
+        match cage.spawn_with(&mut child_command("read:/proc/self/environ"), &grants) {
+            Err(SpawnError::Gaps(gaps)) => assert!(
                 gaps.iter()
                     .all(|g| g.construct == Construct::ProcOtherProcesses),
                 "{tier}: {gaps:?}"
@@ -1720,7 +1725,7 @@ fn r25_proc_through_a_link_or_a_grant_is_an_approximation() {
             "{tier}: nothing approximated before a grant is bound"
         );
         let mut child = cage
-            .spawn(&mut child_command("read:/proc/self/environ"), &grants)
+            .spawn_with(&mut child_command("read:/proc/self/environ"), &grants)
             .unwrap();
         child.wait().unwrap();
         let receipt = child.receipt().unwrap();
@@ -1829,7 +1834,7 @@ fn r31_files_outside_the_writable_paths_cannot_be_truncated() {
             ops.push(format!("write:{}", wf.display()));
             ops.push(format!("setlen:{}", wf.display()));
             ops.push(format!("trunc:truncate|{}", wf.display()));
-            let got = run_in(&c, &ops.join(";"), &Grants::new());
+            let got = run_in(&c, &ops.join(";"), &SpawnArgs::new());
             let open = if cfg!(target_arch = "x86_64") {
                 "{e}"
             } else {
@@ -1890,9 +1895,7 @@ fn r30_a_protected_file_cannot_be_replaced() {
     let mut missing = policy();
     missing.fs.push(rule(Access::Read, w.join("absent")));
     let c = cage(&missing, host_tier());
-    let err = c
-        .spawn(&mut Command::new("/bin/true"), &Grants::new())
-        .unwrap_err();
+    let err = c.spawn(&mut Command::new("/bin/true")).unwrap_err();
     assert!(matches!(err, SpawnError::Path { .. }), "{err}");
 }
 
@@ -1908,17 +1911,17 @@ fn r32_the_seccomp_listener_stays_out_of_reach() {
         p.fs.push(rule(Access::Read, "/proc"));
         // Granting `/proc` reaches other processes: accepted by name here.
         let options = options(tier).with_violations();
-        let lower = options.lower.clone().allow(Construct::ProcOtherProcesses);
+        let lower = masked().allow(Construct::ProcOtherProcesses);
         let c = Cage::with_options(&p, &options.with_lower(lower))
             .unwrap_or_else(|e| panic!("{tier}: {e}"));
         let mut child = c
-            .spawn(
+            .spawn_with(
                 &mut child_command(&format!("listeners:{}", std::process::id())),
-                &Grants::new(),
+                &SpawnArgs::new(),
             )
             .unwrap();
         let mut out = String::new();
-        std::io::Read::read_to_string(child.stdout.as_mut().unwrap(), &mut out).unwrap();
+        std::io::Read::read_to_string(&mut child.take_stdout().unwrap(), &mut out).unwrap();
         child.wait().unwrap();
         let line = first_result(out.as_bytes()).unwrap_or_else(|| panic!("{tier}: {out}"));
         assert!(line.starts_with("own=0 "), "{tier}: {line}");
@@ -1967,7 +1970,7 @@ fn planted(
         matches!(plant, Plant::Link),
     )
     .unwrap();
-    let child = cage.spawn(&mut cmd, &Grants::new())?;
+    let child = cage.spawn(&mut cmd)?;
     Ok(result(&finish(child, Duration::from_secs(20))))
 }
 
@@ -2156,7 +2159,7 @@ fn r33_racing_a_planted_link_never_moves_a_mount() {
     let action = format!("write:{}/c;write:{}/c", p_dir.display(), real.display());
     let (mut ran, mut refused) = (0, 0);
     for _ in 0..attempts {
-        match cage.spawn(&mut child_command(&action), &Grants::new()) {
+        match cage.spawn(&mut child_command(&action)) {
             Ok(child) => {
                 let _ = finish(child, Duration::from_secs(20));
                 ran += 1;
@@ -2204,8 +2207,7 @@ fn socket_options(tier: Tier, runtime: &Path, snapshot: bool) -> CageOptions {
         LowerOptions::default()
     };
     let options = options(tier).with_runtime_dir(runtime);
-    let lower = options
-        .lower
+    let lower = masked()
         .allow_degrade
         .iter()
         .fold(lower, |l, c| l.allow(*c));
@@ -2222,7 +2224,7 @@ fn socket_options(tier: Tier, runtime: &Path, snapshot: bool) -> CageOptions {
 fn refused_beside_the_host_bus(p: &Policy, opts: &CageOptions, canary: &str) -> bool {
     let gaps = match Cage::with_options(p, opts) {
         Ok(_) => return false,
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
         Err(e) => panic!("{canary}: {e}"),
     };
     let scratch = std::env::temp_dir();
@@ -2303,7 +2305,7 @@ fn r34_service_and_engine_sockets_are_unreachable() {
             // naming each socket.
             let plain = socket_options(tier, &d, false);
             let gaps = match Cage::with_options(&p, &plain) {
-                Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+                Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
                 other => panic!("{tier} {class}: {:?}", other.map(|_| ())),
             };
             let kind = if tier == Tier::T1 {
@@ -2329,7 +2331,7 @@ fn r34_service_and_engine_sockets_are_unreachable() {
                         .any(|g| g.construct == construct),
                     "{class}: the approximation is recorded"
                 );
-                let got = run_in(&cage, &attempt, &Grants::new());
+                let got = run_in(&cage, &attempt, &SpawnArgs::new());
                 let parts: Vec<&str> = got.split(' ').collect();
                 assert_eq!(parts.len(), sockets.len() + 3, "{got}");
                 for (what, r) in sockets.iter().chain(&["the link"]).zip(&parts) {
@@ -2350,7 +2352,7 @@ fn r34_service_and_engine_sockets_are_unreachable() {
             // the hard link stays refused by Landlock.
             let open = waived(p.clone(), &[class]);
             let cage = Cage::with_options(&open, &socket_options(tier, &d, true)).unwrap();
-            let got = run_in(&cage, &attempt, &Grants::new());
+            let got = run_in(&cage, &attempt, &SpawnArgs::new());
             for (i, r) in got.split(' ').enumerate() {
                 if i == sockets.len() + 1 {
                     assert_ne!(r, "ok", "{tier}: a hard link across directories ({got})");
@@ -2381,7 +2383,7 @@ fn r34_fit_waives_by_name() {
     let got = run_in(
         &cage,
         &format!("unix:{}", d.join("bus").display()),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(got, "ok", "the relaxed cage reaches the bus");
 }
@@ -2411,7 +2413,7 @@ fn r34_the_ip_network_keeps_every_unix_socket_out() {
             .unwrap_or_else(|e| panic!("{tier}: {e}"));
         assert!(cage.plan().degradations.is_empty(), "{tier}");
         assert_eq!(
-            run_in(&cage, &attempt, &Grants::new()),
+            run_in(&cage, &attempt, &SpawnArgs::new()),
             format!("ok ok ok ok {EPERM} {EPERM} {EPERM}"),
             "{tier}"
         );
@@ -2436,7 +2438,7 @@ fn r34_the_ip_network_keeps_every_unix_socket_out() {
         let floor = if tier == Tier::T2 { 9 } else { 6 };
         if probe().landlock_abi < floor {
             let gaps = match Cage::with_options(&p, &opts) {
-                Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+                Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
                 other => panic!("{tier}: {:?}", other.map(|_| ())),
             };
             assert!(
@@ -2447,7 +2449,7 @@ fn r34_the_ip_network_keeps_every_unix_socket_out() {
             continue;
         }
         let cage = Cage::with_options(&p, &opts).unwrap_or_else(|e| panic!("{tier}: {e}"));
-        let got = run_in(&cage, &attempt, &Grants::new());
+        let got = run_in(&cage, &attempt, &SpawnArgs::new());
         let (app, bus) = got.split_once(' ').unwrap();
         assert_eq!(app, "ok", "{tier}: {got}");
         assert!(refused_one(bus), "{tier}: {got}");
@@ -2465,7 +2467,7 @@ fn r34_fit_keeps_unix_sockets_out_of_a_networked_command() {
     let opts = socket_options(Tier::T2, &d, false);
     assert!(matches!(
         Cage::fit(&p, &opts, &Relax::new()),
-        Err(SpawnError::Lower(LowerError::Gaps(_)))
+        Err(CageError::Lower(LowerError::Gaps(_)))
     ));
     let (cage, relaxed) = Cage::fit(&p, &opts, &Relax::new().no_unix_sockets()).unwrap();
     for construct in [Construct::HdServiceHandoff, Construct::HdContainerEngines] {
@@ -2485,7 +2487,7 @@ fn r34_fit_keeps_unix_sockets_out_of_a_networked_command() {
             d.join("bus").display(),
             d.join("docker.sock").display()
         ),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(got, format!("ok {EPERM} {EPERM}"));
 }
@@ -2550,7 +2552,7 @@ fn r34_an_abstract_bus_is_scoped() {
             continue;
         }
         let cage = Cage::with_options(&p, &opts).unwrap_or_else(|e| panic!("{tier}: {e}"));
-        let got = run_in(&cage, &format!("abstract:{other}"), &Grants::new());
+        let got = run_in(&cage, &format!("abstract:{other}"), &SpawnArgs::new());
         assert_eq!(
             got, "ok",
             "{tier}: an unrelated abstract socket below ABI 6"
@@ -2574,7 +2576,7 @@ fn r34_an_abstract_bus_is_scoped() {
         if probe().landlock_abi >= 6 {
             let cage = Cage::with_options(&p, &opts).unwrap_or_else(|e| panic!("{tier}: {e}"));
             assert_eq!(
-                run_in(&cage, &attempt, &Grants::new()),
+                run_in(&cage, &attempt, &SpawnArgs::new()),
                 EPERM.to_string(),
                 "{tier}"
             );
@@ -2582,7 +2584,7 @@ fn r34_an_abstract_bus_is_scoped() {
         // Below ABI 6 nothing can scope it: the cage is refused, naming it.
         let old = opts.clone().with_landlock_abi(5);
         let gaps = match Cage::with_options(&p, &old) {
-            Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+            Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
             other => panic!("{tier} ABI 5: {:?}", other.map(|_| ())),
         };
         let subject = format!("@{name}");
@@ -2595,7 +2597,7 @@ fn r34_an_abstract_bus_is_scoped() {
         // The positive control: waived, the child reaches the bus.
         let open = waived(p, &[HardDenyClass::ServiceHandoff]);
         let cage = Cage::with_options(&open, &old).unwrap();
-        assert_eq!(run_in(&cage, &attempt, &Grants::new()), "ok", "{tier}");
+        assert_eq!(run_in(&cage, &attempt, &SpawnArgs::new()), "ok", "{tier}");
     }
 }
 
@@ -2618,8 +2620,8 @@ fn r34_a_socket_bound_later_is_refused() {
     if !refused_beside_the_host_bus(&p, &t2, "r34_a_socket_bound_later_is_refused") {
         let cage = Cage::with_options(&p, &t2).unwrap();
         let bus = std::os::unix::net::UnixListener::bind(d.join("bus")).unwrap();
-        match cage.spawn(&mut child_command("unix:/"), &Grants::new()) {
-            Err(SpawnError::Lower(LowerError::Gaps(gaps))) => assert!(
+        match cage.spawn(&mut child_command("unix:/")) {
+            Err(SpawnError::Gaps(gaps)) => assert!(
                 gaps.iter()
                     .any(|g| g.construct == Construct::HdServiceHandoff),
                 "{gaps:?}"
@@ -2635,9 +2637,9 @@ fn r34_a_socket_bound_later_is_refused() {
     let cage = Cage::with_options(&p, &socket_options(Tier::T1, &d, true)).unwrap();
     let late = d.join("systemd/private");
     let child = cage
-        .spawn(
+        .spawn_with(
             &mut child_command(&format!("delayed-unix:{}", late.display())),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     let _private = std::os::unix::net::UnixListener::bind(&late).unwrap();
@@ -2655,7 +2657,7 @@ fn r34_a_socket_bound_later_is_refused() {
     let cage = Cage::with_options(&engines, &socket_options(Tier::T1, &d, true)).unwrap();
     let _engine = std::os::unix::net::UnixListener::bind(d.join("docker.sock")).unwrap();
     let attempt = format!("unix:{}", d.join("docker.sock").display());
-    let got = run_in(&cage, &attempt, &Grants::new());
+    let got = run_in(&cage, &attempt, &SpawnArgs::new());
     assert!(
         refused_one(&got),
         "T1: an engine bound after the cage gave {got}"
@@ -2682,8 +2684,8 @@ fn r34_an_abstract_bus_bound_later_refuses_the_spawn() {
     let cage = Cage::with_options(&p, &opts).unwrap();
     let name = format!("/tmp/dbus-procage-r34-later-{}", std::process::id());
     let _bus = AbstractBus::bind(&name);
-    match cage.spawn(&mut child_command("unix:/"), &Grants::new()) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => assert!(
+    match cage.spawn(&mut child_command("unix:/")) {
+        Err(SpawnError::Gaps(gaps)) => assert!(
             gaps.iter()
                 .any(|g| g.construct == Construct::HdServiceHandoff),
             "{gaps:?}"
@@ -2697,9 +2699,10 @@ fn r34_an_abstract_bus_bound_later_refuses_the_spawn() {
 /// A T1 cage of `policy` with the proxy `entries`, run once for `action`.
 #[cfg(feature = "proxy")]
 fn via_proxy(policy: &Policy, entries: &[&str], action: &str) -> String {
-    let options = options(Tier::T1).with_proxy(proxied::proxy(entries));
-    let cage = Cage::with_options(policy, &options).unwrap_or_else(|e| panic!("cage: {e}"));
-    run_in(&cage, action, &Grants::new())
+    let options = options(Tier::T1).with_proxy_resolver(proxied::Local);
+    let policy = proxied::allowing(policy.clone(), entries);
+    let cage = Cage::with_options(&policy, &options).unwrap_or_else(|e| panic!("cage: {e}"));
+    run_in(&cage, action, &SpawnArgs::new())
 }
 
 /// The proxy reads a host one way: what is checked is what is connected
@@ -2737,17 +2740,16 @@ fn r35_a_host_is_read_one_way() {
 /// A proxy-only child (tier T1) has no route but its own proxy: not TCP to
 /// a host port, IPv6 or a public address, not TCP Fast Open, MPTCP or a raw
 /// socket, not UDP (a datagram to the host's loopback does not arrive), not
-/// DNS to a public resolver. Without a proxy of the cage's own the cage is
-/// refused; tier T2 refuses it as a gap.
+/// DNS to a public resolver. Tier T2 refuses it as a gap.
 #[cfg(feature = "proxy")]
 #[test]
 fn r36_a_proxy_only_child_has_no_other_route() {
     let p = proxied::through_proxy(policy());
     let t2 = CageOptions::default()
         .with_tier(Tier::T2)
-        .with_proxy(proxied::proxy(&["allowed.test"]));
+        .with_proxy_resolver(proxied::Local);
     let gaps = match Cage::with_options(&p, &t2) {
-        Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+        Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
         other => panic!("T2: expected the proxy gap, got {other:?}"),
     };
     assert!(
@@ -2757,7 +2759,6 @@ fn r36_a_proxy_only_child_has_no_other_route() {
     if !t1("r36_a_proxy_only_child_has_no_other_route") {
         return;
     }
-    assert!(Cage::with_options(&p, &options(Tier::T1)).is_err());
     let port = proxied::echo();
     let host_udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     host_udp
@@ -2812,7 +2813,7 @@ fn bash_under(tier: Tier, exec: Exec, base: Base, script: &str) -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let child = cage
-        .spawn(&mut c, &Grants::new())
+        .spawn(&mut c)
         .unwrap_or_else(|e| panic!("{tier} {exec:?}: {e}"));
     let out = finish(child, Duration::from_secs(30));
     String::from_utf8_lossy(&out.stdout).into_owned()

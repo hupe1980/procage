@@ -20,13 +20,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use procage::native::{Cage, CageOptions, GrantError, Grants, SpawnError};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
 use procage::policy::{
     AbsPath, Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Grant, GrantName, LowerOptions,
     Policy,
 };
 #[cfg(target_os = "linux")]
 use procage::policy::{HardDenyClass, Tier};
+use procage::{Cage, CageOptions, GrantError, SpawnArgs, SpawnError};
 
 const ROLE: &str = "PROCAGE_EXEC";
 
@@ -38,7 +40,7 @@ fn tiers() -> Vec<String> {
     match procage::linux::probe().tier {
         Some(Tier::T1) => vec!["T1".into(), "T2".into()],
         Some(Tier::T2) => vec!["T2".into()],
-        None => panic!("these tests need Landlock"),
+        _ => panic!("these tests need Landlock"),
     }
 }
 
@@ -224,9 +226,9 @@ fn as_helper(role: &str) -> ! {
     }
     let cage = Cage::with_options(&p, &options).unwrap_or_else(|e| panic!("{e}"));
     let err = if role == "session-shell" {
-        cage.exec_session(&mut cmd, &Grants::new())
+        cage.exec_session(&mut cmd, &SpawnArgs::new())
     } else {
-        cage.exec(&mut cmd, &Grants::new())
+        cage.exec(&mut cmd, &SpawnArgs::new())
     };
     eprintln!("helper: {err}");
     std::process::exit(126);
@@ -406,12 +408,12 @@ fn the_tmpdir_grant_is_refused(tier: &str) {
         access: Access::Write,
     });
     let cage = Cage::with_options(&p, &options(tier)).unwrap();
-    let err = cage.exec(&mut Command::new("/bin/sh"), &Grants::new());
+    let err = cage.exec(&mut Command::new("/bin/sh"), &SpawnArgs::new());
     assert!(
         matches!(err, SpawnError::Grant(GrantError::TmpdirWithExec)),
         "{err}"
     );
-    assert!(err.to_string().contains("Cage::spawn"), "{err}");
+    assert!(format!("{err:#}").contains("use Cage::spawn"), "{err:#}");
     assert_unconfined();
 }
 
@@ -420,7 +422,7 @@ fn a_missing_program_is_refused(tier: &str) {
     let dir = scratch(&format!("missing-{tier}"));
     let cage = Cage::with_options(&policy(&dir, tier), &options(tier)).unwrap();
     for program in ["/nonexistent/procage-program", "procage-no-such-program"] {
-        let err = cage.exec(&mut Command::new(program), &Grants::new());
+        let err = cage.exec(&mut Command::new(program), &SpawnArgs::new());
         match &err {
             SpawnError::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{err}"),
             other => panic!("{tier}: {other}"),
@@ -441,15 +443,15 @@ fn a_threaded_caller_is_refused_on_t1(tier: &str) {
     let cage = Cage::with_options(&policy(&dir, tier), &options(tier)).unwrap();
     std::thread::spawn(|| std::thread::sleep(Duration::from_secs(600)));
     std::thread::sleep(Duration::from_millis(50));
-    let err = cage.exec(&mut Command::new("/bin/sh"), &Grants::new());
+    let err = cage.exec(&mut Command::new("/bin/sh"), &SpawnArgs::new());
     assert!(
         matches!(
             err,
-            SpawnError::Unsupported(procage::linux::Unsupported::ExecThreads { threads }) if threads >= 2
+            SpawnError::Unsupported(procage::Unsupported::ExecThreads { threads }) if threads >= 2
         ),
         "{err}"
     );
-    assert!(err.to_string().contains("tier T2"), "{err}");
+    assert!(format!("{err:#}").contains("tier T2"), "{err:#}");
     assert_unconfined();
 }
 
@@ -489,7 +491,7 @@ fn a_session_exec_allows_groups_and_ends_by_session(tier: &str) {
     }
     let sleeper = sleeper.unwrap_or_else(|| panic!("{tier}: no grouped sleeper"));
     assert!(alive(sleeper), "{tier}");
-    procage::native::end_session(h.id());
+    procage::end_session(h.id());
     assert!(
         gone_within(sleeper, Duration::from_secs(2)),
         "{tier}: the grouped descendant survived"

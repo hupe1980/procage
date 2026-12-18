@@ -11,5 +11,9 @@ readme = false
 keywords = ["proxy", "allowlist", "sandbox", "socks5", "egress"]
 categories = ["network-programming"]
 
+[dependencies]
+# The host parser and the allowlist: one canonical parser, in the policy.
+procage-policy.workspace = true
+
 [lints]
 workspace = true

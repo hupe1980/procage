@@ -23,7 +23,8 @@ use std::time::Duration;
 
 use procage_policy::{RUN_MARKER_PARAM, RUN_PREFIX_PARAM};
 
-use super::{SpawnError, Unsupported, sys};
+use super::sys;
+use crate::Unsupported;
 
 /// How many rounds of search and kill end a run before giving up.
 pub(crate) const ROUNDS: usize = 64;
@@ -140,7 +141,7 @@ fn params(marker: &CString) -> [(String, String); 2] {
 
 /// Checks once per process that the kernel answers the marker query: the
 /// unsandboxed caller must allow the probe name.
-pub(crate) fn probe(lib: &sys::Libsandbox) -> Result<(), SpawnError> {
+pub(crate) fn probe(lib: &sys::Libsandbox) -> Result<(), Unsupported> {
     static RESULT: OnceLock<Result<(), String>> = OnceLock::new();
     RESULT
         .get_or_init(|| {
@@ -153,11 +154,9 @@ pub(crate) fn probe(lib: &sys::Libsandbox) -> Result<(), SpawnError> {
             }
         })
         .clone()
-        .map_err(|detail| {
-            SpawnError::Unsupported(Unsupported::RunMarker {
-                os_build: sys::os_build(),
-                detail,
-            })
+        .map_err(|detail| Unsupported::RunMarker {
+            os_build: sys::os_build(),
+            detail,
         })
 }
 

@@ -16,9 +16,18 @@ pub enum Network {
     All,
 }
 
-pub struct Allowlist { /* moved from procage-proxy, no_std */ }
-impl Allowlist { pub fn new<I, S>(entries: I) -> Result<Allowlist, AllowlistError>; }
-pub enum Host { /* moved */ }
+// procage_policy::net (moved from procage-proxy; no_std, core::net);
+// Allowlist and AllowlistError are also at the crate root.
+pub struct Allowlist { /* entries in order; PartialEq, Eq, Hash, serde */ }
+impl Allowlist {
+    pub fn new<I, S>(entries: I) -> Result<Allowlist, AllowlistError>;
+    pub fn entries(&self) -> impl Iterator<Item = String>;   // canonical text
+    pub fn allows_name(&self, name: &str, port: u16) -> bool;
+    pub fn in_range(&self, ip: IpAddr) -> bool;
+    pub fn address_allowed(&self, ip: IpAddr) -> bool;
+}
+pub enum Host { Name(String), Ip(IpAddr) }   // closed
+pub fn is_public(ip: IpAddr) -> bool;
 
 impl FsRule {
     pub fn tree(access: Access, path: AbsPath) -> FsRule;   // FsTarget::Subpath
@@ -36,7 +45,12 @@ impl TryFrom<std::path::PathBuf> for AbsPath { /* … */ }
 
 Format: writes and reads `"version": 2` only (hard cut); a version-1
 document is refused with an error naming version 2 and the format
-reference.
+reference. An optional top-level `"$schema"` string is accepted and
+ignored, never written.
+
+`PolicyError::Workdir { path }`: a `workdir` that no read, write or exec
+rule of the policy covers, or that a hide rule covers.
+`PolicyError::EmptyProxy` is removed (an allowlist is never empty).
 
 Presets: `agent_readonly`, `agent_workspace`, `build` (all versions) set
 `workdir = Some(root)`; their rules are unchanged.
@@ -84,8 +98,8 @@ impl Child {
     pub fn take_stdout(&mut self) -> Option<ChildStdout>;
     pub fn take_stderr(&mut self) -> Option<ChildStderr>;
     pub fn kill(&mut self) -> io::Result<()>;             // ends the whole run
-    pub fn output(self) -> Result<Output, SpawnError>;
-    pub fn output_timeout(self, limit: Duration) -> Result<Output, SpawnError>;
+    pub fn output(self) -> io::Result<Output>;
+    pub fn output_timeout(self, limit: Duration) -> io::Result<Output>;
     pub fn as_std(&self) -> &std::process::Child;
     // unchanged: violations, violation_receiver, receipt, audit, take_pty,
     //            dropped_env, tmpdir, detach
@@ -104,18 +118,23 @@ pub struct Output {
     pub timed_out: bool,
     pub truncated: bool,     // a stream passed the output limit
 }
+impl Output { pub fn success(&self) -> bool; }   // status 0 and not timed out
+// GrantError gains CaseSensitive { name, path } (macOS); AsyncChild::id() -> Option<u32>.
 
 #[non_exhaustive] pub enum CageError {
     AlreadySandboxed, Unsupported(Unsupported), Lower(LowerError), Path { .. },
     CaseSensitive { .. } /* macOS only */, Compile { .. } /* macOS only */,
     LimitExceeded { .. } /* macOS only */, Grant(GrantError), Explain(ExplainError),
-    ProxyFeature,
+    ProxyFeature, Io(io::Error),
 }
 #[non_exhaustive] pub enum SpawnError {
-    Unsupported(Unsupported), Grant(GrantError), Fd { .. }, Tmpdir(io::Error),
+    AlreadySandboxed, Unsupported(Unsupported), Path { .. }, Compile { .. } /* macOS */,
+    Grant(GrantError), Fd { .. }, Tmpdir(io::Error), Workdir { path: PathBuf, error: io::Error },
+    Walk { .. } /* Linux */, MountMoved { .. } /* Linux */, Gaps(Vec<CapabilityGap>) /* Linux T2 */,
     Apply { step: Step, errno: i32 }, Io(io::Error), Script { .. },
+    /* Gaps: capability gaps met at a spawn (Linux service sockets, /proc grants) */
     Interpreter { .. } /* Linux only */, HardLinks(Vec<LinkFinding>), GroupLeader,
-    Workdir { path: PathBuf, error: io::Error }, NoRuntime /* tokio */,
+    NoRuntime /* only built with tokio; present without it */,
 }
 #[non_exhaustive] pub enum Unsupported { /* union of both OSes */ }
 #[non_exhaustive] pub enum GrantError { /* … */ }
@@ -125,14 +144,20 @@ impl SpawnError { pub fn hint(&self) -> Option<String>; }
 
 #[non_exhaustive]
 pub enum ViolationKind { Read, Write, Exec, Connect, Signal, Other }
+impl ViolationKind { pub fn as_str(self) -> &'static str; }   // "read", …
 pub struct Violation { /* … */ pub kind: ViolationKind, pub operation: String /* unchanged */ }
 ```
 
 `CageOptions` (root): `with_lower`, `with_violations`, `with_link_audit`,
 `with_link_exemption`, `with_handoff_audit`, `with_walk_limit`,
 `with_policy_in_receipt`, `with_output_limit` (default 64 MiB per
-stream), `with_proxy_limits` (feature `proxy`). No
-`with_proxy`.
+stream), `with_proxy_limits` and `with_proxy_resolver` (feature `proxy`).
+No `with_proxy`; the fields are private.
+
+Also at the root: `Unsupported`, `GrantError`, `Step` (union of both
+OSes, non-exhaustive), `end_session(pid)`, `TMPDIR_GRANT`. Kept in
+`procage::macos`: `probe`, `ApplyMethod`, `is_sandboxed`, `PathRewrite`;
+in `procage::linux`: `probe`, `Probe`, `BACKEND_MAX_ABI`.
 
 OS-only, by extension trait:
 
@@ -148,27 +173,32 @@ pub trait CageOptionsExt { fn with_tier(self, t: Tier) -> Self; fn with_home(sel
 pub trait CageExt { fn plan(&self) -> &LinuxPlan; fn tier(&self) -> Tier; fn landlock_abi(&self) -> u8; }
 ```
 
-Removed: `procage::native`, `Grants`, `spawn_with_fds`, `exec_with_fds`,
-`exec_session_with_fds`, `spawn_async_with_fds`, `CageOptions::with_proxy`,
-`Deref for Child` / `AsyncChild`.
+Removed: `procage::native`, `procage::macos::{Cage, CageOptions, Child,
+AsyncChild, Grants, SpawnError, Unsupported, GrantError, Step}` and the
+Linux ones, `Grants`, `spawn_with_fds`, `exec_with_fds`,
+`exec_session_with_fds`, `spawn_async_with_fds`, `CageOptions::with_proxy`
+and the public fields of `CageOptions`, `Deref for Child` / `AsyncChild`,
+`kill_all`, `procage_proxy::{Allowlist, Host}` as definitions (re-exported
+from `procage-policy`), `PolicyError::EmptyProxy`.
 
 Features: `default = ["proxy"]`.
 
 ## The quick start (README, verbatim, built and run in CI)
 
 ```rust
-use procage::{Cage, policy::{AbsPath, presets}};
+use procage::Cage;
+use procage::policy::{AbsPath, presets};
 
 let workspace = AbsPath::try_from(std::env::current_dir()?)?;
-let out = Cage::new(&presets::agent_readonly::v3(&workspace))?
-    .output(std::process::Command::new("make").arg("-n"))?;
+let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
+let out = cage.output(&mut std::process::Command::new("ls"))?;
 print!("{}", String::from_utf8_lossy(&out.stdout));
 ```
 
 With crates.io:
 
 ```rust
-let mut policy = presets::agent_workspace::v3(&workspace);
+let mut policy = presets::agent_workspace::v4(&workspace);
 policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
 let out = Cage::new(&policy)?.output(Command::new("cargo").arg("fetch"))?;
 ```
@@ -178,7 +208,7 @@ let out = Cage::new(&policy)?.output(Command::new("cargo").arg("fetch"))?;
 Python and Node.js: violations gain `kind` (`"read"`, `"write"`,
 `"exec"`, `"connect"`, `"signal"`, `"other"`; open set); errors gain
 `hint`; `Policy.workspace` reads the policy's `workdir`; policy JSON
-version 2 is written, versions 1 and 2 are read. Other calls unchanged.
+version 2 only is written and read. Other calls unchanged.
 
 ## Changes (the changelog lists every one; no aliases)
 
@@ -190,9 +220,13 @@ version 2 is written, versions 1 and 2 are read. Other calls unchanged.
 | `child.kill_all()` | `child.kill()` |
 | `child.kill()` (std, direct child only) | `child.as_std()` gives no kill; `child.kill()` ends the run |
 | `child.wait()` via `Deref` | `child.wait()` (own method) |
+| `child.wait_with_output()` | `child.output()` (also violations and receipt) |
 | `child.stdout.take()` | `child.take_stdout()` |
 | `Network::Proxy { http: Some(p), .. }` + `with_proxy(Proxy::new(allow))` | `Network::Proxy(allow)` |
 | own proxy at a loopback port (macOS) | `Network::Loopback(ports)` + proxy variables on the command |
 | `Err(SpawnError::Lower(..))` from `Cage::new` | `Err(CageError::Lower(..))` |
 | `options.with_tier(t)` | `use procage::linux::CageOptionsExt;` then the same |
+| `cage.plan()` | `use procage::macos::CageExt;` (or `linux::CageExt`) then the same |
+| `cage.explain(op, p, &Grants::new())` | `cage.explain(op, p)` |
+| `"version": 1` policy JSON | `"version": 2` (`net.proxy` is the allowlist; `workdir`) |
 | `v.operation.starts_with("file-read")` | `v.kind == ViolationKind::Read` |

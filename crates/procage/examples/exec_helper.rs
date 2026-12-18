@@ -14,8 +14,8 @@
 
 use std::process::Command;
 
-use procage::native::{Cage, CageOptions, Grants};
 use procage::policy::{AbsPath, Access, Base, Exec, FsRule, FsTarget, LowerOptions, Policy};
+use procage::{Cage, CageOptions, SpawnArgs};
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -42,7 +42,7 @@ fn main() {
     let mut command = Command::new(program);
     command.args(args).current_dir(&workspace);
     // Returns only if the program could not be started in the cage.
-    fail(&cage.exec(&mut command, &Grants::new()))
+    fail(&cage.exec(&mut command, &SpawnArgs::new()))
 }
 
 fn fail(error: &dyn std::fmt::Display) -> ! {

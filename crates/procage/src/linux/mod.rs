@@ -1,114 +1,5 @@
-//! Spawning a caged child on Linux (Landlock, seccomp, namespaces).
-//!
-//! Linux has no single sandbox call. procage combines kernel features into
-//! a **tier**, chosen by what the host allows ([`probe()`]):
-//!
-//! - **T1**: user, mount, IPC, UTS and (unless the policy allows all
-//!   networking) network namespaces, mounts, Landlock and seccomp. Needs
-//!   unprivileged user namespaces.
-//! - **T2**: Landlock and seccomp only, as in a Docker container with
-//!   default settings or on a host that restricts user namespaces.
-//! - Without either, preparing a cage fails with [`Unsupported`]. procage
-//!   never runs a child unsandboxed.
-//!
-//! A [`Cage`] lowers a policy for the tier and the kernel's Landlock ABI; a
-//! construct the tier cannot enforce is a capability gap at preparation.
-//! [`Cage::spawn`] builds everything in the parent (the Landlock ruleset on
-//! descriptors opened for that spawn, the seccomp filter, the mounts and id
-//! maps) and forks a child that applies it with system calls only, in this
-//! order: session, parent-death signal, namespaces and mounts (T1),
-//! capabilities dropped, resource limits, inherited descriptors marked
-//! close-on-exec, `no_new_privs`, Landlock, seccomp (handing its listener to
-//! the parent when reporting), and a check that seccomp and `no_new_privs`
-//! hold. If any step fails, the target never runs and the error names the
-//! step.
-//!
-//! The data-driven hard-deny classes (`secrets`, `trust-handoff`,
-//! `persistence`, see [`procage_policy::presets`]) hold where no rule
-//! reaches their paths. Where one does, T1 masks the paths that exist at
-//! spawn (an approximation the caller must accept by name) and T2 cannot
-//! enforce them (a gap; only a waiver lets the policy through). On T2, a
-//! grant bound to a path that reaches a class path is refused.
-//!
-//! `tests/spawn_linux.rs` and `tests/escape_linux.rs` check this on a real
-//! kernel, on both tiers; the [threat model](crate::threat_model) lists
-//! every escape class and its evidence.
-//!
-//! **Kernels.** Both tiers need Landlock, from ABI 1 (Linux 5.13). Each
-//! newer ABI makes more of a policy exact; what an older one cannot express
-//! is a capability gap or, where noted, a stricter rule:
-//!
-//! | ABI | Linux | For example | What changes below it |
-//! |---|---|---|---|
-//! | 1 | 5.13 | Ubuntu 22.04 (5.15) | No sandbox below. |
-//! | 3 | 6.2 | Ubuntu 22.04 HWE, 23.10 (6.5) | Landlock cannot deny truncation: procage refuses `truncate(2)` by path and `open` with `O_TRUNC` without write access everywhere, also inside writable paths (truncate through a descriptor opened for writing instead), and `openat2` fails with `ENOSYS`. Debian 12 (6.1) is at ABI 2. |
-//! | 4 | 6.7 | Ubuntu 24.04 (6.8) | No TCP rules: with the network off, seccomp still refuses IP sockets, but a TCP socket the caller hands over can connect. |
-//! | 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: `Signals::SelfAndChildren` is a gap. A harness that needs signals may choose `Signals::SameUser` (every process of the same user) and tell its user. Abstract Unix sockets are not scoped. |
-//! | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is a gap on T2 and an approximation on T1 (below). |
-//! | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send. |
-//!
-//! procage uses the rights up to ABI [`BACKEND_MAX_ABI`]; each was tested on
-//! a mainline kernel of that ABI (see the testing docs).
-//!
-//! Distributions backport Landlock (RHEL 9.6 has ABI 5), so [`probe()`] asks
-//! the kernel rather than reading its version.
-//! [`CageOptions::with_landlock_abi`] lowers and enforces a policy as on an
-//! older kernel: to test what your users' kernels give, or to run one plan
-//! on every host of a fleet.
-//!
-//! **Reading everything except secrets.** A policy that reads `/` reaches
-//! the paths of the `secrets`, `trust-handoff` and `persistence` classes.
-//! On tier T1 the paths that exist at spawn are masked. On tier T2 a hidden
-//! path (an `Access::Hide` rule, or the secrets class) that no write rule
-//! reaches is kept out by granting the trees around it entry by entry, as
-//! listed at spawn: entries added later on the way are denied, the
-//! directories on the way cannot be listed, symbolic links on the way are
-//! not followed, and `stat` of the hidden path still works. A hidden or
-//! protected path inside a writable tree cannot be kept out on T2, and a
-//! write grant bound around one fails the spawn. Each of these is an
-//! approximation the caller accepts with
-//! [`LowerOptions::accept_spawn_snapshot`](procage_policy::LowerOptions::accept_spawn_snapshot).
-//!
-//! **Unix sockets.** `ipc.unix_sockets` allows `AF_UNIX` sockets when the
-//! network is off or `Network::Ip`. From Landlock ABI 9 both tiers enforce it
-//! exactly: a pathname socket outside its paths cannot be reached, and
-//! abstract sockets are scoped to the run. With `Network::All` every
-//! pathname socket stays reachable. Below ABI 9, on tier T1
-//! abstract sockets stay inside the cage's network namespace (with
-//! `Network::Ip`, which has none, the scope keeps them out from ABI 6, and
-//! the setting is refused below) and every
-//! listening socket outside the allowed paths, as listed in `/proc/net/unix`
-//! at spawn, is masked; sockets bound later outside them stay reachable (an
-//! approximation accepted with the same option), and tier T2 cannot
-//! restrict pathname sockets and refuses the setting.
-//!
-//! **Service and engine sockets.** With `Network::All` (or
-//! `ipc.unix_sockets` set), the `service-handoff` and `container-engines`
-//! classes keep the child from the D-Bus buses, the systemd managers and
-//! container engines (see `procage_policy::presets` for the lists). The
-//! cage looks for these sockets in the system locations and every runtime
-//! directory (`/run/user/*`, `$XDG_RUNTIME_DIR`,
-//! [`CageOptions::with_runtime_dir`]) when it is made and at each spawn.
-//! Tier T1 covers what it finds and the classes' directories as a whole; a
-//! socket bound later elsewhere is not covered, so this is an approximation
-//! accepted with the spawn snapshot or by name. Tier T2 cannot cover a socket:
-//! while one exists the cage is refused, naming it, and a spawn is refused if
-//! one appeared after the cage was made; `Network::Ip`, which refuses Unix
-//! sockets, needs no search (`Relax::no_unix_sockets` switches to it). A
-//! connect refused by a cover is not reported as a violation. Waive
-//! `container-engines` for builds that need an engine.
-//!
-//! **Limits:**
-//!
-//! - no PID namespace or private `/proc`, so signal scoping needs Landlock
-//!   ABI 6;
-//! - with `Lifetime::Tree`, a descendant that double-forks and starts its
-//!   own session is reparented away from the child and outlives the run;
-//! - no loopback networking (a gap on both tiers); proxy-only networking
-//!   needs T1 and [`CageOptions::with_proxy`]; on T2,
-//!   Unix-socket restrictions need Landlock ABI 9; protect, and hide
-//!   inside a writable tree, are gaps; glob rules are gaps on both tiers;
-//! - the probe is cached per process, not per boot.
+//! The Linux backend (Landlock, seccomp, namespaces); documented in the
+//! public [`crate::linux`] module.
 
 mod child;
 mod classes;
@@ -121,21 +12,21 @@ pub(crate) use sys::{open_terminal, set_window};
 mod supervisor;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use procage_policy::linux::{Action, RuleTarget, SeccompRule};
 use procage_policy::{
-    Construct, Degradation, HardDenyClass, LinuxPlan, LowerError, LowerOptions, Plan, Policy,
-    Relax, Relaxed, Target, Tier, Tty, lift, lower,
+    Construct, Degradation, LinuxPlan, LowerError, Plan, Policy, Relax, Relaxed, Target, Tier, Tty,
+    lift, lower,
 };
 
-pub use crate::unix::TMPDIR_GRANT;
-pub use crate::violation::{Coverage, DeniedBy, Violation, Violations};
+use crate::unix::TMPDIR_GRANT;
+use crate::violation::Coverage;
+use crate::{CageError, CageOptions, GrantError, SpawnArgs, SpawnError, Step, Unsupported};
 pub use child::Child;
 pub use probe::{Probe, probe};
 
@@ -144,11 +35,8 @@ use crate::unix::TmpdirGuard;
 /// The newest Landlock ABI whose rights this backend uses.
 pub const BACKEND_MAX_ABI: u8 = 11;
 
-/// Ends the run of a [`Cage::exec_session`] helper: kills every live
-/// process of session `pid` (the helper's pid), then its process group.
-/// Call it before reaping the helper, while the session's id cannot belong
-/// to another process. Pids 0 and 1 are ignored.
-pub fn end_session(pid: u32) {
+/// See [`crate::end_session`].
+pub(crate) fn end_session(pid: u32) {
     if let Ok(pid) = libc::pid_t::try_from(pid)
         && pid > 1
     {
@@ -156,545 +44,24 @@ pub fn end_session(pid: u32) {
     }
 }
 
-/// A step of the in-child sequence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Step {
-    /// Resetting ignored signals to their default action (a spawn), then
-    /// starting a new session or process group.
-    Session,
-    /// Setting the parent-death signal.
-    Lifetime,
-    /// Creating the namespaces (T1).
-    Namespaces,
-    /// Writing the uid and gid maps (T1).
-    IdMap,
-    /// Making the mounts (T1).
-    Mounts,
-    /// Dropping capabilities.
-    Capabilities,
-    /// Setting resource limits.
-    Rlimit,
-    /// Marking inherited descriptors close-on-exec.
-    Fds,
-    /// Setting `no_new_privs`.
-    NoNewPrivs,
-    /// Restricting the process with Landlock.
-    Landlock,
-    /// Installing the seccomp filter.
-    Seccomp,
-    /// Confirming that seccomp and `no_new_privs` hold.
-    Verify,
-    /// Handing a listener to the parent: the seccomp listener (violation
-    /// reporting), or the proxy listeners (with a proxy of the cage's own,
-    /// after bringing up the namespace's loopback).
-    Listener,
-}
-
-impl Step {
-    fn from_code(code: u32) -> Option<Step> {
-        use sys::steps::*;
-        Some(match code {
-            SESSION => Step::Session,
-            LIFETIME => Step::Lifetime,
-            NAMESPACES => Step::Namespaces,
-            ID_MAP => Step::IdMap,
-            MOUNTS => Step::Mounts,
-            CAPABILITIES => Step::Capabilities,
-            RLIMIT => Step::Rlimit,
-            FDS => Step::Fds,
-            NO_NEW_PRIVS => Step::NoNewPrivs,
-            LANDLOCK => Step::Landlock,
-            SECCOMP => Step::Seccomp,
-            VERIFY => Step::Verify,
-            LISTENER => Step::Listener,
-            _ => return None,
-        })
-    }
-}
-
-impl fmt::Display for Step {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Step::Session => "new session",
-            Step::Lifetime => "parent-death signal",
-            Step::Namespaces => "create namespaces",
-            Step::IdMap => "write id maps",
-            Step::Mounts => "mounts",
-            Step::Capabilities => "drop capabilities",
-            Step::Rlimit => "resource limits",
-            Step::Fds => "close inherited descriptors",
-            Step::NoNewPrivs => "no_new_privs",
-            Step::Landlock => "apply Landlock",
-            Step::Seccomp => "install seccomp filter",
-            Step::Verify => "verify sandbox",
-            Step::Listener => "hand over the seccomp listener",
-        })
-    }
-}
-
-/// Something this host or this procage version cannot do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unsupported {
-    /// Landlock is missing or older than the tier needs.
-    Landlock {
-        /// The ABI the kernel reports (0: none).
-        abi: u8,
-        /// The ABI the tier needs.
-        needed: u8,
-    },
-    /// The requested tier is not available on this host.
-    Tier {
-        /// The tier asked for.
-        requested: Tier,
-        /// The errno of the user-namespace probe, if it failed.
-        userns_errno: Option<i32>,
-    },
-    /// A syscall in the policy has no number on this architecture.
-    Syscall {
-        /// Its name.
-        name: String,
-    },
-    /// A policy setting this backend cannot apply.
-    Setting {
-        /// The setting.
-        setting: &'static str,
-    },
-    /// [`Cage::exec`] on tier T1 was called in a process with more than one
-    /// thread, which user namespaces refuse.
-    ExecThreads {
-        /// The threads the process has.
-        threads: usize,
-    },
-    /// `EnvPolicy::Passthrough` cannot be used: this standard library does
-    /// not show whether `Command::env_clear` was called, so procage cannot
-    /// tell whether the caller's environment may be passed.
-    EnvClear,
-}
-
-impl fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Unsupported::Landlock { abi: 0, needed } => {
-                write!(f, "Landlock is not available (ABI {needed} needed)")
-            }
-            Unsupported::Landlock { abi, needed } => {
-                write!(f, "Landlock ABI {abi} is older than the {needed} needed")
-            }
-            Unsupported::Tier {
-                requested,
-                userns_errno,
-            } => {
-                write!(f, "tier {requested} is not available on this host")?;
-                match userns_errno {
-                    Some(e) => write!(
-                        f,
-                        " (user namespaces: {})",
-                        io::Error::from_raw_os_error(*e)
-                    ),
-                    None => Ok(()),
-                }
-            }
-            Unsupported::Syscall { name } => {
-                write!(f, "syscall `{name}` has no number on this architecture")
-            }
-            Unsupported::ExecThreads { threads } => write!(
-                f,
-                "Cage::exec on tier T1 needs a single-threaded process (this one has {threads} \
-                 threads, which user namespaces refuse): call it before starting threads, or \
-                 choose tier T2 with CageOptions::with_tier"
-            ),
-            Unsupported::EnvClear => write!(
-                f,
-                "EnvPolicy::Passthrough needs to see whether Command::env_clear was called, \
-                 which this Rust standard library does not show; use EnvPolicy::Allowlist"
-            ),
-            Unsupported::Setting { setting } => {
-                write!(f, "{setting} is not supported in this release")
-            }
-        }
-    }
-}
-
-/// A problem with a per-spawn grant binding.
-#[derive(Debug)]
-pub enum GrantError {
-    /// The policy declares no grant of this name.
-    Undeclared {
-        /// The name.
-        name: String,
-    },
-    /// The bound path cannot be resolved (it must exist).
-    Missing {
-        /// The grant.
-        name: String,
-        /// The path as bound.
-        path: PathBuf,
-        /// Why.
-        error: io::Error,
-    },
-    /// The grant name is reserved for procage (`tmpdir`).
-    Reserved {
-        /// The name.
-        name: String,
-    },
-    /// The policy declares the `tmpdir` grant, which [`Cage::exec`] cannot
-    /// provide: no handle would remove the directory.
-    TmpdirWithExec,
-    /// On tier T2, a grant with write access was bound around a hidden
-    /// path, which piecewise grants cannot keep out.
-    Covers {
-        /// The grant.
-        name: String,
-        /// The hidden path inside it.
-        hidden: PathBuf,
-    },
-    /// On tier T2, the bound path reaches paths of a hard-deny class that
-    /// Landlock cannot deny inside it.
-    CoversClass {
-        /// The grant.
-        name: String,
-        /// The class.
-        class: HardDenyClass,
-    },
-}
-
-impl fmt::Display for GrantError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GrantError::Undeclared { name } => {
-                write!(f, "the policy declares no grant named {name:?}")
-            }
-            GrantError::Missing { name, path, error } => {
-                write!(
-                    f,
-                    "grant {name}: cannot resolve {}: {error}",
-                    path.display()
-                )
-            }
-            GrantError::Covers { name, hidden } => write!(
-                f,
-                "grant {name} gives write access around {}, which tier T2 cannot keep hidden \
-                 inside a writable tree: bind the grant elsewhere, or use tier T1",
-                hidden.display()
-            ),
-            GrantError::TmpdirWithExec => write!(
-                f,
-                "the tmpdir grant needs a handle that removes the directory, and Cage::exec \
-                 returns none: use Cage::spawn, or bind a directory of your own to another grant"
-            ),
-            GrantError::Reserved { name } => {
-                write!(
-                    f,
-                    "grant {name} is bound by procage itself (a private temporary directory)"
-                )
-            }
-            GrantError::CoversClass { name, class } => write!(
-                f,
-                "grant {name} reaches paths of the hard-deny class {class}, which tier T2 cannot deny inside it"
-            ),
-        }
-    }
-}
-
-#[cfg(feature = "tokio")]
-pub use crate::async_child::AsyncChild;
-
-impl From<crate::unix::AllowanceError> for SpawnError {
-    fn from(e: crate::unix::AllowanceError) -> Self {
-        match e {
-            crate::unix::AllowanceError::Io(e) => SpawnError::Io(e),
-            crate::unix::AllowanceError::Script(program) => SpawnError::Script { program },
-            crate::unix::AllowanceError::Interpreter(program, reason) => {
-                SpawnError::Interpreter { program, reason }
-            }
-        }
-    }
-}
-
-/// Why no caged child runs.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum SpawnError {
-    /// [`Cage::exec_session`] in a process that leads a process group but
-    /// no session, which cannot start one: start the helper as a plain
-    /// child, or in a session of its own.
-    GroupLeader,
-    /// This host or version cannot do it.
-    Unsupported(Unsupported),
-    /// The policy could not be lowered for the tier.
-    Lower(LowerError),
-    /// A policy path could not be used.
-    Path {
-        /// The path.
-        path: String,
-        /// Why.
-        error: io::Error,
-    },
-    /// A grant binding is wrong.
-    Grant(GrantError),
-    /// A descriptor handed to the spawn is not open.
-    Fd {
-        /// The descriptor.
-        fd: i32,
-    },
-    /// The run's private temporary directory could not be created.
-    Tmpdir(io::Error),
-    /// A writable tree has more entries than the walk for hard-deny paths
-    /// may visit.
-    Walk {
-        /// The tree.
-        root: PathBuf,
-        /// The limit.
-        limit: usize,
-    },
-    /// On tier T1, a path the cage mounts over no longer leads to the
-    /// object it planned (a link or another file was put in its place
-    /// after the plan); nothing was mounted and the target did not run.
-    MountMoved {
-        /// The planned path.
-        path: PathBuf,
-        /// The symbolic link on the way, if the path now passes one.
-        link: Option<PathBuf>,
-    },
-    /// A step in the child failed; the target did not run.
-    Apply {
-        /// The step.
-        step: Step,
-        /// The OS error number.
-        errno: i32,
-    },
-    /// Spawning failed (for example, the target cannot be executed).
-    Io(io::Error),
-    /// Under `Exec::Never` or `Exec::Program` the program is a script
-    /// (`#!`). Allowing its interpreter would let the run execute every
-    /// script it can read: start the interpreter as the program instead
-    /// (`python3 script.py`, not `./script.py`).
-    Script {
-        /// The script.
-        program: PathBuf,
-    },
-    /// Under `Exec::Never` or `Exec::Program` on Linux, the ELF interpreter
-    /// the program names cannot be used (never built on macOS).
-    Interpreter {
-        /// The program.
-        program: PathBuf,
-        /// Why.
-        reason: String,
-    },
-    /// A protected, hidden or class file has another name (a hard link),
-    /// which path rules do not cover; see [`LinkAudit`](crate::LinkAudit).
-    HardLinks(Vec<crate::LinkFinding>),
-    /// A question to [`Cage::explain`] has no answer.
-    Explain(procage_policy::explain::ExplainError),
-    /// [`Cage::spawn_async`] was called outside a tokio runtime.
-    #[cfg(feature = "tokio")]
-    NoRuntime,
-}
-
-impl fmt::Display for SpawnError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SpawnError::GroupLeader => f.write_str(
-                "Cage::exec_session in a process group leader that leads no session: \
-                 start the helper as a plain child, or in a session of its own",
-            ),
-            SpawnError::Unsupported(u) => write!(f, "unsupported: {u}"),
-            SpawnError::Lower(e) => write!(f, "{e}"),
-            SpawnError::Path { path, error } => write!(f, "cannot use {path}: {error}"),
-            SpawnError::Grant(e) => write!(f, "{e}"),
-            SpawnError::Fd { fd } => write!(f, "descriptor {fd} handed to the spawn is not open"),
-            SpawnError::Tmpdir(e) => {
-                write!(f, "cannot create the private temporary directory: {e}")
-            }
-            SpawnError::Walk { root, limit } => write!(
-                f,
-                "{} has more than {limit} entries to search for hard-deny paths",
-                root.display()
-            ),
-            SpawnError::MountMoved { path, link } => {
-                write!(f, "{} moved after the mount plan", path.display())?;
-                if let Some(link) = link {
-                    write!(f, " (through the link {})", link.display())?;
-                }
-                f.write_str("; nothing was mounted and the target did not run")
-            }
-            SpawnError::Apply { step, errno } => write!(
-                f,
-                "the child failed at step `{step}`: {}; the target did not run",
-                io::Error::from_raw_os_error(*errno)
-            ),
-            SpawnError::Io(e) => write!(f, "{e}"),
-            SpawnError::Script { program } => write!(
-                f,
-                "{} is a script: exec `never` and `program` run binaries only; start its \
-                 interpreter as the program (for example `python3 {}`)",
-                program.display(),
-                program.display()
-            ),
-            SpawnError::Interpreter { program, reason } => write!(
-                f,
-                "{}: its ELF interpreter cannot be allowed ({reason})",
-                program.display()
-            ),
-            SpawnError::HardLinks(found) => f.write_str(&crate::audit::refusal(found)),
-            SpawnError::Explain(e) => write!(f, "{e}"),
-            #[cfg(feature = "tokio")]
-            SpawnError::NoRuntime => {
-                f.write_str("spawn_async needs a tokio runtime on the calling thread")
-            }
-        }
-    }
-}
-
-impl std::error::Error for SpawnError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            SpawnError::Lower(e) => Some(e),
-            SpawnError::Path { error, .. } | SpawnError::Io(error) | SpawnError::Tmpdir(error) => {
-                Some(error)
-            }
-            SpawnError::Grant(GrantError::Missing { error, .. }) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-impl From<LowerError> for SpawnError {
-    fn from(e: LowerError) -> Self {
-        SpawnError::Lower(e)
-    }
-}
-
-/// Options for [`Cage::with_options`].
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct CageOptions {
-    /// Options for lowering the policy.
-    pub lower: LowerOptions,
-    /// The tier to use (default: the strongest the host allows).
-    pub tier: Option<Tier>,
-    /// The most directory entries one spawn visits while looking for
-    /// hard-deny paths under writable trees (default 200,000).
-    pub walk_limit: usize,
-    /// Home directories besides `/root`, those under `/home` and `$HOME`.
-    pub homes: Vec<PathBuf>,
-    /// The highest Landlock ABI to use (default: the kernel's). It never
-    /// raises the ABI above the kernel's.
-    pub landlock_abi: Option<u8>,
-    /// Whether spawns report denied operations (see
-    /// [`CageOptions::with_violations`]).
-    pub violations: bool,
-    /// Runtime directories besides those under `/run/user` and
-    /// `$XDG_RUNTIME_DIR`, whose bus, service-manager and engine sockets
-    /// the cage keeps out of reach.
-    pub runtime_dirs: Vec<PathBuf>,
-    /// Whether receipts hold the policy (see
-    /// [`CageOptions::with_policy_in_receipt`]).
-    pub policy_in_receipt: bool,
-    /// What the link check does before each spawn (default: refuse).
-    pub link_audit: crate::LinkAudit,
-    /// Subtrees the link check does not examine for protected files (see
-    /// [`CageOptions::with_link_exemption`]).
-    pub link_exempt: Vec<PathBuf>,
-    /// Whether runs note what they leave behind (see
-    /// [`CageOptions::with_handoff_audit`]).
-    pub handoff_audit: bool,
-    /// The proxy each run of a `Network::Proxy` policy gets (see
-    /// [`CageOptions::with_proxy`]).
-    #[cfg(feature = "proxy")]
-    pub proxy: Option<procage_proxy::Proxy>,
-}
-
-impl Default for CageOptions {
-    fn default() -> Self {
-        Self {
-            lower: LowerOptions::default(),
-            tier: None,
-            walk_limit: 200_000,
-            homes: Vec::new(),
-            landlock_abi: None,
-            violations: false,
-            runtime_dirs: Vec::new(),
-            policy_in_receipt: false,
-            link_audit: crate::LinkAudit::Refuse,
-            link_exempt: Vec::new(),
-            handoff_audit: false,
-            #[cfg(feature = "proxy")]
-            proxy: None,
-        }
-    }
-}
-
-impl CageOptions {
-    /// These options with `lower` as the lowering options.
-    pub fn with_lower(mut self, lower: LowerOptions) -> Self {
-        self.lower = lower;
-        self
-    }
-
-    /// These options for tier `tier`.
-    pub fn with_tier(mut self, tier: Tier) -> Self {
-        self.tier = Some(tier);
-        self
-    }
-
-    /// These options with a walk limit of `limit` entries.
-    pub fn with_walk_limit(mut self, limit: usize) -> Self {
-        self.walk_limit = limit;
-        self
-    }
-
-    /// These options with `home` as one more home directory.
-    pub fn with_home(mut self, home: impl AsRef<Path>) -> Self {
-        self.homes.push(home.as_ref().to_path_buf());
-        self
-    }
-
-    /// These options with the link check in `mode` (see [`crate::audit`]).
-    pub fn with_link_audit(mut self, mode: crate::LinkAudit) -> Self {
-        self.link_audit = mode;
-        self
-    }
-
-    /// These options with `path` exempt from the link check for protected
-    /// files: a file at or below it may have another name. Meant for a store
-    /// whose files are written once and never rewritten in place, such as a
-    /// repository's `.git/objects`, which a local `git clone` hard-links to
-    /// the source repository's. A protected file there can then be changed
-    /// through a name in a writable tree (git notices a changed object when
-    /// it checks one, as `git fsck` does); hidden files are examined
-    /// everywhere. The path must be absolute (a relative one fails the cage
-    /// with [`Unsupported::Setting`]); [`Audit`](crate::Audit) lists a run's
-    /// exemptions.
-    pub fn with_link_exemption(mut self, path: impl AsRef<Path>) -> Self {
-        self.link_exempt.push(path.as_ref().to_path_buf());
-        self
-    }
-
-    /// These options with the handoff audit: each run notes the trust-handoff
-    /// files, symbolic links and repositories of the writable trees, and
-    /// [`Child::audit`] lists what it created or changed (see [`crate::audit`]).
-    pub fn with_handoff_audit(mut self) -> Self {
-        self.handoff_audit = true;
-        self
-    }
-
-    /// These options with receipts that hold the policy itself and the
-    /// subjects (often paths) of `fit`'s relaxations. Without it a receipt
-    /// names the policy by digest only.
-    pub fn with_policy_in_receipt(mut self) -> Self {
-        self.policy_in_receipt = true;
-        self
-    }
-
+/// The options only Linux has, for [`CageOptions`]: `use
+/// procage::linux::CageOptionsExt;` to call them.
+pub trait CageOptionsExt: sealed::Sealed {
+    /// These options for tier `tier` (default: the strongest the host
+    /// allows). Asking for T1 where user namespaces are refused fails with
+    /// [`Unsupported::Tier`](crate::Unsupported::Tier).
+    #[must_use]
+    fn with_tier(self, tier: Tier) -> Self;
+    /// These options with `home` as one more home directory, besides
+    /// `/root`, those under `/home` and `$HOME`: its class paths (secrets,
+    /// trust handoff, persistence) are denied too.
+    #[must_use]
+    fn with_home(self, home: impl AsRef<Path>) -> Self;
     /// These options with `dir` as one more runtime directory (like
     /// `XDG_RUNTIME_DIR`): its bus, service-manager and engine sockets are
     /// kept out of reach like those of the directories procage finds.
-    pub fn with_runtime_dir(mut self, dir: impl AsRef<Path>) -> Self {
-        self.runtime_dirs.push(dir.as_ref().to_path_buf());
-        self
-    }
-
+    #[must_use]
+    fn with_runtime_dir(self, dir: impl AsRef<Path>) -> Self;
     /// These options using at most Landlock ABI `abi`, as on an older
     /// kernel: the policy is lowered and enforced for that ABI, so its gaps
     /// and plan are the ones such a kernel gives. Use it to test a policy
@@ -702,80 +69,85 @@ impl CageOptions {
     /// the same plan. A cap above the kernel's ABI has no effect.
     ///
     /// ```no_run
-    /// # use procage::linux::{Cage, CageOptions};
-    /// # use procage::policy::Policy;
-    /// # fn main() -> Result<(), procage::linux::SpawnError> {
+    /// # fn main() -> Result<(), procage::CageError> {
+    /// use procage::linux::{CageExt, CageOptionsExt};
+    /// use procage::{Cage, CageOptions, policy::Policy};
+    ///
     /// // What does this policy get on Debian 12 (Linux 6.1, ABI 2)?
-    /// let cage = Cage::with_options(&Policy::default(), &CageOptions::default().with_landlock_abi(2))?;
+    /// let options = CageOptions::default().with_landlock_abi(2);
+    /// let cage = Cage::with_options(&Policy::default(), &options)?;
     /// assert_eq!(cage.landlock_abi(), 2);
     /// # Ok(())
     /// # }
     /// ```
-    pub fn with_landlock_abi(mut self, abi: u8) -> Self {
+    #[must_use]
+    fn with_landlock_abi(self, abi: u8) -> Self;
+}
+
+impl CageOptionsExt for CageOptions {
+    fn with_tier(mut self, tier: Tier) -> Self {
+        self.tier = Some(tier);
+        self
+    }
+
+    fn with_home(mut self, home: impl AsRef<Path>) -> Self {
+        self.homes.push(home.as_ref().to_path_buf());
+        self
+    }
+
+    fn with_runtime_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        self.runtime_dirs.push(dir.as_ref().to_path_buf());
+        self
+    }
+
+    fn with_landlock_abi(mut self, abi: u8) -> Self {
         self.landlock_abi = Some(abi);
         self
     }
+}
 
-    /// These options with violation reporting: every spawn's
-    /// [`Child::violations`] lists the system calls the seccomp filter
-    /// refused it (`ptrace`, `io_uring_setup`, an IP socket without network,
-    /// …), with the process, the target and why, exactly and complete once
-    /// the run's processes are gone ([`Coverage::SystemCalls`]). File,
-    /// network and signal denials by Landlock are not reported: Landlock
-    /// reports them only to the privileged audit subsystem.
-    ///
-    /// Each reporting spawn runs one supervisor thread, which answers every
-    /// refused call with `EPERM` (what it returns without reporting) and
-    /// ends with the run's processes. Inside a sandbox whose filter already
-    /// has a listener, the kernel refuses a second one: the run is confined
-    /// as without reporting and its record says why. A call an outer
-    /// sandbox refuses first (Docker's default profile refuses `bpf`) never
-    /// reaches procage's filter and is not reported.
-    pub fn with_violations(mut self) -> Self {
-        self.violations = true;
-        self
+/// What only a Linux cage shows: `use procage::linux::CageExt;` to call
+/// these.
+pub trait CageExt: sealed::Sealed {
+    /// The lowered plan.
+    fn plan(&self) -> &LinuxPlan;
+    /// The tier this cage applies.
+    fn tier(&self) -> Tier;
+    /// The Landlock ABI this cage is lowered and enforced for: the kernel's,
+    /// at most [`BACKEND_MAX_ABI`] and the cap of
+    /// [`CageOptionsExt::with_landlock_abi`].
+    fn landlock_abi(&self) -> u8;
+}
+
+impl CageExt for Cage {
+    fn plan(&self) -> &LinuxPlan {
+        &self.plan
     }
 
-    /// These options with a proxy of the cage's own (feature `proxy`), which
-    /// a `Network::Proxy` policy needs on Linux. Each spawn runs in its own
-    /// network namespace (tier T1), in which the child listens on
-    /// `127.0.0.1` at the policy's ports and hands the listeners to the
-    /// parent before it is restricted: they are the only endpoints the child
-    /// can reach, and Landlock allows connecting to those ports only (from
-    /// ABI 4). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`,
-    /// `ALL_PROXY`, lower-case too) name them. Refusals are in
-    /// [`Child::violations`] when the cage reports violations; the run's
-    /// connections close when the run ends. Tier T2 refuses `Network::Proxy`
-    /// (a gap), and a policy without it is refused.
-    #[cfg(feature = "proxy")]
-    pub fn with_proxy(mut self, proxy: procage_proxy::Proxy) -> Self {
-        self.proxy = Some(proxy);
-        self
+    fn tier(&self) -> Tier {
+        self.plan.tier
+    }
+
+    fn landlock_abi(&self) -> u8 {
+        self.plan.landlock_abi
     }
 }
 
-/// Per-spawn bindings of the policy's grants to existing paths.
-#[derive(Debug, Clone, Default)]
-pub struct Grants {
-    bindings: Vec<(String, PathBuf)>,
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::CageOptions {}
+    impl Sealed for crate::Cage {}
 }
 
-impl Grants {
-    /// No bindings.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// These bindings plus grant `name` bound to `path`.
-    pub fn bind(mut self, name: &str, path: impl AsRef<Path>) -> Self {
-        self.bindings
-            .push((name.to_string(), path.as_ref().to_path_buf()));
-        self
-    }
-}
-
-/// A prepared policy: lowered for a tier, with its seccomp filter built,
-/// reusable for any number of spawns from any thread.
+/// A prepared policy, reusable for any number of spawns from any thread
+/// (cloning is cheap).
+///
+/// Make one with [`Cage::new`] (or [`Cage::with_options`], [`Cage::fit`]),
+/// then run commands in it: [`Cage::output`] runs one to completion,
+/// [`Cage::spawn`] gives a [`Child`] handle, [`Cage::exec`] turns the
+/// calling process into the command. A host that cannot enforce part of the
+/// policy refuses the cage and names each part (a capability gap): procage
+/// never runs a child under a weaker policy on its own.
 #[derive(Debug, Clone)]
 pub struct Cage {
     plan: LinuxPlan,
@@ -809,11 +181,15 @@ pub struct Cage {
     /// The cage's own proxy.
     #[cfg(feature = "proxy")]
     proxied: Option<crate::proxied::Proxied>,
+    /// Where a command that names no directory starts.
+    workdir: Option<PathBuf>,
+    /// The most bytes of each stream `output` keeps.
+    output_limit: usize,
 }
 
 impl Cage {
     /// Prepares `policy` with default options.
-    pub fn new(policy: &Policy) -> Result<Cage, SpawnError> {
+    pub fn new(policy: &Policy) -> Result<Cage, CageError> {
         Cage::with_options(policy, &CageOptions::default())
     }
 
@@ -826,19 +202,19 @@ impl Cage {
         policy: &Policy,
         options: &CageOptions,
         relax: &Relax,
-    ) -> Result<(Cage, Vec<Relaxed>), SpawnError> {
+    ) -> Result<(Cage, Vec<Relaxed>), CageError> {
         let mut fitted = policy.clone();
         let mut relaxed = Vec::new();
         // Each round relaxes at least one construct; a few always suffice.
         for _ in 0..4 {
             let gaps = match Cage::with_options(&fitted, options) {
                 Ok(cage) => return Ok(cage.relaxed(&fitted, options, relaxed)),
-                Err(SpawnError::Lower(LowerError::Gaps(gaps))) => gaps,
+                Err(CageError::Lower(LowerError::Gaps(gaps))) => gaps,
                 Err(e) => return Err(e),
             };
             let done = relax
                 .apply(&mut fitted, &gaps)
-                .map_err(|rest| SpawnError::Lower(LowerError::Gaps(rest)))?;
+                .map_err(|rest| CageError::Lower(LowerError::Gaps(rest)))?;
             relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
                 Relaxed {
                     lift: socket_lift(&gap)
@@ -862,13 +238,15 @@ impl Cage {
         (self, relaxed)
     }
 
-    /// Prepares `policy` for the strongest tier the host allows, or for
-    /// `options.tier`.
-    pub fn with_options(policy: &Policy, options: &CageOptions) -> Result<Cage, SpawnError> {
+    /// Prepares `policy` with `options`, for the strongest tier the host
+    /// allows or the one the options name.
+    pub fn with_options(policy: &Policy, options: &CageOptions) -> Result<Cage, CageError> {
+        #[cfg(not(feature = "proxy"))]
+        crate::unix::no_proxy(policy)?;
         let host = probe();
         let tier = match options.tier {
             Some(Tier::T1) if host.tier != Some(Tier::T1) => {
-                return Err(SpawnError::Unsupported(Unsupported::Tier {
+                return Err(CageError::Unsupported(Unsupported::Tier {
                     requested: Tier::T1,
                     userns_errno: host.userns_errno,
                 }));
@@ -882,7 +260,7 @@ impl Cage {
             .min(BACKEND_MAX_ABI)
             .min(options.landlock_abi.unwrap_or(u8::MAX));
         if abi < tier.min_landlock_abi() {
-            return Err(SpawnError::Unsupported(Unsupported::Landlock {
+            return Err(CageError::Unsupported(Unsupported::Landlock {
                 abi,
                 needed: tier.min_landlock_abi(),
             }));
@@ -901,13 +279,13 @@ impl Cage {
             && let Err(errno) = sys::probe_listener()
         {
             if !options.lower.allow_degrade.contains(&Construct::ExecNever) {
-                return Err(exec_never_gap(
+                return Err(CageError::Lower(LowerError::Gaps(vec![exec_never_gap(
                     target,
                     format!(
                         "no seccomp listener: {}",
                         io::Error::from_raw_os_error(errno)
                     ),
-                ));
+                )])));
             }
             plan.seccomp.retain(|r| r.action != Action::Supervise);
             plan.degradations.push(Degradation {
@@ -920,7 +298,7 @@ impl Cage {
         let supervised_exec = supervises_exec(&plan.seccomp);
         let build = |notify| {
             seccomp::build(&plan.seccomp, &seccomp::NATIVE, notify)
-                .map_err(|name| SpawnError::Unsupported(Unsupported::Syscall { name }))
+                .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))
         };
         let unsupervised_rules: Vec<_> = plan
             .seccomp
@@ -931,7 +309,7 @@ impl Cage {
         let unsupervised = if supervised_exec {
             Some(Arc::from(
                 seccomp::build(&unsupervised_rules, &seccomp::NATIVE, false)
-                    .map_err(|name| SpawnError::Unsupported(Unsupported::Syscall { name }))?,
+                    .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
             ))
         } else {
             None
@@ -956,7 +334,7 @@ impl Cage {
             });
             Some(Arc::from(
                 seccomp::build(&rules, &seccomp::NATIVE, false)
-                    .map_err(|name| SpawnError::Unsupported(Unsupported::Syscall { name }))?,
+                    .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
             ))
         } else {
             None
@@ -970,7 +348,7 @@ impl Cage {
             let found = services::find(&plan.service_sockets, &runtime, abstract_visible(&plan));
             let outcome = services::decide(&plan, &found, &options.lower.allow_degrade);
             if !outcome.gaps.is_empty() {
-                return Err(SpawnError::Lower(LowerError::Gaps(outcome.gaps)));
+                return Err(CageError::Lower(LowerError::Gaps(outcome.gaps)));
             }
             if outcome.scope {
                 let scopes = &mut plan.landlock.scopes;
@@ -986,25 +364,7 @@ impl Cage {
             plan.degradations.sort();
         }
         #[cfg(feature = "proxy")]
-        let proxied = match &options.proxy {
-            None => None,
-            Some(proxy) => Some(crate::proxied::Proxied::new(proxy, &policy.net).ok_or(
-                SpawnError::Unsupported(Unsupported::Setting {
-                    setting: "CageOptions::with_proxy without Network::Proxy",
-                }),
-            )?),
-        };
-        #[cfg(not(feature = "proxy"))]
-        let proxied: Option<()> = None;
-        if matches!(
-            plan.network,
-            procage_policy::linux::LinuxNetwork::ProxyBridge { .. }
-        ) && proxied.is_none()
-        {
-            return Err(SpawnError::Unsupported(Unsupported::Setting {
-                setting: "Network::Proxy on Linux without CageOptions::with_proxy",
-            }));
-        }
+        let proxied = crate::proxied::for_policy(policy, options);
         let declared = Arc::new(spawn::declare(&mut plan));
         let facts = Arc::new(facts(policy, options, &plan, &[]));
         let audit = Arc::new(cage_audit(policy, options, &plan, &homes)?);
@@ -1030,17 +390,17 @@ impl Cage {
             explainer,
             #[cfg(feature = "proxy")]
             proxied,
+            workdir: policy.workdir.as_ref().map(crate::unix::path_of),
+            output_limit: options.output_limit,
         })
     }
 
-    /// Why a child of this cage, spawned with `grants`, may or may not
-    /// perform `op` on `path` as the file is now: the deciding rule and what
-    /// would change it (see [`procage_policy::explain`]).
+    /// Why a child of this cage may or may not perform `op` on `path` as
+    /// the file is now: the deciding rule and what would change it (see
+    /// [`procage_policy::explain`]).
     ///
-    /// Symbolic links in `path` are resolved, the grants are bound as a
-    /// spawn binds them, and the homes are the cage's. The grant of the
-    /// private temporary directory is left out: its path exists only during
-    /// a run.
+    /// Symbolic links in `path` are resolved, and the homes are the cage's.
+    /// Grants are unbound; see [`Cage::explain_with`].
     ///
     /// The answer names the policy's rules: show it to the user, do not
     /// relay it into the cage unfiltered.
@@ -1048,35 +408,36 @@ impl Cage {
         &self,
         op: procage_policy::explain::Op,
         path: impl AsRef<Path>,
-        grants: &Grants,
-    ) -> Result<procage_policy::explain::Answer, SpawnError> {
+    ) -> Result<procage_policy::explain::Answer, CageError> {
+        self.explain_with(op, path, &SpawnArgs::new())
+    }
+
+    /// [`Cage::explain`] for a child spawned with `args`: its grants bound
+    /// as a spawn binds them. The grant of the private temporary directory
+    /// is left out: its path exists only during a run.
+    pub fn explain_with(
+        &self,
+        op: procage_policy::explain::Op,
+        path: impl AsRef<Path>,
+        args: &SpawnArgs<'_>,
+    ) -> Result<procage_policy::explain::Answer, CageError> {
         let path = path.as_ref();
-        let question = crate::explain::question(op, path).map_err(|error| SpawnError::Path {
-            path: path.display().to_string(),
+        let question = crate::explain::question(op, path).map_err(|error| CageError::Path {
+            path: path.to_path_buf(),
             error,
         })?;
-        let bound = self.bind(grants, &self.declared())?;
-        let context = crate::explain::context(bound, &self.homes).map_err(SpawnError::Io)?;
+        let bound = self
+            .bind(&args.grants, &self.declared())
+            .map_err(|e| match e {
+                SpawnError::Grant(e) => CageError::Grant(e),
+                SpawnError::Gaps(gaps) => CageError::Lower(LowerError::Gaps(gaps)),
+                other => CageError::Io(io::Error::other(other.to_string())),
+            })?;
+        let context = crate::explain::context(bound, &self.homes).map_err(CageError::Io)?;
         self.explainer
             .get()?
             .explain(&question, &context)
-            .map_err(SpawnError::Explain)
-    }
-
-    /// The lowered plan.
-    pub fn plan(&self) -> &LinuxPlan {
-        &self.plan
-    }
-
-    /// The tier this cage applies.
-    pub fn tier(&self) -> Tier {
-        self.plan.tier
-    }
-
-    /// The Landlock ABI this cage is lowered and enforced for: the kernel's,
-    /// at most [`BACKEND_MAX_ABI`] and the cap in [`CageOptions`].
-    pub fn landlock_abi(&self) -> u8 {
-        self.plan.landlock_abi
+            .map_err(CageError::Explain)
     }
 
     fn declared(&self) -> BTreeSet<&str> {
@@ -1091,9 +452,10 @@ impl Cage {
             .collect()
     }
 
-    /// Spawns `command` in this cage, with `grants` bound for this spawn.
+    /// Spawns `command` in this cage.
     ///
-    /// The command's program must be executable under the policy. Fails
+    /// The command's program must be executable under the policy. A command
+    /// that names no directory starts in the policy's `workdir`. Fails
     /// without forking when a grant binding is wrong or a policy path is
     /// missing. The child receives only standard input, output and error.
     ///
@@ -1105,20 +467,18 @@ impl Cage {
     /// with [`Unsupported::EnvClear`] before forking when a passthrough
     /// policy is used and the standard library does not show whether
     /// `env_clear` was called.
-    pub fn spawn(&self, command: &mut Command, grants: &Grants) -> Result<Child, SpawnError> {
-        self.spawn_with_fds(command, grants, &[])
+    pub fn spawn(&self, command: &mut Command) -> Result<Child, SpawnError> {
+        self.spawn_with(command, &SpawnArgs::new())
     }
 
-    /// Like [`Cage::spawn`], and also hands `fds` to the child: they stay
-    /// open across the exec, at the same numbers. Every other descriptor
-    /// numbered 3 or higher is closed in the child.
-    pub fn spawn_with_fds(
+    /// [`Cage::spawn`] with `args`: grants bound and descriptors handed to
+    /// the child for this spawn.
+    pub fn spawn_with(
         &self,
         command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
+        args: &SpawnArgs<'_>,
     ) -> Result<Child, SpawnError> {
-        let launch = self.launch(command, grants, fds)?;
+        let launch = self.launch(command, args)?;
         let spawned = command.spawn();
         launch.release(command);
         match spawned {
@@ -1132,13 +492,17 @@ impl Cage {
     pub(crate) fn launch(
         &self,
         command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
+        args: &SpawnArgs<'_>,
     ) -> Result<Launch, SpawnError> {
         let session = match self.plan.hygiene.tty {
             Tty::Inherit => sys::Session::Group,
             Tty::NewPty => sys::Session::Terminal,
             Tty::None => sys::Session::New,
+            _ => {
+                return Err(SpawnError::Unsupported(Unsupported::Setting {
+                    setting: "a terminal setting this backend does not know",
+                }));
+            }
         };
         // A run whose filter notifies has a supervisor, started before the
         // spawn: `Command::spawn` returns only after the exec, which the
@@ -1190,10 +554,10 @@ impl Cage {
         #[cfg(not(feature = "proxy"))]
         let bridge = None;
         let (dropped, removal, proc, mounts, pty, installed) =
-            self.prepare(command, grants, fds, session, notify, bridge)?;
+            self.prepare(command, args, session, notify, bridge)?;
         // The link check is the last step before the fork.
         let run_audit = self.audit.before_spawn().map_err(SpawnError::HardLinks)?;
-        let names = grants.bindings.iter().map(|(n, _)| n.clone()).collect();
+        let names = args.grants.iter().map(|(n, _)| n.clone()).collect();
         Ok(Launch {
             pending,
             record,
@@ -1259,6 +623,7 @@ impl Cage {
         #[cfg(feature = "proxy")]
         child.set_proxy(proxy_run);
         child.set_pty(pty);
+        child.set_output_limit(self.output_limit);
         child
     }
 
@@ -1293,25 +658,14 @@ impl Cage {
     ///
     /// For a command whose descendants start process groups of their own
     /// (test runners), see [`Cage::exec_session`].
-    pub fn exec(&self, command: &mut Command, grants: &Grants) -> SpawnError {
-        self.exec_with_fds(command, grants, &[])
-    }
-
-    /// Like [`Cage::exec`], and also keeps `fds` open across the exec, at the
-    /// same numbers. Every other descriptor numbered 3 or higher is closed.
-    pub fn exec_with_fds(
-        &self,
-        command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
-    ) -> SpawnError {
-        self.exec_as(command, grants, fds, sys::Session::Keep)
+    pub fn exec(&self, command: &mut Command, args: &SpawnArgs<'_>) -> SpawnError {
+        self.exec_as(command, args, sys::Session::Keep)
     }
 
     /// Like [`Cage::exec`], but the command leads a session of its own: the
     /// helper starts one unless it leads one already. Its descendants may
     /// start process groups but not sessions, so the session is the run;
-    /// the owner ends it with [`end_session`] of the helper's pid before
+    /// the owner ends it with [`end_session`](crate::end_session) of the helper's pid before
     /// reaping the helper.
     ///
     /// A helper that leads a process group but no session (started with
@@ -1319,18 +673,7 @@ impl Cage {
     /// [`SpawnError::GroupLeader`], and `Tty::Inherit` with
     /// [`Unsupported::Setting`], before the process changes. Start the
     /// helper as a plain child, or in a session of its own.
-    pub fn exec_session(&self, command: &mut Command, grants: &Grants) -> SpawnError {
-        self.exec_session_with_fds(command, grants, &[])
-    }
-
-    /// Like [`Cage::exec_session`], and also keeps `fds` open across the
-    /// exec, at the same numbers.
-    pub fn exec_session_with_fds(
-        &self,
-        command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
-    ) -> SpawnError {
+    pub fn exec_session(&self, command: &mut Command, args: &SpawnArgs<'_>) -> SpawnError {
         if self.plan.hygiene.tty == Tty::Inherit {
             return SpawnError::Unsupported(Unsupported::Setting {
                 setting: "Cage::exec_session with Tty::Inherit",
@@ -1339,14 +682,13 @@ impl Cage {
         if let (false, true) = sys::leads() {
             return SpawnError::GroupLeader;
         }
-        self.exec_as(command, grants, fds, sys::Session::Lead)
+        self.exec_as(command, args, sys::Session::Lead)
     }
 
     fn exec_as(
         &self,
         command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
+        args: &SpawnArgs<'_>,
         session: sys::Session,
     ) -> SpawnError {
         use std::os::unix::process::CommandExt;
@@ -1366,22 +708,22 @@ impl Cage {
         // No handle and no supervisor: the kernel answers refused calls, and
         // nothing can count the command's exec under `Exec::Never`.
         if self.supervised_exec && !self.allowed.contains(&Construct::ExecNever) {
-            return exec_never_gap(
+            return SpawnError::Gaps(vec![exec_never_gap(
                 Target::Linux {
                     tier: self.plan.tier,
                     landlock_abi: self.plan.landlock_abi,
                 },
                 "Cage::exec leaves no parent to supervise the exec".into(),
-            );
+            )]);
         }
         #[cfg(feature = "proxy")]
         if self.proxied.is_some() {
             // No handle would hold the run's proxy.
             return SpawnError::Unsupported(Unsupported::Setting {
-                setting: "Cage::exec with CageOptions::with_proxy",
+                setting: "Cage::exec with Network::Proxy",
             });
         }
-        match self.prepare(command, grants, fds, session, None, None) {
+        match self.prepare(command, args, session, None, None) {
             Ok((.., mounts, _, _installed)) => match self.audit.before_spawn() {
                 Ok(_) => mounts.decode(command.exec()),
                 Err(found) => SpawnError::HardLinks(found),
@@ -1398,14 +740,14 @@ impl Cage {
     fn prepare(
         &self,
         command: &mut Command,
-        grants: &Grants,
-        fds: &[BorrowedFd<'_>],
+        args: &SpawnArgs<'_>,
         session: sys::Session,
         notify: Option<sys::Notify>,
         bridge: Option<sys::Bridge>,
     ) -> Result<Prepared, SpawnError> {
-        let keep = kept_fds(fds.iter().map(AsRawFd::as_raw_fd))?;
-        if grants.bindings.iter().any(|(name, _)| name == TMPDIR_GRANT) {
+        let keep = kept_fds(args.fds.iter().map(AsRawFd::as_raw_fd))?;
+        crate::unix::start_in(command, self.workdir.as_deref())?;
+        if args.grants.iter().any(|(name, _)| name == TMPDIR_GRANT) {
             return Err(SpawnError::Grant(GrantError::Reserved {
                 name: TMPDIR_GRANT.into(),
             }));
@@ -1417,9 +759,9 @@ impl Cage {
             None
         };
         let removal = TmpdirGuard(tmpdir.clone());
-        let mut grants = grants.clone();
+        let mut grants = args.grants.clone();
         if let Some(dir) = &tmpdir {
-            grants = grants.bind(TMPDIR_GRANT, dir);
+            grants.push((TMPDIR_GRANT.into(), dir.clone()));
             if !command.get_envs().any(|(k, _)| k == "TMPDIR") {
                 command.env("TMPDIR", dir);
             }
@@ -1558,7 +900,7 @@ impl Cage {
         }
         if !outcome.gaps.is_empty() {
             outcome.gaps.sort();
-            return Err(SpawnError::Lower(LowerError::Gaps(outcome.gaps)));
+            return Err(SpawnError::Gaps(outcome.gaps));
         }
         Ok(outcome.covers)
     }
@@ -1598,11 +940,11 @@ impl Cage {
     /// not reaching a hard-deny class.
     fn bind(
         &self,
-        grants: &Grants,
+        grants: &[(String, PathBuf)],
         declared: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, PathBuf>, SpawnError> {
         let mut out = BTreeMap::new();
-        for (name, path) in &grants.bindings {
+        for (name, path) in grants {
             if !declared.contains(name.as_str()) {
                 return Err(SpawnError::Grant(GrantError::Undeclared {
                     name: name.clone(),
@@ -1618,7 +960,7 @@ impl Cage {
             if !self.allowed.contains(&Construct::ProcOtherProcesses)
                 && let Some(gap) = proc_gap(&self.plan, &resolved)
             {
-                return Err(SpawnError::Lower(LowerError::Gaps(vec![gap])));
+                return Err(SpawnError::Gaps(vec![gap]));
             }
             if self.plan.tier == Tier::T2 {
                 let writes = self.plan.landlock.rules.iter().any(|r| {
@@ -1685,13 +1027,13 @@ const EXEC_NEVER_UNSUPERVISED: &str = "no seccomp supervisor counts the run's ex
      any ELF file the run can read)";
 
 /// The gap of `Exec::Never` where no supervisor can count the run's exec.
-fn exec_never_gap(target: Target, why: String) -> SpawnError {
-    SpawnError::Lower(LowerError::Gaps(vec![procage_policy::CapabilityGap {
+fn exec_never_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
+    procage_policy::CapabilityGap {
         construct: Construct::ExecNever,
         target,
         kind: procage_policy::GapKind::Approximation,
         subject: Some(why),
-    }]))
+    }
 }
 
 /// The gap of a rule or grant whose resolved `path` reaches other processes'
@@ -1720,7 +1062,7 @@ fn proc_links(
     rules: &[(PathBuf, bool)],
     allowed: &BTreeSet<Construct>,
     target: Target,
-) -> Result<(), SpawnError> {
+) -> Result<(), CageError> {
     use std::os::unix::ffi::OsStrExt;
     let gaps: Vec<_> = rules
         .iter()
@@ -1737,7 +1079,7 @@ fn proc_links(
         return Ok(());
     }
     if !allowed.contains(&Construct::ProcOtherProcesses) {
-        return Err(SpawnError::Lower(LowerError::Gaps(gaps)));
+        return Err(CageError::Lower(LowerError::Gaps(gaps)));
     }
     if !plan
         .degradations
@@ -2143,7 +1485,7 @@ fn cage_audit(
     options: &CageOptions,
     plan: &LinuxPlan,
     homes: &[PathBuf],
-) -> Result<crate::audit::CageAudit, SpawnError> {
+) -> Result<crate::audit::CageAudit, CageError> {
     use std::os::unix::ffi::OsStrExt;
     let to_path =
         |p: &procage_policy::AbsPath| PathBuf::from(std::ffi::OsStr::from_bytes(p.as_bytes()));
@@ -2154,7 +1496,7 @@ fn cage_audit(
         class_paths.extend(crate::audit::class_paths(homes, &rels, &system, class.hide));
     }
     let exempt = crate::audit::exemptions(&options.link_exempt, |p| std::fs::canonicalize(p).ok())
-        .map_err(|setting| SpawnError::Unsupported(Unsupported::Setting { setting }))?;
+        .map_err(|setting| CageError::Unsupported(Unsupported::Setting { setting }))?;
     let targets = crate::audit::Targets::new(policy, class_paths, sys::ids().0).exempting(exempt);
     let handoff = options.handoff_audit.then(|| {
         let trees = policy

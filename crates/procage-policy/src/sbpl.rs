@@ -23,6 +23,7 @@ pub const INLINE_LIMIT: usize = 1016;
 
 /// Why a value cannot be quoted for SBPL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum EscapeError {
     /// The value is not valid UTF-8 from this byte offset.
     NotUtf8 {
@@ -86,6 +87,7 @@ pub fn quote(value: &[u8]) -> Result<String, EscapeError> {
 
 /// A filter of an emitted rule. String-bearing variants hold the raw value;
 /// it is quoted only when the rule is rendered.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Filter {
     /// `(literal "…")`.

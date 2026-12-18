@@ -361,6 +361,7 @@ pub const TIOCLINUX: u64 = 0x541c;
 
 /// When a seccomp deny applies.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Condition {
     /// Every call.
     Always,
@@ -406,6 +407,7 @@ impl Condition {
 
 /// What a seccomp deny returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Action {
     /// Fail with `EPERM`.
     Eperm,
@@ -435,6 +437,7 @@ pub struct SeccompRule {
 
 /// A mount the T1 backend sets up in the child's mount namespace.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Mount {
     /// Bind the path over itself read-only.
     ReadOnlyBind(AbsPath),
@@ -567,6 +570,7 @@ pub struct Namespaces {
 
 /// What a Landlock path rule applies to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum RuleTarget {
     /// A path known when the policy was lowered.
     Path(AbsPath),
@@ -619,6 +623,7 @@ pub struct Landlock {
 
 /// How the child reaches the network.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum LinuxNetwork {
     /// No network namespace: the host's interfaces, restricted by seccomp and
     /// Landlock as the plan says.

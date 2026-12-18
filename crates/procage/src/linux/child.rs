@@ -2,7 +2,6 @@
 //! dropped, and removes the run's private temporary directory.
 
 use std::io;
-use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use std::os::fd::OwnedFd;
@@ -27,11 +26,12 @@ pub(super) enum Reporting {
     On { record: Sink, done: Arc<Done> },
 }
 
-/// A running caged child.
+/// A running caged child: the handle of one run.
 ///
-/// It dereferences to [`std::process::Child`] for I/O and waiting. The run
-/// ends when the handle is dropped or [`Child::kill_all`] is called, not when
-/// the child exits by itself. Ending it kills the child's session and process
+/// Wait for it ([`Child::wait`], [`Child::wait_timeout`]), take its pipes
+/// ([`Child::take_stdout`]), or collect everything at once
+/// ([`Child::output`]). The run ends when the handle is dropped or
+/// [`Child::kill`] is called, not when the child exits by itself. Ending it kills the child's session and process
 /// group and every descendant that can still be found from the child, then
 /// reaps the child. Under the default
 /// [`Lifetime::Run`](procage_policy::Lifetime::Run) no process of the run can
@@ -39,9 +39,6 @@ pub(super) enum Reporting {
 /// the session kill reaches all of them, also after the child exited. With
 /// `Lifetime::Tree`, a descendant whose parent exits in a session of its own
 /// is out of reach. [`Child::detach`] gives up that control.
-///
-/// `std::process::Child::kill`, reachable through `Deref`, kills only the
-/// direct child.
 #[derive(Debug)]
 pub struct Child {
     inner: Option<Proc>,
@@ -64,6 +61,8 @@ pub struct Child {
     proxy: Option<procage_proxy::Run>,
     /// The controller of the run's new terminal, until taken.
     pty: Option<crate::Pty>,
+    /// The most bytes of each stream `output` keeps.
+    output_limit: usize,
 }
 
 impl Child {
@@ -94,7 +93,28 @@ impl Child {
             #[cfg(feature = "proxy")]
             proxy: None,
             pty: None,
+            output_limit: crate::options::OUTPUT_LIMIT,
         }
+    }
+
+    pub(super) fn set_output_limit(&mut self, bytes: usize) {
+        self.output_limit = bytes;
+    }
+
+    pub(crate) fn output_limit(&self) -> usize {
+        self.output_limit
+    }
+
+    /// Waits at most `limit` for the child's exit, woken by the kernel
+    /// through the child's pidfd; `None` without one.
+    pub(crate) fn exit_notice(&self, limit: std::time::Duration) -> Option<io::Result<bool>> {
+        let pidfd = self.pidfd.as_ref()?;
+        let ms = i32::try_from(limit.as_millis().max(1)).unwrap_or(i32::MAX);
+        Some(
+            sys::wait_listener(pidfd, ms)
+                .map(|w| !matches!(w, sys::Wait::Idle))
+                .map_err(io::Error::from_raw_os_error),
+        )
     }
 
     pub(super) fn set_pty(&mut self, pty: Option<crate::Pty>) {
@@ -114,25 +134,25 @@ impl Child {
     }
 
     /// The run's [audits](crate::audit): `None` while the child runs. Once it
-    /// has exited, this ends the run (as [`Child::kill_all`] does), so no
+    /// has exited, this ends the run (as [`Child::kill`] does), so no
     /// descendant writes after the walk, and gives the link check's findings
     /// (report mode) and, with the handoff audit, what the run created or
     /// changed.
     pub fn audit(&mut self) -> Option<crate::Audit> {
         self.inner_mut().try_wait().ok()??;
-        let ended = self.kill_all().is_ok();
+        let ended = self.kill().is_ok();
         Some(self.audit.finish(ended))
     }
 
     /// The run's [receipt](crate::Receipt): `None` while the child runs,
     /// the receipt once it has exited (after [`wait`](std::process::Child::wait),
     /// or once [`try_wait`](std::process::Child::try_wait) saw it exit). It
-    /// ends the run (as [`Child::kill_all`] does) so its audit summary covers
+    /// ends the run (as [`Child::kill`] does) so its audit summary covers
     /// a finished run.
     pub fn receipt(&mut self) -> Option<crate::Receipt> {
         let status = self.inner_mut().try_wait().ok()??;
         // The audit's second walk needs the run over, as `audit` does.
-        let ended = self.kill_all().is_ok();
+        let ended = self.kill().is_ok();
         let record = self.violations();
         let audit = self.audit.finish(ended);
         Some(self.receipt.receipt(status, &record, self.killed, &audit))
@@ -172,7 +192,7 @@ impl Child {
 
     /// Kills the child, the descendants reachable from it, and the child's
     /// session and process group, then waits for the child.
-    pub fn kill_all(&mut self) -> io::Result<()> {
+    pub fn kill(&mut self) -> io::Result<()> {
         self.signal()?;
         let waited = self.inner_mut().wait().map(drop);
         self.end(waited)
@@ -263,7 +283,7 @@ impl Child {
     ///
     /// The record is [`complete`](Violations::complete) once the child has
     /// exited and no process of the run is left; a descendant that outlives
-    /// the child keeps it open until it exits or [`Child::kill_all`] ends
+    /// the child keeps it open until it exits or [`Child::kill`] ends
     /// it. Its coverage is [`Coverage::SystemCalls`]: file, network and
     /// signal denials by Landlock are not in it. Without
     /// [`CageOptions::with_violations`](super::CageOptions::with_violations)
@@ -428,32 +448,10 @@ fn descendants(pid: libc::pid_t) -> Vec<Process> {
     out
 }
 
-impl Deref for Child {
-    type Target = std::process::Child;
-
-    fn deref(&self) -> &std::process::Child {
-        match self.inner() {
-            Proc::Std(c) => c,
-            #[cfg(feature = "tokio")]
-            Proc::Tokio(_) => unreachable!("an async handle derefs through AsyncChild"),
-        }
-    }
-}
-
-impl DerefMut for Child {
-    fn deref_mut(&mut self) -> &mut std::process::Child {
-        match self.inner_mut() {
-            Proc::Std(c) => c,
-            #[cfg(feature = "tokio")]
-            Proc::Tokio(_) => unreachable!("an async handle derefs through AsyncChild"),
-        }
-    }
-}
-
 impl Drop for Child {
     fn drop(&mut self) {
         if self.inner.is_some() {
-            let _ = self.kill_all();
+            let _ = self.kill();
         }
         if let Some(dir) = self.tmpdir.take() {
             let _ = std::fs::remove_dir_all(dir);

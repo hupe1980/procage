@@ -179,10 +179,12 @@ fn supervise(
             .filter(|_| sys::notification_valid(listener, n.id))
             .unwrap_or((n.pid, "?".to_string()));
         let _ = sys::answer_eperm(listener, n.id);
+        let operation = rule.map_or_else(|| format!("syscall {}", n.nr), |r| r.syscall.to_string());
         let violation = Violation {
             pid,
             process: name,
-            operation: rule.map_or_else(|| format!("syscall {}", n.nr), |r| r.syscall.to_string()),
+            kind: crate::ViolationKind::of(&operation),
+            operation,
             target: rule.and_then(|r| target(&r.syscall, &n.args)),
             denied_by: rule.map_or(DeniedBy::Unknown("unmatched".into()), |r| {
                 DeniedBy::from_reason(r.reason)

@@ -6,8 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use procage::native::{AsyncChild, Cage, CageOptions, Grants, SpawnError, testing};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
+#[cfg(target_os = "linux")]
+use procage::linux::testing;
+#[cfg(target_os = "macos")]
+use procage::macos::testing;
 use procage::policy::{AbsPath, Access, Base, Exec, FsRule, FsTarget, Grant, GrantName, Policy};
+use procage::{AsyncChild, Cage, CageOptions, SpawnArgs, SpawnError};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 fn abs(p: impl AsRef<Path>) -> AbsPath {
@@ -84,7 +90,7 @@ fn variants() -> Vec<(String, CageOptions)> {
         .allow(Construct::HdPersistence);
     let tiers = match probe().tier.expect("a tier: these tests need Landlock") {
         Tier::T1 => vec![Tier::T1, Tier::T2],
-        Tier::T2 => vec![Tier::T2],
+        _ => vec![Tier::T2],
     };
     tiers
         .into_iter()
@@ -133,7 +139,7 @@ fn child_command(action: &str) -> tokio::process::Command {
 
 /// The first result line of a running child, read asynchronously.
 async fn first_result(child: &mut AsyncChild) -> String {
-    let stdout = child.stdout.take().unwrap();
+    let stdout = child.take_stdout().unwrap();
     let mut lines = BufReader::new(stdout).lines();
     while let Some(line) = lines.next_line().await.unwrap() {
         if let Some((_, r)) = line.split_once("procage-result: ") {
@@ -141,7 +147,7 @@ async fn first_result(child: &mut AsyncChild) -> String {
         }
     }
     let mut err = String::new();
-    let _ = child.stderr.take().unwrap().read_to_string(&mut err).await;
+    let _ = child.take_stderr().unwrap().read_to_string(&mut err).await;
     panic!("no result from the child: {err}");
 }
 
@@ -231,10 +237,10 @@ fn output_is_read_and_the_exit_awaited() {
     for (name, cage) in cages(false) {
         rt.block_on(async {
             let mut child = cage
-                .spawn_async(&mut child_command("echo:hello"), &Grants::new())
+                .spawn_async(&mut child_command("echo:hello"))
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut out = String::new();
-            let mut stdout = child.stdout.take().unwrap();
+            let mut stdout = child.take_stdout().unwrap();
             stdout.read_to_string(&mut out).await.unwrap();
             assert!(out.contains("procage-result: hello\n"), "{name}: {out}");
             let status = child.wait().await.unwrap();
@@ -251,7 +257,7 @@ fn dropping_the_handle_kills_every_descendant() {
     for (name, cage) in cages(false) {
         let (leader, pids) = rt.block_on(async {
             let mut child = cage
-                .spawn_async(&mut child_command("sleepers;sleep:30"), &Grants::new())
+                .spawn_async(&mut child_command("sleepers;sleep:30"))
                 .unwrap();
             let line = first_result(&mut child).await;
             let pids: Vec<u32> = line.split(' ').map(|p| p.parse().unwrap()).collect();
@@ -275,7 +281,7 @@ fn a_handle_dropped_outside_the_runtime_still_ends_the_run() {
     let rt = runtime();
     for (name, cage) in cages(false) {
         let mut child = rt.block_on(async {
-            cage.spawn_async(&mut child_command("sleepers;sleep:30"), &Grants::new())
+            cage.spawn_async(&mut child_command("sleepers;sleep:30"))
                 .unwrap()
         });
         let line = rt.block_on(first_result(&mut child));
@@ -291,19 +297,19 @@ fn a_handle_dropped_outside_the_runtime_still_ends_the_run() {
 }
 
 #[test]
-fn kill_all_ends_the_run_and_the_receipt_says_so() {
+fn kill_ends_the_run_and_the_receipt_says_so() {
     let rt = runtime();
     for (name, cage) in cages(false) {
         rt.block_on(async {
             let mut child = cage
-                .spawn_async(&mut child_command("sleepers;sleep:30"), &Grants::new())
+                .spawn_async(&mut child_command("sleepers;sleep:30"))
                 .unwrap();
             let pids: Vec<u32> = first_result(&mut child)
                 .await
                 .split(' ')
                 .map(|p| p.parse().unwrap())
                 .collect();
-            child.kill_all().await.unwrap();
+            child.kill().await.unwrap();
             for pid in pids {
                 assert!(
                     gone_within(pid, Duration::from_secs(2)),
@@ -330,13 +336,10 @@ fn concurrent_runs_stay_apart() {
                 rt.spawn(async move {
                     let (action, what) = denial(n);
                     let action = format!("tmpdir;{action};echo:{n}");
-                    let mut child = cage
-                        .spawn_async(&mut child_command(&action), &Grants::new())
-                        .unwrap();
+                    let mut child = cage.spawn_async(&mut child_command(&action)).unwrap();
                     let mut out = String::new();
                     child
-                        .stdout
-                        .take()
+                        .take_stdout()
                         .unwrap()
                         .read_to_string(&mut out)
                         .await
@@ -392,9 +395,9 @@ fn violations_stream_while_the_child_runs() {
         rt.block_on(async {
             let (action, what) = denial(0);
             let mut child = cage
-                .spawn_async(
+                .spawn_async_with(
                     &mut child_command(&format!("{action};sleep:30")),
-                    &Grants::new(),
+                    &SpawnArgs::new(),
                 )
                 .unwrap();
             let mut stream = child.violation_stream().expect("reporting is on");
@@ -414,7 +417,7 @@ fn violations_stream_while_the_child_runs() {
                 child.try_wait().unwrap().is_none(),
                 "{name}: {first:?} came after the exit"
             );
-            child.kill_all().await.unwrap();
+            child.kill().await.unwrap();
             let ended = tokio::time::timeout(Duration::from_secs(5), async {
                 while stream.next().await.is_some() {}
             })
@@ -429,7 +432,7 @@ fn spawn_async_needs_a_runtime() {
     for (name, cage) in cages(false) {
         // A tokio command can be built anywhere; spawning needs the runtime.
         let err = cage
-            .spawn_async(&mut child_command("echo:never"), &Grants::new())
+            .spawn_async(&mut child_command("echo:never"))
             .unwrap_err();
         assert!(matches!(err, SpawnError::NoRuntime), "{name}: {err:?}");
     }
@@ -451,12 +454,11 @@ fn exec_never_starts_the_program_async() {
                 let mut c = tokio::process::Command::new("/bin/echo");
                 c.arg("async-never").stdout(Stdio::piped());
                 let mut child = cage
-                    .spawn_async(&mut c, &Grants::new())
+                    .spawn_async(&mut c)
                     .unwrap_or_else(|e| panic!("{name}: {e}"));
                 let mut out = String::new();
                 child
-                    .stdout
-                    .take()
+                    .take_stdout()
                     .unwrap()
                     .read_to_string(&mut out)
                     .await

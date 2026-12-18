@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use procage::Pty;
-use procage::native::{Cage, CageOptions, Child, Grants, SpawnError, Unsupported};
+#[cfg(target_os = "linux")]
+use procage::linux::CageOptionsExt;
 use procage::policy::{
     AbsPath, Access, Base, Construct, FsRule, FsTarget, Grant, GrantName, LowerOptions, Policy, Tty,
 };
+use procage::{Cage, CageOptions, Child, SpawnArgs, SpawnError, Unsupported};
 
 fn abs(p: impl AsRef<Path>) -> AbsPath {
     AbsPath::new(p.as_ref().as_os_str().as_encoded_bytes()).unwrap()
@@ -62,7 +64,7 @@ fn cages(p: &Policy) -> Vec<(String, Cage)> {
         }
         let tiers = match tier {
             Tier::T1 => vec![Tier::T1, Tier::T2],
-            Tier::T2 => vec![Tier::T2],
+            _ => vec![Tier::T2],
         };
         tiers
             .into_iter()
@@ -148,7 +150,7 @@ impl Terminal {
 fn spawn(cage: &Cage, program: &str, args: &[&str]) -> Child {
     let mut cmd = Command::new(program);
     cmd.args(args);
-    cage.spawn(&mut cmd, &Grants::new())
+    cage.spawn(&mut cmd)
         .unwrap_or_else(|e| panic!("spawn {program}: {e}"))
 }
 
@@ -216,7 +218,7 @@ fn a_full_screen_program_runs_through_its_terminal() {
         let mut cmd = Command::new(program);
         cmd.env("TERM", "xterm-256color");
         let mut child = cage
-            .spawn(&mut cmd, &Grants::new())
+            .spawn(&mut cmd)
             .unwrap_or_else(|e| panic!("{name}: spawn {program}: {e}"));
         let term = Terminal::of(&mut child);
         term.expect("\x1b[", &name);
@@ -310,9 +312,12 @@ fn exec_refuses_a_new_terminal() {
         let mut cmd = Command::new("/bin/true");
         let refused =
             |e: SpawnError| matches!(e, SpawnError::Unsupported(Unsupported::Setting { .. }));
-        assert!(refused(cage.exec(&mut cmd, &Grants::new())), "{name}: exec");
         assert!(
-            refused(cage.exec_session(&mut cmd, &Grants::new())),
+            refused(cage.exec(&mut cmd, &SpawnArgs::new())),
+            "{name}: exec"
+        );
+        assert!(
+            refused(cage.exec_session(&mut cmd, &SpawnArgs::new())),
             "{name}: exec_session"
         );
     }

@@ -3,21 +3,23 @@
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::{SpawnError, Unsupported, libsandbox, sys};
+use super::{libsandbox, sys};
+use crate::Unsupported;
 
 /// How a profile is applied in the child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ApplyMethod {
     /// `__mac_syscall("Sandbox", 0, …)` with the compiled bytecode: system
     /// calls only.
     PathA,
 }
 
-fn unsupported(detail: String) -> SpawnError {
-    SpawnError::Unsupported(Unsupported::ApplyMethod {
+fn unsupported(detail: String) -> Unsupported {
+    Unsupported::ApplyMethod {
         os_build: sys::os_build(),
         detail,
-    })
+    }
 }
 
 fn run() -> Result<ApplyMethod, String> {
@@ -55,7 +57,7 @@ fn run() -> Result<ApplyMethod, String> {
 /// Probes the in-child apply method once per process: a throwaway child
 /// applies a deny-everything profile, must report itself sandboxed, and must
 /// be refused a canary file. The result is cached.
-pub fn probe() -> Result<ApplyMethod, SpawnError> {
+pub fn probe() -> Result<ApplyMethod, Unsupported> {
     static RESULT: OnceLock<Result<ApplyMethod, String>> = OnceLock::new();
     RESULT.get_or_init(run).clone().map_err(unsupported)
 }

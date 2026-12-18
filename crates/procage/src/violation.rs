@@ -34,8 +34,12 @@ pub struct Violation {
     pub pid: u32,
     /// The process name the kernel logged.
     pub process: String,
-    /// The denied operation, e.g. `file-read-data` or `mach-lookup`.
+    /// The denied operation as the OS names it, e.g. `file-read-data` or
+    /// `mach-lookup` (macOS), `connect` or `ptrace` (Linux).
     pub operation: String,
+    /// What kind of operation it is, the same on every OS: match on this
+    /// rather than on [`operation`](Violation::operation).
+    pub kind: ViolationKind,
     /// What the operation was aimed at (a path, a service name, …), when the
     /// kernel names one.
     pub target: Option<String>,
@@ -46,6 +50,71 @@ pub struct Violation {
     /// How often this process was denied this operation on this target by
     /// this kind of rule (at least 1): identical denials are merged.
     pub repeats: u32,
+}
+
+/// What kind of operation was denied, the same on every OS. An open set:
+/// a later version may sort more operations out of
+/// [`Other`](ViolationKind::Other).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ViolationKind {
+    /// Reading a file or its metadata.
+    Read,
+    /// Writing, creating, removing or truncating a file.
+    Write,
+    /// Executing a program (or mapping a file executable).
+    Exec,
+    /// A network connection or socket (a refused proxy request too).
+    Connect,
+    /// Sending a signal.
+    Signal,
+    /// Anything else (a service lookup, `ptrace`, a kernel interface).
+    Other,
+}
+
+impl ViolationKind {
+    /// The kind of `operation`, as macOS or Linux names it.
+    pub(crate) fn of(operation: &str) -> ViolationKind {
+        match operation {
+            // macOS Seatbelt operations.
+            op if op.starts_with("file-read") => ViolationKind::Read,
+            op if op.starts_with("file-write") || op == "file-link" => ViolationKind::Write,
+            op if op.starts_with("process-exec") || op == "file-map-executable" => {
+                ViolationKind::Exec
+            }
+            op if op.starts_with("network-") => ViolationKind::Connect,
+            "signal" => ViolationKind::Signal,
+            // Linux system calls.
+            "execve" | "execveat" => ViolationKind::Exec,
+            "connect" | "socket" | "socketpair" | "bind" | "listen" | "sendto" | "sendmsg"
+            | "sendmmsg" => ViolationKind::Connect,
+            "kill" | "tkill" | "tgkill" | "pidfd_send_signal" | "rt_sigqueueinfo"
+            | "rt_tgsigqueueinfo" => ViolationKind::Signal,
+            "truncate" | "ftruncate" | "open" | "openat" | "openat2" | "creat" => {
+                ViolationKind::Write
+            }
+            _ => ViolationKind::Other,
+        }
+    }
+
+    /// The kind as a lower-case word: `"read"`, `"write"`, `"exec"`,
+    /// `"connect"`, `"signal"` or `"other"` (the bindings' spelling).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ViolationKind::Read => "read",
+            ViolationKind::Write => "write",
+            ViolationKind::Exec => "exec",
+            ViolationKind::Connect => "connect",
+            ViolationKind::Signal => "signal",
+            ViolationKind::Other => "other",
+        }
+    }
+}
+
+impl fmt::Display for ViolationKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// The kind of rule that denied an operation.
@@ -139,6 +208,7 @@ impl Violation {
             pid: 0,
             process: "proxy".into(),
             operation: "network-outbound".into(),
+            kind: ViolationKind::Connect,
             target: Some(format!("{}:{} ({})", r.host, r.port, r.reason)),
             denied_by: DeniedBy::Allowlist,
             received: SystemTime::now(),
@@ -512,6 +582,7 @@ pub(crate) fn parse(message: &str, received: SystemTime) -> Option<(&str, Violat
             pid,
             process: name.to_string(),
             operation: operation.to_string(),
+            kind: ViolationKind::of(operation),
             target,
             denied_by: DeniedBy::of(code),
             received,
@@ -523,6 +594,39 @@ pub(crate) fn parse(message: &str, received: SystemTime) -> Option<(&str, Violat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operations_have_their_kind_on_both_oses() {
+        use ViolationKind::*;
+        for (op, kind) in [
+            ("file-read-data", Read),
+            ("file-read-metadata", Read),
+            ("file-write-create", Write),
+            ("file-write-unlink", Write),
+            ("file-link", Write),
+            ("process-exec*", Exec),
+            ("process-exec-interpreter", Exec),
+            ("file-map-executable", Exec),
+            ("network-outbound", Connect),
+            ("network-bind", Connect),
+            ("signal", Signal),
+            ("mach-lookup", Other),
+            ("execve", Exec),
+            ("execveat", Exec),
+            ("connect", Connect),
+            ("socket", Connect),
+            ("kill", Signal),
+            ("pidfd_send_signal", Signal),
+            ("truncate", Write),
+            ("ptrace", Other),
+            ("io_uring_setup", Other),
+            ("syscall 999", Other),
+        ] {
+            assert_eq!(ViolationKind::of(op), kind, "{op}");
+        }
+        assert_eq!(Read.as_str(), "read");
+        assert_eq!(Other.to_string(), "other");
+    }
 
     const M: &str = "org.procage.run.1f.0123456789abcdef.3";
     const OTHER: &str = "org.procage.run.1f.0123456789abcdef.4";

@@ -24,18 +24,19 @@ const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 console.log(done.exitCode, done.stdout, done.violations);
 ```
 
-`agent_workspace` lets the command read and write the workspace (its
-working directory), run the system's programs and nothing else: no
+`agent_workspace` lets the command read and write the workspace (the
+policy's `workdir`, where its runs start; `policy.workspace` reads it), run the system's programs and nothing else: no
 network, no secrets of the user's home, no writes outside the workspace.
 Other presets: `minimal`, `agent_readonly`, `build` (adds loopback
 networking; macOS only). Any policy can also be loaded from procage's
-versioned JSON format with `Policy.fromJSON`.
+policy format (version 2; a proxy policy's `net.proxy` is its allowlist,
+for example `{ proxy: ["registry.npmjs.org"] }`) with `Policy.fromJSON`.
 
 ## `run`
 
 ```ts
 const done = await run(policyOrCage, ["git", "status"], {
-  cwd,            // default: the preset's workspace
+  cwd,            // default: the policy's workdir (a preset's workspace)
   env: { CI: 1 }, // the only variables set explicitly; process.env is never copied
   input: "…",     // written to standard input
   timeout: 60_000,          // ms; then the run is ended: TimeoutError
@@ -59,7 +60,10 @@ const { exitCode, stdout } = await run.output();
 ```
 
 `Run` has `pid`, `wait()`, `output({ input, timeout })`, `kill()`,
-`violations()` and `receipt()`. A run ends, and every process it started is
+`violations()` and `receipt()`. Each violation has `pid`, `process`,
+`operation`, `kind` (`"read"`, `"write"`, `"exec"`, `"connect"`,
+`"signal"` or `"other"`; an open set: handle the kinds you know),
+`target`, `deniedBy`, `repeats` and `message`. A run ends, and every process it started is
 killed, on `kill()`, `close()`, disposal, an aborted signal, a timeout,
 garbage collection, or the exit of the Node process.
 
@@ -80,7 +84,8 @@ const policy = Policy.fromJSON(doc);
 All extend `ProcageError`: `PolicyError`, `CapabilityGapError`,
 `UnsupportedError`, `AlreadySandboxedError` (the caller is itself
 sandboxed, macOS), `GrantError`, `SpawnError`, `TimeoutError`, `ExitError`.
-When the host cannot enforce part of a policy, `CapabilityGapError` names
+Each has `hint`: what to do about it, or `null` (a remedy that lifts a
+protection says so). When the host cannot enforce part of a policy, `CapabilityGapError` names
 the option that would accept each gap, for example on Linux:
 
 ```text

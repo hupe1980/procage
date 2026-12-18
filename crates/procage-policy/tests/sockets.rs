@@ -39,10 +39,7 @@ fn the_backend_gets_the_classes_exactly_when_a_unix_connect_is_possible() {
         (Network::Ip, false),
         (Network::Loopback(Ports::Any), true),
         (
-            Network::Proxy {
-                http: Some(Port::new(3128).unwrap()),
-                socks: None,
-            },
+            Network::Proxy(procage_policy::Allowlist::new(["crates.io"]).unwrap()),
             false,
         ),
     ];

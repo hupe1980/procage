@@ -769,6 +769,73 @@ pub(crate) fn task_info() -> (u64, usize) {
     }
 }
 
+/// Waits at most `limit` until the child `pid` has exited, without reaping
+/// it: a kqueue `EVFILT_PROC` event for its exit. `true` once it has
+/// exited (also when it had before the call).
+pub(crate) fn wait_exit_for(pid: libc::pid_t, limit: std::time::Duration) -> std::io::Result<bool> {
+    let Ok(ident) = usize::try_from(pid) else {
+        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+    };
+    // SAFETY: a system call without arguments; on success the result is a
+    // new descriptor this process owns.
+    let kq = unsafe { libc::kqueue() };
+    if kq < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `kq` was just returned by the kernel and is owned by nobody
+    // else.
+    let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+    let change = libc::kevent {
+        ident,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    let timeout = libc::timespec {
+        tv_sec: libc::time_t::try_from(limit.as_secs()).unwrap_or(libc::time_t::MAX),
+        tv_nsec: libc::c_long::from(limit.subsec_nanos().cast_signed()),
+    };
+    loop {
+        // SAFETY: an all-zero `kevent` is a valid out-value.
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        // SAFETY: one change and one event on this frame, a valid timeout,
+        // on a kqueue this process owns.
+        let rc = unsafe {
+            libc::kevent(
+                kq.as_raw_fd(),
+                &raw const change,
+                1,
+                &raw mut event,
+                1,
+                &raw const timeout,
+            )
+        };
+        if rc > 0 {
+            if event.flags & libc::EV_ERROR == 0 {
+                return Ok(true);
+            }
+            // A process that has exited already cannot be registered: the
+            // event says so in its data (ESRCH).
+            return match i32::try_from(event.data) {
+                Ok(libc::ESRCH) => Ok(true),
+                Ok(errno) => Err(std::io::Error::from_raw_os_error(errno)),
+                Err(_) => Err(std::io::Error::other("kevent error out of range")),
+            };
+        }
+        if rc == 0 {
+            return Ok(false);
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::ESRCH) => return Ok(true),
+            Some(libc::EINTR) => {}
+            _ => return Err(e),
+        }
+    }
+}
+
 /// Waits until the child `pid` has exited, without reaping it
 /// (`waitid` with `WNOWAIT`): whoever owns its status collects it after.
 #[cfg(feature = "tokio")]
@@ -1240,33 +1307,32 @@ mod tests {
     use super::*;
 
     /// A descriptor another thread has not yet marked close-on-exec stays
-    /// out of the child: its reader sees the end once the writer closes.
+    /// out of the child. The child itself says whether it holds it (other
+    /// tests spawn in parallel and may inherit the pipe, so its end of file
+    /// would prove nothing); without the call it does, as a control.
     #[test]
     fn the_helper_inherits_no_stray_descriptor() {
         let mut fds = [0; 2];
         // SAFETY: `pipe` writes two descriptors into `fds`.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        let mut command = std::process::Command::new("/bin/sleep");
-        command.arg("5");
-        inherit_only_stdio(&mut command);
-        let mut child = command.spawn().unwrap();
-        // SAFETY: the parent owns both ends; it closes only the write end
-        // and reads from the read end it still holds.
-        let (n, err) = unsafe {
-            libc::close(fds[1]);
-            libc::fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK);
-            let mut byte = 0u8;
-            let n = libc::read(fds[0], (&raw mut byte).cast(), 1);
-            (n, std::io::Error::last_os_error().raw_os_error())
+        let held = |only_stdio: bool| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .arg("-c")
+                .arg(format!("[ -e /dev/fd/{} ] && echo held", fds[1]))
+                .stdout(std::process::Stdio::piped());
+            if only_stdio {
+                inherit_only_stdio(&mut command);
+            }
+            command.output().unwrap().stdout == b"held\n"
         };
-        let _ = child.kill();
-        let _ = child.wait();
-        // SAFETY: closes the read end the parent owns.
-        unsafe { libc::close(fds[0]) };
-        assert_eq!(
-            (n, err.filter(|_| n < 0)),
-            (0, None),
-            "the child held the pipe open"
-        );
+        let (with, without) = (held(true), held(false));
+        // SAFETY: closes the two descriptors the parent owns.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        assert!(without, "the control child did not inherit the pipe");
+        assert!(!with, "the child inherited the pipe");
     }
 }

@@ -11,6 +11,7 @@ use core::str::FromStr;
 
 /// The kind of identifier a [`NameError`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum NameKind {
     /// A [`GrantName`].
     Grant,

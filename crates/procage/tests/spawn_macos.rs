@@ -22,16 +22,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use procage::macos::{
-    ApplyMethod, Cage, CageOptions, Child, GrantError, Grants, SpawnError, Step, Unsupported,
-    probe, testing,
-};
+use procage::macos::{ApplyMethod, CageExt, CageOptionsExt, probe, testing};
 use procage::policy::presets;
 use procage::policy::{
     AbsPath, Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Glob, Grant, GrantName,
     HardDenyClass, Network, Policy, Port, Ports, Tty,
 };
 use procage::policy::{linux, seatbelt};
+use procage::{
+    Cage, CageError, CageOptions, Child, GrantError, SpawnArgs, SpawnError, Step, Unsupported,
+};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -88,23 +88,21 @@ fn finish(mut child: Child, timeout: Duration) -> Output {
         stderr: Vec::new(),
     };
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_end(&mut out.stdout)
         .unwrap();
     child
-        .stderr
-        .take()
+        .take_stderr()
         .unwrap()
         .read_to_end(&mut out.stderr)
         .unwrap();
     out
 }
 
-fn run(cage: &Cage, mut cmd: Command, grants: &Grants) -> Output {
+fn run(cage: &Cage, mut cmd: Command, grants: &SpawnArgs) -> Output {
     let child = cage
-        .spawn(&mut cmd, grants)
+        .spawn_with(&mut cmd, grants)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     finish(child, Duration::from_secs(10))
 }
@@ -127,7 +125,7 @@ fn reads_inside_the_grant_and_is_refused_outside() {
     let ok = run(
         &cage,
         command("/bin/cat", &[&a.join("a.txt")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(
         ok.status.success(),
@@ -138,7 +136,7 @@ fn reads_inside_the_grant_and_is_refused_outside() {
     let refused = run(
         &cage,
         command("/bin/cat", &[&b.join("b.txt")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(denied(&refused), "{refused:?}");
 }
@@ -154,7 +152,7 @@ fn a_protected_subtree_cannot_be_written() {
     let ok = run(
         &cage,
         command("/usr/bin/touch", &[&w.join("x")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(
         ok.status.success(),
@@ -165,7 +163,7 @@ fn a_protected_subtree_cannot_be_written() {
     let refused = run(
         &cage,
         command("/usr/bin/touch", &[&w.join("protected/y")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(denied(&refused), "{refused:?}");
     assert!(!w.join("protected/y").exists());
@@ -184,7 +182,7 @@ fn network_only_as_the_policy_says() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        run(&cage, cmd, &Grants::new())
+        run(&cage, cmd, &SpawnArgs::new())
     };
     let none = probe(Network::None);
     assert!(!none.status.success(), "connected without network access");
@@ -207,7 +205,7 @@ fn a_failed_step_never_runs_the_target() {
     let cage = Cage::new(&p).unwrap();
     let marker = w.join("marker");
     let err = cage
-        .spawn(&mut command("/usr/bin/touch", &[&marker]), &Grants::new())
+        .spawn(&mut command("/usr/bin/touch", &[&marker]))
         .unwrap_err();
     assert!(
         matches!(
@@ -233,7 +231,7 @@ fn a_target_the_policy_does_not_let_run_is_refused() {
     p.fs.push(rule(Access::Write, &w));
     let cage = Cage::new(&p).unwrap();
     let marker = w.join("marker");
-    match cage.spawn(&mut command("/usr/bin/touch", &[&marker]), &Grants::new()) {
+    match cage.spawn(&mut command("/usr/bin/touch", &[&marker])) {
         Err(SpawnError::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}"),
         other => panic!("expected a permission error, got {other:?}"),
     }
@@ -257,7 +255,7 @@ fn contention_every_child_is_caged_and_none_hangs() {
         let out = run(
             &cage,
             command("/bin/cat", &[&secret.join("s.txt")]),
-            &Grants::new(),
+            &SpawnArgs::new(),
         );
         if denied(&out) {
             caged += 1;
@@ -297,7 +295,7 @@ fn a_tmp_spelling_works_as_written() {
     let ok = run(
         &cage,
         command("/usr/bin/touch", &[&dir.join("x")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(
         ok.status.success(),
@@ -342,7 +340,7 @@ fn glob_characters_in_a_resolved_prefix_are_literal() {
     let ok = run(
         &cage,
         command("/bin/cat", &[&dir.join("real*dir/f.txt")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(
         ok.stdout,
@@ -353,7 +351,7 @@ fn glob_characters_in_a_resolved_prefix_are_literal() {
     let sibling = run(
         &cage,
         command("/bin/cat", &[&dir.join("realXdir/f.txt")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert!(denied(&sibling), "{sibling:?}");
 }
@@ -394,9 +392,9 @@ fn a_grant_binds_for_one_spawn_only() {
     let (a, b) = (scratch("grant-a"), scratch("grant-b"));
     let cage = Cage::new(&grant_policy()).unwrap();
     let touch = |n: &str| command("/usr/bin/touch", &[&a.join(n), &b.join(n)]);
-    run(&cage, touch("one"), &Grants::new().bind("scratch", &a));
-    run(&cage, touch("two"), &Grants::new().bind("scratch", &b));
-    run(&cage, touch("three"), &Grants::new());
+    run(&cage, touch("one"), &SpawnArgs::new().grant("scratch", &a));
+    run(&cage, touch("two"), &SpawnArgs::new().grant("scratch", &b));
+    run(&cage, touch("three"), &SpawnArgs::new());
     assert!(a.join("one").exists() && !b.join("one").exists());
     assert!(b.join("two").exists() && !a.join("two").exists());
     assert!(!a.join("three").exists() && !b.join("three").exists());
@@ -407,9 +405,9 @@ fn wrong_bindings_are_typed_errors() {
     let a = scratch("grant-err");
     let cage = Cage::new(&grant_policy()).unwrap();
     let err = cage
-        .spawn(
+        .spawn_with(
             &mut command("/usr/bin/true", &[]),
-            &Grants::new().bind("nope", &a),
+            &SpawnArgs::new().grant("nope", &a),
         )
         .unwrap_err();
     assert!(
@@ -417,9 +415,9 @@ fn wrong_bindings_are_typed_errors() {
         "{err}"
     );
     let err = cage
-        .spawn(
+        .spawn_with(
             &mut command("/usr/bin/true", &[]),
-            &Grants::new().bind("scratch", a.join("missing")),
+            &SpawnArgs::new().grant("scratch", a.join("missing")),
         )
         .unwrap_err();
     assert!(
@@ -453,7 +451,7 @@ fn one_cage_spawns_from_several_threads() {
             let (cage, file) = (cage.clone(), dir.join("f"));
             std::thread::spawn(move || {
                 (0..10).all(|_| {
-                    run(&cage, command("/bin/cat", &[&file]), &Grants::new())
+                    run(&cage, command("/bin/cat", &[&file]), &SpawnArgs::new())
                         .status
                         .success()
                 })
@@ -514,7 +512,10 @@ fn in_child_with(
     let mut cmd = child_command(action);
     adjust(&mut cmd);
     let child = cage
-        .spawn_with_fds(&mut cmd, &Grants::new(), fds)
+        .spawn_with(
+            &mut cmd,
+            &fds.iter().fold(SpawnArgs::new(), |a, fd| a.fd(*fd)),
+        )
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     let out = finish(child, Duration::from_secs(10));
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -536,11 +537,9 @@ fn child_entry() {
         return;
     };
     let result = match action.as_str() {
-        "nested" => match Cage::new(&base())
-            .and_then(|c| c.spawn(&mut Command::new("/usr/bin/true"), &Grants::new()))
-        {
-            Err(SpawnError::AlreadySandboxed) => "already-sandboxed".to_string(),
-            other => format!("unexpected {other:?}"),
+        "nested" => match Cage::new(&base()) {
+            Err(CageError::AlreadySandboxed) => "already-sandboxed".to_string(),
+            other => format!("unexpected {:?}", other.map(|_| ())),
         },
         "session" => format!("leader={}", testing::is_session_leader()),
         "group" => format!(
@@ -603,12 +602,12 @@ fn outer_env() -> String {
     p.env = EnvPolicy::Passthrough { deny: vec![] };
     let cage = Cage::new(&child_policy(p)).unwrap();
     let mut cmd = child_command("env");
-    let child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let child = cage.spawn(&mut cmd).unwrap();
     let dropped = child.dropped_env().join(",");
     let seen = String::from_utf8_lossy(&finish(child, Duration::from_secs(10)).stdout).into_owned();
     let mut cmd = child_command("env");
     cmd.env("GITHUB_TOKEN", "explicit");
-    let child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let child = cage.spawn(&mut cmd).unwrap();
     let explicit =
         String::from_utf8_lossy(&finish(child, Duration::from_secs(10)).stdout).into_owned();
     let has = |out: &str, name: &str| {
@@ -634,10 +633,7 @@ fn cleared_env() -> String {
         let cage = Cage::new(&child_policy(p)).unwrap();
         let mut cmd = child_command("env");
         cmd.env_clear().env("PROCAGE_CHILD", "env").env("A", "1");
-        let out = finish(
-            cage.spawn(&mut cmd, &Grants::new()).unwrap(),
-            Duration::from_secs(10),
-        );
+        let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(10));
         let out = String::from_utf8_lossy(&out.stdout).into_owned();
         out.lines()
             .find_map(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
@@ -735,9 +731,7 @@ fn a_failed_step_after_the_sweep_is_still_reported() {
     let mut p = base();
     p.limits.nofile = Some(u64::MAX);
     let cage = Cage::new(&p).unwrap();
-    let err = cage
-        .spawn(&mut Command::new("/usr/bin/true"), &Grants::new())
-        .unwrap_err();
+    let err = cage.spawn(&mut Command::new("/usr/bin/true")).unwrap_err();
     assert!(
         matches!(
             err,
@@ -761,10 +755,8 @@ fn forking_policy() -> Policy {
 fn start(action: &str, policy: Policy) -> (Child, String) {
     use std::io::BufRead;
     let cage = Cage::new(&child_policy(policy)).unwrap();
-    let mut child = cage
-        .spawn(&mut child_command(action), &Grants::new())
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
+    let mut child = cage.spawn(&mut child_command(action)).unwrap();
+    let stdout = child.take_stdout().unwrap();
     let mut lines = std::io::BufReader::new(stdout).lines();
     let line = lines.find_map(|l| {
         l.ok()
@@ -772,7 +764,7 @@ fn start(action: &str, policy: Policy) -> (Child, String) {
     });
     let Some(line) = line else {
         let mut err = String::new();
-        let _ = child.stderr.take().unwrap().read_to_string(&mut err);
+        let _ = child.take_stderr().unwrap().read_to_string(&mut err);
         panic!("no result from the child: {err}");
     };
     (child, line)
@@ -884,9 +876,9 @@ fn each_run_gets_its_own_private_tmpdir() {
     );
     let cage = Cage::new(&p).unwrap();
     let err = cage
-        .spawn(
+        .spawn_with(
             &mut Command::new("/usr/bin/true"),
-            &Grants::new().bind("tmpdir", "/tmp"),
+            &SpawnArgs::new().grant("tmpdir", "/tmp"),
         )
         .unwrap_err();
     assert!(
@@ -955,7 +947,7 @@ fn the_apply_method_passes_its_probe() {
 #[test]
 fn a_missing_symbol_is_unsupported_and_named() {
     match testing::resolve_symbol("procage_no_such_symbol") {
-        Err(SpawnError::Unsupported(Unsupported::Symbol { symbol, os_build })) => {
+        Err(Unsupported::Symbol { symbol, os_build }) => {
             assert_eq!(symbol, "procage_no_such_symbol");
             assert!(!os_build.is_empty() && os_build != "unknown");
         }
@@ -969,21 +961,21 @@ fn refusals_before_any_child() {
     let options = CageOptions::default().with_compile_limit(5);
     assert!(matches!(
         Cage::with_options(&base(), &options),
-        Err(SpawnError::LimitExceeded { limit: 5, .. })
+        Err(CageError::LimitExceeded { limit: 5, .. })
     ));
     let mut p = base();
     p.tty = Tty::NewPty;
     assert!(matches!(
         Cage::new(&p)
             .unwrap()
-            .exec(&mut Command::new("/bin/true"), &Grants::new()),
+            .exec(&mut Command::new("/bin/true"), &SpawnArgs::new()),
         SpawnError::Unsupported(Unsupported::Setting {
             setting: "Cage::exec with Tty::NewPty"
         })
     ));
     let mut p = base();
     p.linux = Some(linux::Layer::default());
-    assert!(matches!(Cage::new(&p), Err(SpawnError::Lower(_))));
+    assert!(matches!(Cage::new(&p), Err(CageError::Lower(_))));
 }
 
 /// Recorded, not gated: median spawn latency, caged versus not.
@@ -1010,10 +1002,7 @@ fn latency() {
     let caged = median(Box::new(|| {
         let t = Instant::now();
         let mut cmd = Command::new("/usr/bin/true");
-        cage.spawn(&mut cmd, &Grants::new())
-            .unwrap()
-            .wait()
-            .unwrap();
+        cage.spawn(&mut cmd).unwrap().wait().unwrap();
         t.elapsed()
     }));
     println!(
@@ -1045,7 +1034,7 @@ fn a_command_spawns_again() {
     let cage = Cage::new(&base_v1()).unwrap();
     let mut c = command("/bin/cat", &[&secret]);
     for _ in 0..2 {
-        let child = cage.spawn(&mut c, &Grants::new()).unwrap();
+        let child = cage.spawn(&mut c).unwrap();
         let out = finish(child, Duration::from_secs(10));
         assert!(denied(&out), "{out:?}");
     }
@@ -1099,7 +1088,7 @@ fn ordinary_programs_run(base: Base) {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = run(&cage, cmd, &Grants::new());
+        let out = run(&cage, cmd, &SpawnArgs::new());
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let ok = out.status.success() && expected.as_ref().is_none_or(|e| *e == stdout);
         if !ok {
@@ -1121,7 +1110,7 @@ fn base_runs_a_rust_program_and_dev_null_stdio() {
     let mut p = base_v1();
     p.fs.push(FsRule::new(Access::Exec, FsTarget::Literal(abs(&exe))));
     let cage = Cage::new(&p).unwrap();
-    let out = run(&cage, child_command("session"), &Grants::new());
+    let out = run(&cage, child_command("session"), &SpawnArgs::new());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("procage-result: leader=true"),
@@ -1133,11 +1122,7 @@ fn base_runs_a_rust_program_and_dev_null_stdio() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let status = cage
-        .spawn(&mut cmd, &Grants::new())
-        .unwrap()
-        .wait()
-        .unwrap();
+    let status = cage.spawn(&mut cmd).unwrap().wait().unwrap();
     assert!(
         status.success(),
         "a child with /dev/null stdio failed: {status:?}"
@@ -1160,7 +1145,7 @@ fn base_grants_nothing_personal() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = run(&cage, cmd, &Grants::new());
+        let out = run(&cage, cmd, &SpawnArgs::new());
         assert!(
             !out.status.success(),
             "{program} {args:?} succeeded under the base alone"
@@ -1209,7 +1194,7 @@ fn shell(cage: &Cage, work: &Path, script: &str) -> Output {
     // Each run's private TMPDIR starts the developer shims with a cold
     // cache, which a busy CI machine takes well over 10 s to fill.
     let child = cage
-        .spawn(&mut cmd, &Grants::new())
+        .spawn(&mut cmd)
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     finish(child, Duration::from_secs(60))
 }
@@ -1389,7 +1374,7 @@ fn agent_workspace_v2_builds_with_clang() {
 // ---- 007: data-driven hard denies and presets ----
 
 fn succeeds(cage: &Cage, program: &str, args: &[&Path]) -> bool {
-    run(cage, command(program, args), &Grants::new())
+    run(cage, command(program, args), &SpawnArgs::new())
         .status
         .success()
 }
@@ -1499,7 +1484,11 @@ fn preset_agent_workspace() {
     let w = repo("preset-ws");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
-    let cage = Cage::new(&presets::agent_workspace::v1(&abs(&w))).unwrap();
+    let cage = Cage::new(&presets::agent_workspace::v1(&abs(std::fs::canonicalize(
+        &w,
+    )
+    .unwrap())))
+    .unwrap();
     assert!(succeeds(&cage, "/usr/bin/touch", &[&w.join("src/x")]));
     assert!(!succeeds(
         &cage,
@@ -1514,7 +1503,7 @@ fn preset_agent_workspace() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     assert!(
-        !run(&cage, nc, &Grants::new()).status.success(),
+        !run(&cage, nc, &SpawnArgs::new()).status.success(),
         "agent_workspace reached the network"
     );
 }
@@ -1523,7 +1512,11 @@ fn preset_agent_workspace() {
 fn preset_agent_readonly() {
     let w = scratch("preset-ro");
     std::fs::write(w.join("f"), "content").unwrap();
-    let cage = Cage::new(&presets::agent_readonly::v1(&abs(&w))).unwrap();
+    let cage = Cage::new(&presets::agent_readonly::v1(&abs(std::fs::canonicalize(
+        &w,
+    )
+    .unwrap())))
+    .unwrap();
     assert!(succeeds(&cage, "/bin/cat", &[&w.join("f")]));
     assert!(!succeeds(&cage, "/usr/bin/touch", &[&w.join("x")]));
     assert!(!w.join("x").exists());
@@ -1532,7 +1525,10 @@ fn preset_agent_readonly() {
 #[test]
 fn preset_build_runs_what_it_builds() {
     let w = scratch("preset-build");
-    let cage = Cage::new(&presets::build::v1(&abs(&w))).unwrap();
+    let cage = Cage::new(&presets::build::v1(
+        &abs(std::fs::canonicalize(&w).unwrap()),
+    ))
+    .unwrap();
     let mut write = Command::new("/bin/sh");
     write
         .args([
@@ -1543,7 +1539,7 @@ fn preset_build_runs_what_it_builds() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = run(&cage, write, &Grants::new());
+    let out = run(&cage, write, &SpawnArgs::new());
     assert!(
         out.status.success(),
         "{}",
@@ -1552,7 +1548,7 @@ fn preset_build_runs_what_it_builds() {
     let out = run(
         &cage,
         command(w.join("run.sh").to_str().unwrap(), &[]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
@@ -1568,7 +1564,7 @@ fn preset_minimal_runs_echo() {
     let out = run(
         &cage,
         command("/bin/echo", &[Path::new("hi")]),
-        &Grants::new(),
+        &SpawnArgs::new(),
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hi");
     assert_eq!(cage.plan().waivers, Vec::<HardDenyClass>::new());
@@ -1582,7 +1578,7 @@ fn sleeper(cage: &Cage) -> Child {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    cage.spawn(&mut c, &Grants::new()).unwrap()
+    cage.spawn(&mut c).unwrap()
 }
 
 /// The marker finds the run's child and nothing else: not the caller, not a
@@ -1680,7 +1676,7 @@ fn violations_of(cage: &Cage, work: &Path, script: &str) -> procage::Violations 
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     child.wait().unwrap();
     let start = Instant::now();
     let record = child.violations();
@@ -1782,7 +1778,7 @@ fn a_single_process_run_reports_its_denials() {
     policy.fs.push(rule(Access::Write, &work));
     let cage = reporting(&policy);
     let mut cmd = command("/bin/cat", &[&root.join("outside")]);
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     child.wait().unwrap();
     let record = child.violations();
     assert!(record.complete());
@@ -1832,9 +1828,9 @@ fn reporting_is_off_by_default() {
     let cage = Cage::new(&developer_policy(Base::V2, &work)).unwrap();
     assert!(!cage.plan().profile.contains("with message"));
     let mut child = cage
-        .spawn(
+        .spawn_with(
             &mut command("/bin/cat", &[&root.join("outside")]),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     child.wait().unwrap();
@@ -1862,7 +1858,7 @@ fn runs_keep_their_own_violations() {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        cage.spawn(&mut cmd, &Grants::new()).unwrap()
+        cage.spawn(&mut cmd).unwrap()
     };
     let (mut ca, mut cb) = (spawn(&a), spawn(&b));
     ca.wait().unwrap();
@@ -1895,9 +1891,7 @@ fn a_newline_in_a_path_stays_with_its_run() {
     let forged = root.join("outside/x\norg.procage.run.0.0000000000000000.0 hide");
     std::fs::write(&forged, "x").unwrap();
     let cage = reporting(&developer_policy(Base::V2, &work));
-    let mut child = cage
-        .spawn(&mut command("/bin/cat", &[&forged]), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut command("/bin/cat", &[&forged])).unwrap();
     child.wait().unwrap();
     let record = child.violations();
     let v = find(&record, "file-read", &forged).unwrap_or_else(|| panic!("{record:#?}"));
@@ -1918,7 +1912,7 @@ fn violations_arrive_while_the_child_runs() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     let rx = child.violation_receiver().expect("observed");
     assert!(child.violation_receiver().is_none());
     // Other denials may come first (the dyld DTrace helper's ioctl).
@@ -1931,7 +1925,7 @@ fn violations_arrive_while_the_child_runs() {
     assert!(v.is_some(), "no live violation for ../outside");
     let record = child.violations();
     assert!(!record.complete() && !record.is_empty());
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     assert!(child.violations().complete());
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1944,7 +1938,7 @@ fn a_dead_helper_is_reported_and_restarted() {
     let (root, work) = violation_workspace("v-restart");
     let cage = reporting(&developer_policy(Base::V2, &work));
     let mut cmd = command("/bin/sleep", &[Path::new("5")]);
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     testing::stop_violation_monitor();
     let start = Instant::now();
     let coverage = loop {
@@ -1958,7 +1952,7 @@ fn a_dead_helper_is_reported_and_restarted() {
         matches!(coverage, procage::Coverage::Unavailable(ref r) if r.contains("log stream")),
         "{coverage:?}"
     );
-    child.kill_all().unwrap();
+    child.kill().unwrap();
     assert!(!child.violations().complete());
     let next = violations_of(&cage, &work, "cat ../outside");
     assert_eq!(next.coverage(), &procage::Coverage::Observed);
@@ -2031,9 +2025,7 @@ fn violation_owner() {
     }
     let cage = reporting(&base());
     let start = Instant::now();
-    let mut child = cage
-        .spawn(&mut command("/usr/bin/true", &[]), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut command("/usr/bin/true", &[])).unwrap();
     println!("ready {}", start.elapsed().as_millis());
     child.wait().unwrap();
     std::thread::sleep(Duration::from_secs(30));
@@ -2072,23 +2064,23 @@ fn a_detached_runs_marker_is_not_reused() {
     let (root, work) = violation_workspace("v-detach");
     let cage = reporting(&developer_policy(Base::V2, &work));
     let child = cage
-        .spawn(
+        .spawn_with(
             &mut command("/bin/sleep", &[Path::new("5")]),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     // A detached child keeps its private TMPDIR; the test removes it.
     let tmp = child.tmpdir().map(Path::to_path_buf);
     let detached = child.detach();
     let mut next = cage
-        .spawn(
+        .spawn_with(
             &mut command("/bin/sleep", &[Path::new("5")]),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     let members = testing::run_members(&next).unwrap();
     assert!(!members.contains(&detached.id()), "{members:?}");
-    next.kill_all().unwrap();
+    next.kill().unwrap();
     let mut detached = detached;
     let _ = detached.kill();
     let _ = detached.wait();
@@ -2104,13 +2096,10 @@ fn a_detached_runs_marker_is_not_reused() {
 /// waits, and returns its result line and record.
 fn reported_child(policy: Policy, action: &str) -> (String, procage::Violations) {
     let cage = reporting(&child_policy(policy));
-    let mut child = cage
-        .spawn(&mut child_command(action), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut child_command(action)).unwrap();
     let mut out = String::new();
     child
-        .stdout
-        .take()
+        .take_stdout()
         .unwrap()
         .read_to_string(&mut out)
         .unwrap();
@@ -2182,7 +2171,7 @@ fn v3_keeps_a_granted_terminal() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = run(&cage, cmd, &Grants::new());
+        let out = run(&cage, cmd, &SpawnArgs::new());
         format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -2208,7 +2197,7 @@ fn repeated_denials_merge() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     child.wait().unwrap();
     let record = child.violations();
     let outside = root.join("outside");
@@ -2277,7 +2266,7 @@ fn tool_record(base: Base, work: &Path, scripts: &[&str], quiet: &[&str]) -> Too
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut cmd).unwrap();
         assert!(child.wait().unwrap().success(), "{base:?}: {script}");
         let record = child.violations();
         for v in record.iter() {
@@ -2497,7 +2486,7 @@ fn v4_keeps_a_granted_framework_bundle() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let out = run(cage, cmd, &Grants::new());
+        let out = run(cage, cmd, &SpawnArgs::new());
         out.status.success()
             && String::from_utf8_lossy(&out.stdout).contains(entry.file_name().to_str().unwrap())
     };
@@ -2530,7 +2519,7 @@ fn program_only_settings_start_the_program() {
         for program in ["/bin/echo", "echo"] {
             let mut c = command(program, &[]);
             c.arg("started");
-            let out = run(&cage, c, &Grants::new());
+            let out = run(&cage, c, &SpawnArgs::new());
             assert!(out.status.success(), "{exec:?} {program}: {out:?}");
             assert_eq!(out.stdout, b"started\n", "{exec:?} {program}");
         }
@@ -2560,11 +2549,14 @@ fn program_only_settings_refuse_a_script() {
     for exec in [Exec::Never, Exec::Program] {
         let cage = program_only(exec);
         let err = cage
-            .spawn(&mut command(script.to_str().unwrap(), &[]), &Grants::new())
+            .spawn(&mut command(script.to_str().unwrap(), &[]))
             .map(|_| ())
             .unwrap_err();
         assert!(matches!(err, SpawnError::Script { .. }), "{exec:?}: {err}");
-        assert!(err.to_string().contains("start its interpreter"), "{err}");
+        assert!(
+            format!("{err:#}").contains("start its interpreter"),
+            "{err:#}"
+        );
     }
 }
 
@@ -2580,7 +2572,7 @@ fn program_reexecutes_itself_and_nothing_else() {
         "-c",
         "/bin/bash -c 'echo copy'; /bin/echo no 2>/dev/null || echo echo-refused",
     ]);
-    let out = run(&cage, c, &Grants::new());
+    let out = run(&cage, c, &SpawnArgs::new());
     assert_eq!(String::from_utf8_lossy(&out.stdout), "copy\necho-refused\n");
 }
 
@@ -2594,13 +2586,13 @@ fn the_program_allowance_is_per_spawn() {
     // zsh waits, without using the CPU, until its standard input closes.
     let mut zsh = command("/bin/zsh", &[]);
     zsh.args(["-c", "read line"]).stdin(Stdio::piped());
-    let mut other = cage.spawn(&mut zsh, &Grants::new()).unwrap();
+    let mut other = cage.spawn(&mut zsh).unwrap();
     let mut c = command("/bin/bash", &[]);
     c.args([
         "-c",
         "/bin/zsh -c 'echo ran' 2>/dev/null || echo zsh-refused",
     ]);
-    let out = run(&cage, c, &Grants::new());
+    let out = run(&cage, c, &SpawnArgs::new());
     let _ = other.kill();
     let _ = other.wait();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "zsh-refused\n");

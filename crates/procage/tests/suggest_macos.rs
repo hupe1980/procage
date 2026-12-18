@@ -14,12 +14,12 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use procage::macos::{Cage, CageOptions, Grants};
 use procage::policy::explain::{Decider, Direction, PathSet, diff};
 use procage::policy::{
     AbsPath, Access, Base, FsRule, FsTarget, HardDenyClass, LowerOptions, Policy, Target,
 };
-use procage::{DeniedBy, Suggestion, Violations, suggest};
+use procage::{Cage, CageOptions, SpawnArgs};
+use procage::{DeniedBy, Suggestion, ViolationKind, Violations, suggest};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 /// The violation monitor is shared; cases take turns.
@@ -77,7 +77,7 @@ fn run(p: &Policy, ws: &Workspace, script: &str) -> (bool, Violations) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut cmd).unwrap();
     let ok = child.wait().unwrap().success();
     (ok, child.violations())
 }
@@ -103,6 +103,14 @@ fn case(
         .iter()
         .find(|v| v.operation.starts_with(operation) && v.target.as_deref() == Some(target))
         .unwrap_or_else(|| panic!("{script}: no {operation} {target} in {record:#?}"));
+    let kind = match operation {
+        "file-read" => ViolationKind::Read,
+        "file-write" => ViolationKind::Write,
+        "process-exec" => ViolationKind::Exec,
+        "network-outbound" => ViolationKind::Connect,
+        other => panic!("no kind for {other}"),
+    };
+    assert_eq!(denial.kind, kind, "{script}: {denial:?}");
     let got = suggest(p, denial).unwrap_or_else(|| panic!("{script}: no suggestion"));
     assert_eq!(&got, want, "{script}");
     let new = got.apply(p);
@@ -126,7 +134,7 @@ fn case(
             // protect rule, the rename-anchors deny on its ancestors.
             let path = match &rule.target {
                 FsTarget::Literal(p) | FsTarget::Subpath(p) => p.as_bytes().to_vec(),
-                FsTarget::Glob(_) => unreachable!("suggestions are literal"),
+                _ => unreachable!("suggestions are literal"),
             };
             let on_the_way = |e: &procage::policy::explain::DiffEntry| {
                 matches!(
@@ -278,9 +286,9 @@ fn a_protection_suggests_its_removal_marked_as_weakening() {
     );
     let cage = Cage::new(&new).unwrap();
     let mut child = cage
-        .spawn(
+        .spawn_with(
             Command::new("/usr/bin/true").stdin(Stdio::null()),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     child.wait().unwrap();
@@ -311,4 +319,24 @@ fn a_secret_suggests_nothing() {
         .unwrap_or_else(|| panic!("no denial of {target}: {record:#?}"));
     assert_eq!(denial.denied_by, DeniedBy::HardDeny(HardDenyClass::Secrets));
     assert_eq!(suggest(&p, denial), None);
+}
+
+/// A signal to a process outside the run (the caller; SIGCONT is harmless)
+/// is denied with the kind `Signal`; it suggests only the waiver of the
+/// class that denied it, marked as weakening, and no file rule.
+#[test]
+fn a_denied_signal_has_its_kind_and_suggests_only_its_waiver() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let ws = workspace("signal");
+    let p = policy(&ws);
+    let (ok, record) = run(&p, &ws, "kill -CONT $PPID");
+    assert!(!ok);
+    let denial = record
+        .iter()
+        .find(|v| v.operation == "signal")
+        .unwrap_or_else(|| panic!("no signal denial in {record:#?}"));
+    assert_eq!(denial.kind, ViolationKind::Signal);
+    let s = suggest(&p, denial);
+    assert_eq!(s, Some(Suggestion::Waive(HardDenyClass::ProcessAccess)));
+    assert!(s.unwrap().weakens());
 }

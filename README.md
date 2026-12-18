@@ -13,15 +13,34 @@ project's build script.
 cargo add procage
 ```
 
+<!-- quick start: begin -->
 ```rust
-use procage::native::{Cage, Grants};
+use procage::Cage;
 use procage::policy::{AbsPath, presets};
 
-let workspace = AbsPath::new("/Users/me/project")?;
+let workspace = AbsPath::try_from(std::env::current_dir()?)?;
 let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
-let status = cage
-    .spawn(&mut std::process::Command::new("make"), &Grants::new())?
-    .wait()?;
+let out = cage.output(&mut std::process::Command::new("ls"))?;
+print!("{}", String::from_utf8_lossy(&out.stdout));
+```
+<!-- quick start: end -->
+
+The child reads the workspace and starts in it, writes nowhere, reaches no
+network, and its output also holds what the sandbox denied and a receipt.
+An error says what to do about it: print it with `{e:#}`. On Linux the
+preset's trust-handoff class is enforced on the files that exist at spawn,
+an approximation a caller accepts by name
+(`LowerOptions::accept_spawn_snapshot`); see
+[fitting a policy](https://hupe1980.github.io/procage/docs/fitting/).
+
+Reaching crates.io, and nothing else:
+
+```rust
+use procage::policy::{Allowlist, Network};
+
+let mut policy = presets::agent_workspace::v4(&workspace);
+policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
+let out = Cage::new(&policy)?.output(std::process::Command::new("cargo").arg("fetch"))?;
 ```
 
 From Python (`pip install procage`, macOS arm64 and Linux):
@@ -75,11 +94,14 @@ const done = await run(policy, ["make"]);
   rule denied it: every denial on macOS, every refused system call on Linux.
   `procage::suggest` turns a denial into the narrowest change that would
   allow it on the next spawn, marking those that lift a protection.
-- 🌐 **Egress through an allowlist.** With the `proxy` feature, a run
-  reaches the hosts an allowlist names through a proxy of its own, and no
+- 🌐 **Egress through an allowlist.** `Network::Proxy(allowlist)`: a run
+  reaches the hosts the policy names through a proxy of its own, and no
   other route (macOS, Linux T1). One canonical host parser, checked
   resolution, no allow-all.
-- ⚡ **Async (tokio).** With the `tokio` feature, `Cage::spawn_async`
+- ⚡ **One API, every OS; async too.** `Cage`, `Child` and their errors
+  are the same on macOS and Linux; `cage.output(cmd)` runs a command to
+  completion with its violations and receipt. Errors say what to do
+  (`{e:#}`, `hint()`). With the `tokio` feature, `Cage::spawn_async`
   returns an awaitable child, and violations arrive as a stream.
 - 📦 **Frozen presets and base profiles** that let ordinary programs and
   developer tools start, and `Cage::exec` and `Cage::exec_session` for

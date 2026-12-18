@@ -11,7 +11,7 @@ nav = "Fitting a policy"
 A host that cannot enforce part of a policy **refuses the cage** and lists every part as a capability gap: procage never weakens a policy on its own. A harness that would rather run with a known, stated limit (for example on a Linux host without user namespaces) calls `Cage::fit` with the relaxations it accepts. procage applies exactly those to the gaps the host reports and returns the cage with the list of what was relaxed, each with what would lift it.
 
 ```rust
-use procage::native::{Cage, CageOptions};
+use procage::{Cage, CageOptions};
 use procage::policy::{HardDenyClass, Policy, Relax};
 
 let relax = Relax::new()

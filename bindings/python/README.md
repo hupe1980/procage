@@ -22,7 +22,8 @@ done = procage.run(policy, "make test", shell=True, text=True, timeout=600)
 print(done.returncode, done.stdout)
 ```
 
-A preset's runs start in its workspace unless `cwd=` says otherwise.
+A run starts in the policy's `workdir` (a preset's workspace;
+`Policy.workspace` reads it) unless `cwd=` says otherwise.
 `procage.run` reads like `subprocess.run`: `text=`, `check=` (raises
 `subprocess.CalledProcessError`), `shell=`, `input=`, `timeout=`; paths may
 be `pathlib.Path`.
@@ -31,8 +32,9 @@ be `pathlib.Path`.
 system's programs and nothing else: no network, no secrets of the user's
 home, no writes outside the workspace. Other presets: `minimal`,
 `agent_readonly`, `build` (adds loopback networking; macOS only). Any
-policy can also be loaded from procage's versioned JSON format with
-`Policy.from_json`.
+policy can also be loaded from procage's policy format (version 2; a
+proxy policy's `net.proxy` is its allowlist, for example
+`{"proxy": ["crates.io", "*.crates.io"]}`) with `Policy.from_json`.
 
 ## Runs
 
@@ -48,6 +50,10 @@ with cage.spawn(["python3", "tool.py"], env={"MODE": "ci"}) as run:
   copied.
 - `stdin`, `stdout` and `stderr` are `"pipe"`, `"null"` (stdin's default)
   or `"inherit"`.
+- `Run.violations()` gives dicts with `pid`, `process`, `operation`,
+  `kind` (`"read"`, `"write"`, `"exec"`, `"connect"`, `"signal"` or
+  `"other"`; an open set: match the kinds you handle), `target`,
+  `denied_by`, `repeats` and `message`.
 - `Run.poll()`, `wait(timeout)`, `await wait_async()`, `communicate()`,
   `kill()`, `violations()` and `receipt()`. Blocking calls release the
   interpreter lock.
@@ -82,7 +88,15 @@ a cancelled tool call leaves no caged process behind.
 `procage.Error` and its subclasses `PolicyError`, `CapabilityGapError`
 (`.gaps` lists what the host cannot enforce), `UnsupportedError`,
 `AlreadySandboxedError` (the caller is itself sandboxed, macOS),
-`GrantError` and `SpawnError`.
+`GrantError` and `SpawnError`. Each has `hint`: what to do about it, or
+`None`; a remedy that lifts a protection says so.
+
+```python
+try:
+    procage.Cage(policy)
+except procage.Error as e:
+    print(e, e.hint, sep="\nhint: ")
+```
 
 ## An agent's shell tool
 

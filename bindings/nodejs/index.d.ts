@@ -1,5 +1,8 @@
 /** Every procage error. */
-export class ProcageError extends Error {}
+export class ProcageError extends Error {
+  /** What to do about it, when procage knows a remedy; a remedy that lifts a protection says so. */
+  readonly hint: string | null;
+}
 /** An invalid policy document, preset or relaxation. */
 export class PolicyError extends ProcageError {}
 /** One construct the host cannot enforce, and the options that would accept it. */
@@ -34,15 +37,15 @@ export class ExitError extends ProcageError {
 
 export type PresetName = "minimal" | "agent_readonly" | "agent_workspace" | "build";
 
-/** A policy: a preset or a document in the versioned JSON format. */
+/** A policy: a preset or a document in procage's policy format (version 2). */
 export class Policy {
   private constructor();
-  /** Every preset but `minimal` needs an absolute workspace, its runs' working directory. */
+  /** Every preset but `minimal` needs an absolute workspace, which becomes the policy's `workdir`. */
   static preset(name: PresetName, version: 1 | 2 | 3 | 4, options?: { workspace?: string | URL }): Policy;
-  /** A policy from the versioned JSON format; unknown fields throw `PolicyError`. */
+  /** A policy from the policy format, version 2; another version or an unknown field throws `PolicyError`. */
   static fromJSON(doc: string | object): Policy;
   toJSON(): object;
-  /** The preset's workspace, else `null`. */
+  /** The policy's `workdir` (a preset's workspace): where its runs start; else `null`. */
   readonly workspace: string | null;
 }
 
@@ -69,7 +72,7 @@ export interface CageOptions {
 export interface SpawnOptions {
   /** Run one command line with `/bin/sh -c`. */
   shell?: boolean;
-  /** The working directory; the preset's workspace by default. */
+  /** The working directory; the policy's `workdir` by default. */
   cwd?: string | URL;
   /** The only variables set explicitly (`process.env` is never copied). */
   env?: Record<string, string | number>;
@@ -91,11 +94,17 @@ export interface Exit {
   signal: string | null;
 }
 
+/** The kind of a denied operation. */
+export type ViolationKind = "read" | "write" | "exec" | "connect" | "signal" | "other" | (string & {});
+
 /** One denial the sandbox reported. */
 export interface Violation {
   pid: number;
   process: string;
+  /** The operation as the OS names it (`file-read-data`, a system call, …). */
   operation: string;
+  /** What kind of operation, the same on every OS; an open set: more may come. */
+  kind: ViolationKind;
   target: string | null;
   deniedBy: string;
   repeats: number;

@@ -24,7 +24,10 @@ A `Policy` (`procage::policy`, from the `procage-policy` crate) says what a chil
 | `grants` | `Vec<Grant>` | empty | Paths bound per spawn |
 | `waive` | `BTreeSet<HardDenyClass>` | empty | [Hard-deny classes](@/docs/hard-deny.md) removed by name |
 | `preset` | `Option<PresetTag>` | `None` | The preset it was built from (informational) |
+| `workdir` | `Option<AbsPath>` | `None` | Where a command that names no directory starts; presets set it to the workspace |
 | `seatbelt`, `linux` | backend layers | `None` | Raw rules for one backend |
+
+A `workdir` must be readable under the policy's own rules (a read, write or exec rule covers it, and no hide rule does): otherwise the policy is invalid (`PolicyError::Workdir`) and no cage is made. A command whose `current_dir` is set starts there instead. A missing `workdir` directory fails the spawn (`SpawnError::Workdir`) before anything runs.
 
 ## File rules
 
@@ -34,11 +37,13 @@ A rule is an `Access` on an `FsTarget`:
 use procage::policy::{AbsPath, Access, FsRule, FsTarget, Glob, Policy};
 
 let mut policy = Policy::default();
-policy.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(AbsPath::new("/work")?)));
-policy.fs.push(FsRule::new(Access::Protect, FsTarget::Subpath(AbsPath::new("/work/.git")?)));
-policy.fs.push(FsRule::new(Access::Hide, FsTarget::Literal(AbsPath::new("/work/.env")?)));
+policy.fs.push(FsRule::tree(Access::Write, AbsPath::new("/work")?)); // FsTarget::Subpath
+policy.fs.push(FsRule::tree(Access::Protect, AbsPath::new("/work/.git")?));
+policy.fs.push(FsRule::file(Access::Hide, AbsPath::new("/work/.env")?)); // FsTarget::Literal
 policy.fs.push(FsRule::new(Access::Read, FsTarget::Glob(Glob::new("/data/**/*.csv")?)));
 ```
+
+`AbsPath::try_from` takes a `&Path` or a `PathBuf` (feature `std`, on in `procage`).
 
 | Access | Meaning |
 |---|---|
@@ -62,7 +67,7 @@ The order of rules never changes the result. `AbsPath` is an absolute path held 
 |---|---|---|
 | `None` (default) | exact | exact: `socket` is refused for every family (`socketpair` still works); tier T1 also gets an empty network namespace |
 | `Loopback(Ports)` | exact | gap |
-| `Proxy { http, socks }` | exact: outbound only to those loopback ports | T1 with [`with_proxy`](@/docs/proxy.md): exact; T2: gap |
+| `Proxy(Allowlist)` | exact: outbound only to the run's own [proxy](@/docs/proxy.md) | T1: exact; T2: gap |
 | `Ip` | exact: IP addresses, and the system resolver's socket | exact: `socket` only for IPv4 and IPv6 |
 | `All` | exact | exact |
 
@@ -118,7 +123,7 @@ Each version is frozen: a change is a new version. The macOS allows were measure
 
 ## Grants
 
-A `Grant { name, access }` declares a named slot for a path chosen per spawn with `Grants::bind` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)). On macOS it becomes a sandbox extension, on Linux a Landlock rule for the bound path. The name `tmpdir` is reserved.
+A `Grant { name, access }` declares a named slot for a path chosen per spawn with `SpawnArgs::grant` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)). On macOS it becomes a sandbox extension, on Linux a Landlock rule for the bound path. The name `tmpdir` is reserved.
 
 ## Backend layers
 
@@ -136,13 +141,11 @@ A `Grant { name, access }` declares a named slot for a path chosen per spawn wit
 The cage does this for you; the policy crate can also be used alone, for example to check a policy against every target in a test:
 
 ```rust
-use procage_policy::{
-    AbsPath, Access, FsRule, FsTarget, LowerOptions, Plan, Policy, Target, Tier, lower,
-};
+use procage_policy::{AbsPath, Access, FsRule, LowerOptions, Plan, Policy, Target, Tier, lower};
 
 let mut policy = Policy::default();
-policy.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(AbsPath::new("/work")?)));
-policy.fs.push(FsRule::new(Access::Protect, FsTarget::Subpath(AbsPath::new("/work/.git")?)));
+policy.fs.push(FsRule::tree(Access::Write, AbsPath::new("/work")?));
+policy.fs.push(FsRule::tree(Access::Protect, AbsPath::new("/work/.git")?));
 
 let options = LowerOptions::default();
 let Plan::Seatbelt(plan) = lower(&policy, Target::MacOs, &options)? else { unreachable!() };
@@ -161,4 +164,4 @@ A Seatbelt profile is written in fixed blocks: `(deny default)`, every allow, ev
 
 ## A data format
 
-With the `serde` feature, `procage-policy` reads and writes a versioned document (`"version": 1`; any other version is refused). Unknown fields are refused, since one may be a restriction written by a newer writer, and every value is read through its constructor.
+With the `serde` feature, `procage-policy` reads and writes a versioned document, format version 2 (`"version": 2`; a version-1 document is refused with an error naming version 2, as is any other version). `net.proxy` is a list of allowlist entries, `workdir` is optional, and an optional top-level `"$schema"` string is accepted and ignored (never written). Unknown fields are refused, since one may be a restriction written by a newer writer, and every value is read through its constructor.

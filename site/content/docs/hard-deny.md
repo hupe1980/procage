@@ -96,7 +96,7 @@ What version 2 changes for git in a cage: status, diff, commit, fetch, checkout 
 | up to 0.8 | version 1 |
 | releases after 0.8 | version 2 |
 
-On macOS homes are the directories under `/Users`; on Linux `/root`, every directory under `/home`, `$HOME`, and any you add with `CageOptions::with_home`. The authoritative lists are the constants in `procage_policy::presets`.
+On macOS homes are the directories under `/Users`; on Linux `/root`, every directory under `/home`, `$HOME`, and any you add with `procage::linux::CageOptionsExt::with_home`. The authoritative lists are the constants in `procage_policy::presets`.
 
 ## How Linux enforces them
 
@@ -109,7 +109,7 @@ Landlock cannot deny inside a tree it allows:
 
 ## The socket classes
 
-`service-handoff` (on Linux) and `container-engines` deny connecting to sockets under every network setting. On macOS a rule matches the socket a path resolves to, so links such as `/var/run/docker.sock` are covered. On Linux with the network off, proxy-only or `Network::Ip`, and no `ipc.unix_sockets`, seccomp refuses every Unix socket; from Landlock ABI 9, with any of these and `ipc.unix_sockets`, Landlock refuses connecting outside its paths, so no cover is needed. Otherwise the cage looks for the sockets when it is made and at each spawn, in the system locations and every runtime directory (`/run/user/*`, `$XDG_RUNTIME_DIR`, `CageOptions::with_runtime_dir`):
+`service-handoff` (on Linux) and `container-engines` deny connecting to sockets under every network setting. On macOS a rule matches the socket a path resolves to, so links such as `/var/run/docker.sock` are covered. On Linux with the network off, proxy-only or `Network::Ip`, and no `ipc.unix_sockets`, seccomp refuses every Unix socket; from Landlock ABI 9, with any of these and `ipc.unix_sockets`, Landlock refuses connecting outside its paths, so no cover is needed. Otherwise the cage looks for the sockets when it is made and at each spawn, in the system locations and every runtime directory (`/run/user/*`, `$XDG_RUNTIME_DIR`, `procage::linux::CageOptionsExt::with_runtime_dir`):
 
 - **Tier T1** covers each socket it finds and the classes' directories as a whole (`/run/dbus`, `/run/podman`, `/run/containerd`, the runtime directory's `systemd` and `podman`). A socket bound later elsewhere is not covered: an approximation, accepted with `LowerOptions::accept_spawn_snapshot()`.
 - **Tier T2** cannot keep out one socket: while one exists, the cage is refused with a gap naming it, and a spawn is refused if one appeared later. `Cage::fit` answers the gap with `no_unix_sockets()` (the network becomes `Network::Ip`) or by waiving the class.

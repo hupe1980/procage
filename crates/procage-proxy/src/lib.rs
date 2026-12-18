@@ -29,9 +29,6 @@
 //! other sites (shared hosting, domain fronting through a CDN) is reachable
 //! with whatever those sites serve.
 
-mod addr;
-mod allow;
-mod host;
 mod http;
 mod resolve;
 mod socks;
@@ -45,13 +42,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub use addr::is_public;
-pub use allow::{Allowlist, AllowlistError};
-pub use host::{Host, HostError};
+pub use procage_policy::net::{Allowlist, AllowlistError, Host, HostError, is_public};
 pub use resolve::{Resolve, SystemResolver};
 
 /// The protocol a listener speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Protocol {
     /// HTTP `CONNECT` and plain HTTP with an absolute URI.
     Http,

@@ -20,6 +20,7 @@ use core::fmt;
 
 /// Why text is not a [`Glob`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum GlobError {
     /// The glob is empty.
     Empty,

@@ -6,11 +6,11 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-use procage::policy::{Network, Policy, Port};
-use procage::proxy::{Allowlist, Proxy, Resolve};
+use procage::policy::{Allowlist, Network, Policy};
+use procage::proxy::Resolve;
 
 /// `allowed.test` names the loopback echo host; nothing else resolves.
-struct Local;
+pub struct Local;
 
 impl Resolve for Local {
     fn resolve(&self, name: &str) -> std::io::Result<Vec<IpAddr>> {
@@ -21,17 +21,15 @@ impl Resolve for Local {
     }
 }
 
-/// A proxy for `entries` with the test resolver.
-pub fn proxy(entries: &[&str]) -> Proxy {
-    Proxy::new(Allowlist::new(entries).unwrap()).with_resolver(Local)
+/// `p` with the network through a proxy for `allowed.test` (HTTP and
+/// SOCKS5).
+pub fn through_proxy(p: Policy) -> Policy {
+    allowing(p, &["allowed.test"])
 }
 
-/// `p` with the network through a proxy (HTTP and SOCKS5).
-pub fn through_proxy(mut p: Policy) -> Policy {
-    p.net = Network::Proxy {
-        http: Some(Port::new(3128).unwrap()),
-        socks: Some(Port::new(1080).unwrap()),
-    };
+/// `p` with the network through a proxy for `entries`.
+pub fn allowing(mut p: Policy, entries: &[&str]) -> Policy {
+    p.net = Network::Proxy(Allowlist::new(entries).unwrap());
     p
 }
 

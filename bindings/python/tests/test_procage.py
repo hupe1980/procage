@@ -109,7 +109,25 @@ class EscapeSubset(unittest.TestCase):
 class Policies(unittest.TestCase):
     def test_an_unknown_field_is_refused(self) -> None:
         with self.assertRaises(procage.PolicyError):
-            procage.Policy.from_json('{"version": 1, "bogus": 1}')
+            procage.Policy.from_json('{"version": 2, "bogus": 1}')
+
+    def test_only_format_version_2_is_read(self) -> None:
+        with self.assertRaises(procage.PolicyError) as caught:
+            procage.Policy.from_json('{"version": 1}')
+        self.assertIn("version 2", str(caught.exception))
+        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
+        self.assertEqual(doc["version"], 2)
+        doc["$schema"] = "https://example.invalid/policy.json"
+        procage.Policy.from_json(json.dumps(doc))
+
+    def test_a_proxy_policy_is_an_allowlist(self) -> None:
+        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
+        doc["net"] = {"proxy": ["example.com", "*.crates.io"]}
+        again = json.loads(procage.Policy.from_json(json.dumps(doc)).to_json())
+        self.assertEqual(again["net"], {"proxy": ["example.com", "*.crates.io"]})
+        doc["net"] = {"proxy": []}
+        with self.assertRaises(procage.PolicyError):
+            procage.Policy.from_json(json.dumps(doc))
 
     def test_presets_need_a_known_name_and_an_absolute_workspace(self) -> None:
         for args in (("nope", 3, "/tmp"), ("agent_workspace", 9, "/tmp"), ("agent_workspace", 3, "rel")):
@@ -145,6 +163,7 @@ class Policies(unittest.TestCase):
             procage.Cage(policy, accept_spawn_snapshot=True)
         self.assertIsInstance(caught.exception, procage.Error)
         self.assertIn(construct, [g["construct"] for g in caught.exception.gaps])
+        self.assertTrue(caught.exception.hint, "a gap says what to do about it")
 
     def test_a_gap_says_which_option_accepts_it(self) -> None:
         # The data classes are approximations a caller accepts by name; the
@@ -167,7 +186,7 @@ class Policies(unittest.TestCase):
     def test_exec_program_runs_the_program_only(self) -> None:
         # The program only, by the policy JSON; on Linux an approximation
         # accepted by name, which the gap spells out.
-        doc = {"version": 1, "base": "v1", "process": {"exec": "program", "fork": True}}
+        doc = {"version": 2, "base": "v1", "process": {"exec": "program", "fork": True}}
         policy = procage.Policy.from_json(json.dumps(doc))
         if MACOS:
             c = procage.Cage(policy)
@@ -322,6 +341,10 @@ class LikeSubprocess(unittest.TestCase):
         done = procage.run(self.cage, "pwd", shell=True, text=True)
         self.assertEqual(done.stdout.strip(), str(self.ws))
         self.assertEqual(procage.Policy.preset("minimal", 4).workspace, None)
+        p = procage.Policy.preset("agent_workspace", 4, workspace=str(self.ws) + "/")
+        self.assertEqual(str(p.workspace), str(self.ws))
+        doc = json.loads(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).to_json())
+        self.assertEqual(doc["workdir"], str(self.ws))
 
     def test_args_and_shell_must_agree(self) -> None:
         with self.assertRaises(TypeError):
@@ -339,11 +362,15 @@ class Records(unittest.TestCase):
             done = sh(c, f"cat '{outside}/f'", cwd=ws)
             targets = [v["target"] for v in done.violations]
             self.assertIn(f"{outside}/f", targets, done.violations)
+            kinds = [v["kind"] for v in done.violations if v["target"] == f"{outside}/f"]
+            self.assertIn("read", kinds, done.violations)
         else:
             # Linux reports refused system calls: leaving the run's session.
             done = procage.run(c, ["/usr/bin/python3", "-c", "import os; os.setsid()"], cwd=ws, timeout=60)
             self.assertIn("setsid", [v["operation"] for v in done.violations], done.violations)
         self.assertTrue(all(v["message"] for v in done.violations))
+        kinds = {"read", "write", "exec", "connect", "signal", "other"}
+        self.assertTrue(all(v["kind"] in kinds for v in done.violations), done.violations)
 
     def test_the_receipt_parses(self) -> None:
         ws = workspace()
@@ -354,8 +381,9 @@ class Records(unittest.TestCase):
     def test_an_undeclared_grant_is_refused(self) -> None:
         ws = workspace()
         c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws))
-        with self.assertRaises(procage.GrantError):
+        with self.assertRaises(procage.GrantError) as caught:
             c.spawn(["/usr/bin/true"], grants={"nope": ws})
+        self.assertIn("declare the grant", caught.exception.hint)
 
 
 class Example(unittest.TestCase):

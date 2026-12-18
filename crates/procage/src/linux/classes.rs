@@ -22,7 +22,7 @@ use procage_policy::{
     Tier,
 };
 
-use super::SpawnError;
+use crate::{CageError, SpawnError};
 
 /// How a class path is covered on T1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -104,7 +104,7 @@ pub(crate) fn home_gaps(
     homes: &[PathBuf],
     options: &LowerOptions,
     target: Target,
-) -> Result<(), SpawnError> {
+) -> Result<(), CageError> {
     let mut gaps = Vec::new();
     for class in &plan.classes {
         let patterns = extra_patterns(class, homes);
@@ -121,7 +121,7 @@ pub(crate) fn home_gaps(
                 Some("paths that exist at spawn are masked; paths created later are not covered")
             }
             Tier::T2 if class.hide && !written => Some(PIECEWISE),
-            Tier::T2 => None,
+            _ => None,
         };
         if let Some(note) = note
             && options.allow_degrade.contains(&construct)
@@ -151,7 +151,7 @@ pub(crate) fn home_gaps(
         Ok(())
     } else {
         gaps.sort();
-        Err(SpawnError::Lower(procage_policy::LowerError::Gaps(gaps)))
+        Err(CageError::Lower(procage_policy::LowerError::Gaps(gaps)))
     }
 }
 

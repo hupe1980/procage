@@ -43,6 +43,11 @@ name = "tokio"
 path = "tests/tokio.rs"
 required-features = ["tokio"]
 
+# The async example; needs the feature.
+[[example]]
+name = "tokio_stream"
+required-features = ["tokio"]
+
 # Spawn timings next to a plain spawn and the tools others shell out to.
 [[bench]]
 name = "spawn"
@@ -50,7 +55,7 @@ harness = false
 
 [dependencies]
 # The serialised policy is what a receipt's digest is taken over.
-procage-policy = { workspace = true, features = ["serde"] }
+procage-policy = { workspace = true, features = ["serde", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -58,13 +63,14 @@ sha2.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc.workspace = true
 futures-core = { version = "0.3", default-features = false, optional = true }
-tokio = { version = "1.47", default-features = false, features = ["process", "rt", "sync"], optional = true }
+tokio = { version = "1.47", default-features = false, features = ["process", "rt", "sync", "time", "io-util"], optional = true }
 procage-proxy = { workspace = true, optional = true }
 
 [features]
-# Async spawn, wait and violation streams on a tokio runtime.
+default = ["proxy"]
+# Async spawn, wait, output and violation streams on a tokio runtime.
 tokio = ["dep:tokio", "dep:futures-core"]
-# An egress proxy with a domain allowlist per run (`CageOptions::with_proxy`).
+# The egress proxy a `Network::Proxy` policy's runs reach the network through.
 proxy = ["dep:procage-proxy"]
 
 [dev-dependencies]

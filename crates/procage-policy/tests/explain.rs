@@ -360,7 +360,7 @@ fn non_canonical_paths_name_their_canonical_form() {
     let ex = explainer(&kinds(Target::MacOs), Target::MacOs);
     let named = |p: &str| match ex.explain(&Question::new(Op::Read, p), &Context::default()) {
         Err(ExplainError::NotCanonical { canonical }) => canonical.map(|c| c.to_string()),
-        Ok(a) => panic!("{p}: {a:?}"),
+        other => panic!("{p}: {other:?}"),
     };
     assert_eq!(named("/etc/hosts").as_deref(), Some("/private/etc/hosts"));
     assert_eq!(named("/work/a/../b").as_deref(), Some("/work/b"));
@@ -403,6 +403,7 @@ fn every_remedy_flips_its_question() {
                             Change::Waive(class) => {
                                 changed.waive.insert(*class);
                             }
+                            other => panic!("unknown change {other:?}"),
                         }
                         if let Change::Add(rule) = c {
                             assert_eq!(rule.target, FsTarget::Literal(abs(&path)));

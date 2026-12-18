@@ -8,17 +8,15 @@ group = "Guides"
 nav = "Receipts"
 +++
 
-A receipt records that a command ran caged, and in which cage. Once the child has exited, `Child::receipt()` returns a `Receipt` (`None` before). Reading it ends the run, as `kill_all` does, so its audit summary covers a finished run.
+A receipt records that a command ran caged, and in which cage. `Cage::output` returns it in `Output::receipt`. For a spawned child, `Child::receipt()` returns it once the child has exited (`None` before); reading it ends the run, as `Child::kill` does, so its audit summary covers a finished run.
 
 ```rust
-use procage::native::{Cage, Grants};
+use procage::Cage;
 use procage::policy::presets;
 
 let cage = Cage::new(&presets::minimal::v4())?;
-let mut child = cage.spawn(&mut std::process::Command::new("/bin/ls"), &Grants::new())?;
-child.wait()?;
-let receipt = child.receipt().expect("the child exited");
-std::fs::write("/var/log/my-harness/run-42.receipt.json", receipt.to_json())?;
+let out = cage.output(&mut std::process::Command::new("/bin/ls"))?;
+std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())?;
 ```
 
 ## What a receipt holds
@@ -31,7 +29,7 @@ std::fs::write("/var/log/my-harness/run-42.receipt.json", receipt.to_json())?;
 | `approximations`, `relaxations`, `waivers` | Everything the cage accepted short of the policy; a relaxation says what would lift it |
 | `enforced_as_written` | `true` only when all three lists are empty |
 | `violations` | The record's coverage (`off`, `observed`, `system-calls`, `unavailable`), whether it was complete, and the count (absent when nothing was observed) |
-| `exit` | The exit code or signal, and whether the caller ended the run (`kill_all`) |
+| `exit` | The exit code or signal, and whether the caller ended the run (`Child::kill`) |
 | `audit` | The [audits](@/docs/audits.md)' mode, finding counts and completeness; their paths only with the policy included |
 | `grants`, `procage` | The grant names bound for this run, and the procage version |
 | `policy` | The policy itself, only with `CageOptions::with_policy_in_receipt()` |

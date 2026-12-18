@@ -11,8 +11,8 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use procage::native::{Cage, CageOptions, Grants};
 use procage::policy::{AbsPath, Access, FsRule, FsTarget, HardDenyClass, Policy, presets};
+use procage::{Cage, CageOptions, SpawnArgs};
 use procage::{HandoffKind, LinkAudit};
 
 fn workspace(name: &str) -> Scratch {
@@ -56,7 +56,7 @@ fn what_a_run_left_behind_is_listed_once() {
     let script = "mkdir -p .vscode && echo '{}' > .vscode/settings.json && \
         echo '[hooks]' >> .git/config && ln -s /etc/passwd build && \
         mkdir -p sub/.git && echo x > plain.txt && printf x > \"$(printf '.vscode/a\\nb')\"";
-    let mut child = cage.spawn(&mut sh(&ws, script), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh(&ws, script)).unwrap();
     assert!(child.audit().is_none() || child.try_wait().unwrap().is_some());
     assert!(child.wait().unwrap().success());
     let audit = child.audit().unwrap();
@@ -112,7 +112,7 @@ fn git_directories_are_found_by_layout() {
     let script = "mkdir -p vendor/x/objects vendor/x/refs data/objects && \
         echo 'ref: refs/heads/main' > vendor/x/HEAD && echo '[core]' > vendor/x/config && \
         echo '[core]' >> bare/config && echo x > bare/hooks/post-checkout";
-    let mut child = cage.spawn(&mut sh(&ws, script), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh(&ws, script)).unwrap();
     assert!(child.wait().unwrap().success());
     let audit = child.audit().unwrap();
     assert!(audit.handoff_complete);
@@ -140,9 +140,7 @@ fn a_quiet_run_is_complete_and_empty() {
     let ws = workspace("quiet");
     let options = CageOptions::default().with_handoff_audit();
     let cage = Cage::with_options(&policy(&ws), &options).unwrap();
-    let mut child = cage
-        .spawn(&mut sh(&ws, "echo x > plain.txt"), &Grants::new())
-        .unwrap();
+    let mut child = cage.spawn(&mut sh(&ws, "echo x > plain.txt")).unwrap();
     child.wait().unwrap();
     let audit = child.audit().unwrap();
     assert_eq!(audit.mode, LinkAudit::Refuse);
@@ -161,7 +159,7 @@ fn past_the_walk_limit_the_audit_is_incomplete() {
         .with_handoff_audit()
         .with_walk_limit(5);
     let cage = Cage::with_options(&policy(&ws), &options).unwrap();
-    let mut child = cage.spawn(&mut sh(&ws, "true"), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh(&ws, "true")).unwrap();
     child.wait().unwrap();
     assert!(!child.audit().unwrap().handoff_complete);
 }
@@ -171,9 +169,9 @@ fn without_the_option_nothing_is_walked() {
     let ws = workspace("off");
     let cage = Cage::new(&policy(&ws)).unwrap();
     let mut child = cage
-        .spawn(
+        .spawn_with(
             &mut sh(&ws, "mkdir -p .vscode && echo x > .vscode/x"),
-            &Grants::new(),
+            &SpawnArgs::new(),
         )
         .unwrap();
     child.wait().unwrap();
@@ -192,7 +190,7 @@ fn the_receipt_counts_the_findings() {
         }
         let _ = std::fs::remove_dir_all(ws.join(".vscode"));
         let cage = Cage::with_options(&policy(&ws), &options).unwrap();
-        let mut child = cage.spawn(&mut sh(&ws, script), &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut sh(&ws, script)).unwrap();
         child.wait().unwrap();
         let receipt = child.receipt().unwrap();
         assert_eq!(receipt.audit.links_mode, "refuse");
@@ -241,7 +239,7 @@ fn the_receipt_says_the_link_check_mode() {
             .with_link_audit(mode)
             .with_lower(lower);
         let cage = Cage::with_options(&p, &options).unwrap();
-        let mut child = cage.spawn(&mut sh(&ws, "true"), &Grants::new()).unwrap();
+        let mut child = cage.spawn(&mut sh(&ws, "true")).unwrap();
         child.wait().unwrap();
         let receipt = child.receipt().unwrap();
         assert_eq!(receipt.audit.links_mode, name);
@@ -266,7 +264,7 @@ fn paths_round_trip_exactly() {
     if cfg!(target_os = "linux") {
         script.push_str(" && printf x > \"$(printf '.vscode/raw\\377')\"");
     }
-    let mut child = cage.spawn(&mut sh(&ws, &script), &Grants::new()).unwrap();
+    let mut child = cage.spawn(&mut sh(&ws, &script)).unwrap();
     child.wait().unwrap();
     let receipt = child.receipt().unwrap();
     let back = procage::Receipt::from_json(&receipt.to_json()).unwrap();
@@ -296,7 +294,7 @@ fn paths_round_trip_exactly() {
 /// exemption fails the cage. Tier T2 cannot protect: not applicable there.
 #[test]
 fn an_exempt_object_store_keeps_the_rest_of_the_check() {
-    use procage::native::SpawnError;
+    use procage::SpawnError;
     let ws = workspace("exempt");
     let base = ws.join("../").canonicalize().unwrap();
     let source = base.join(format!("procage-audit-exempt-src-{}", std::process::id()));
@@ -326,13 +324,13 @@ fn an_exempt_object_store_keeps_the_rest_of_the_check() {
     let strict = match Cage::with_options(&p, &CageOptions::default()) {
         Ok(cage) => cage,
         // Only tier T2 refuses to protect.
-        Err(SpawnError::Lower(e)) if cfg!(target_os = "linux") => {
+        Err(procage::CageError::Lower(e)) if cfg!(target_os = "linux") => {
             println!("not applicable here: {e}");
             return cleanup();
         }
         Err(e) => panic!("{e}"),
     };
-    match strict.spawn(&mut sh(&ws, "true"), &Grants::new()) {
+    match strict.spawn(&mut sh(&ws, "true")) {
         Err(SpawnError::HardLinks(found)) => {
             assert_eq!(found.len(), 1, "{found:?}");
             assert_eq!(found[0].path, clone.join(".git/objects/ab/cd"));
@@ -341,7 +339,7 @@ fn an_exempt_object_store_keeps_the_rest_of_the_check() {
     }
     let options = CageOptions::default().with_link_exemption(clone.join(".git/objects"));
     let exempt = Cage::with_options(&p, &options).unwrap();
-    let mut child = exempt.spawn(&mut sh(&ws, "true"), &Grants::new()).unwrap();
+    let mut child = exempt.spawn(&mut sh(&ws, "true")).unwrap();
     child.wait().unwrap();
     let audit = child.audit().unwrap();
     assert!(audit.links.is_empty(), "{:?}", audit.links);
@@ -354,7 +352,7 @@ fn an_exempt_object_store_keeps_the_rest_of_the_check() {
         )),
     )
     .unwrap();
-    match exempt.spawn(&mut sh(&ws, "true"), &Grants::new()) {
+    match exempt.spawn(&mut sh(&ws, "true")) {
         Err(SpawnError::HardLinks(found)) => {
             assert_eq!(found.len(), 1, "{found:?}");
             assert_eq!(found[0].path, clone.join(".git/config"));
@@ -368,7 +366,7 @@ fn an_exempt_object_store_keeps_the_rest_of_the_check() {
     let relative = CageOptions::default().with_link_exemption(".git/objects");
     assert!(matches!(
         Cage::with_options(&p, &relative),
-        Err(SpawnError::Unsupported(_))
+        Err(procage::CageError::Unsupported(_))
     ));
     cleanup();
 }
@@ -390,7 +388,7 @@ fn a_link_planted_between_spawns_refuses_the_next() {
     ));
     let cage = match Cage::new(&p) {
         Ok(cage) => cage,
-        Err(procage::native::SpawnError::Lower(e)) if cfg!(target_os = "linux") => {
+        Err(procage::CageError::Lower(e)) if cfg!(target_os = "linux") => {
             println!("not applicable here: {e}");
             return;
         }
@@ -400,7 +398,7 @@ fn a_link_planted_between_spawns_refuses_the_next() {
         if planted {
             std::fs::hard_link(ws.join("secret/key"), outside.join("copy")).unwrap();
         }
-        let spawned = cage.spawn(&mut sh(&ws, "true"), &Grants::new());
+        let spawned = cage.spawn(&mut sh(&ws, "true"));
         match (planted, spawned) {
             (false, Ok(mut child)) => {
                 child.wait().unwrap();

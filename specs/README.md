@@ -62,7 +62,7 @@ backed by a caged test on a real kernel, never by the profile text alone.
 | [052-base-v4](052-base-v4/spec.md) | Base V4: quiet records for developer tools on macOS 27.2 and later | Specified |
 | [053-trust-handoff-v2](053-trust-handoff-v2/spec.md) | Redirected repository metadata, repository-shaped directories, hook managers (R-39, R-40) | Specified |
 | [054-spawn-path](054-spawn-path/spec.md) | A fast and bounded spawn path: bounded compile cache, proxied spawns without recompiles, pidfds | Specified |
-| [055-api-1](055-api-1/spec.md) | The API that 1.0 freezes: one-shot output, one spawn shape, the proxy stated once, errors with hints | Specified |
+| [055-api-1](055-api-1/spec.md) | The API that 1.0 freezes: one-shot output, one spawn shape, the proxy stated once, errors with hints | Implemented |
 | [056-t2-egress](056-t2-egress/spec.md) | Allowlisted egress and loopback on Linux tier T2, through the seccomp supervisor | Specified |
 | [057-binding-parity](057-binding-parity/spec.md) | Python and Node.js: proxy, streams, suggest, explain, a new terminal | Specified |
 | [058-transparent-egress](058-transparent-egress/spec.md) | Allowlisted egress for programs that ignore proxy settings (Linux T1) | Specified |

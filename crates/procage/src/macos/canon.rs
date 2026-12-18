@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use procage_policy::seatbelt::{Effect, Filter, Layer, Operation, Rule};
 use procage_policy::{AbsPath, Access, FsTarget, Glob, Policy};
 
-use super::{PathRewrite, SpawnError, sys};
+use super::{PathRewrite, sys};
+use crate::CageError;
 
 const DATA_VOLUME: &[u8] = b"/System/Volumes/Data";
 
@@ -116,7 +117,7 @@ pub(crate) fn resolve_existing(path: &Path) -> io::Result<AbsPath> {
 /// normalization-insensitively, so it would also allow the case variants,
 /// which are other files there. Denies need no check: covering the variants
 /// too only denies more.
-pub(crate) fn exact_allow(path: &AbsPath) -> Result<(), SpawnError> {
+pub(crate) fn exact_allow(path: &AbsPath) -> Result<(), CageError> {
     let mut existing = as_path(path).to_path_buf();
     while std::fs::symlink_metadata(&existing).is_err() {
         if !existing.pop() {
@@ -124,16 +125,16 @@ pub(crate) fn exact_allow(path: &AbsPath) -> Result<(), SpawnError> {
         }
     }
     let c = std::ffi::CString::new(existing.into_os_string().into_vec()).map_err(|e| {
-        SpawnError::Path {
-            path: path.to_string(),
+        CageError::Path {
+            path: as_path(path).to_path_buf(),
             error: io::Error::new(io::ErrorKind::InvalidInput, e),
         }
     })?;
     // A file system with no answer (devfs: `/dev/tty…`) has names the
     // kernel fixes, so the child cannot create a case variant there.
     if sys::case_sensitive(&c) == Some(true) {
-        return Err(SpawnError::CaseSensitive {
-            path: path.to_string(),
+        return Err(CageError::CaseSensitive {
+            path: as_path(path).to_path_buf(),
         });
     }
     Ok(())
@@ -150,10 +151,13 @@ fn glob_prefix(glob: &Glob) -> Option<AbsPath> {
     AbsPath::new(format!("/{}", fixed.join("/"))).ok()
 }
 
-fn exact_allow_target(target: &FsTarget) -> Result<(), SpawnError> {
+fn exact_allow_target(target: &FsTarget) -> Result<(), CageError> {
     match target {
         FsTarget::Literal(p) | FsTarget::Subpath(p) => exact_allow(p),
         FsTarget::Glob(g) => glob_prefix(g).map_or(Ok(()), |p| exact_allow(&p)),
+        _ => Err(CageError::Unsupported(crate::Unsupported::Setting {
+            setting: "a file target this backend does not know",
+        })),
     }
 }
 
@@ -200,7 +204,7 @@ fn unescape(component: &str) -> String {
 
 /// Resolves the fixed leading part of a glob, before its first wildcard
 /// component, and escapes any glob character in the resolved spelling.
-pub(crate) fn resolve_glob(glob: &Glob) -> Result<Glob, SpawnError> {
+pub(crate) fn resolve_glob(glob: &Glob) -> Result<Glob, CageError> {
     let source = glob.as_str();
     let components: Vec<&str> = source[1..].split('/').collect();
     let split = components
@@ -214,12 +218,12 @@ pub(crate) fn resolve_glob(glob: &Glob) -> Result<Glob, SpawnError> {
         .iter()
         .map(|c| format!("/{}", unescape(c)))
         .collect();
-    let prefix_path = AbsPath::new(prefix.as_bytes()).map_err(|e| SpawnError::Path {
-        path: prefix.clone(),
+    let prefix_path = AbsPath::new(prefix.as_bytes()).map_err(|e| CageError::Path {
+        path: PathBuf::from(&prefix),
         error: io::Error::new(io::ErrorKind::InvalidInput, e),
     })?;
-    let resolved = resolve(&prefix_path).map_err(|error| SpawnError::Path {
-        path: prefix,
+    let resolved = resolve(&prefix_path).map_err(|error| CageError::Path {
+        path: PathBuf::from(prefix),
         error,
     })?;
     let Some(text) = resolved.to_str() else {
@@ -236,8 +240,8 @@ pub(crate) fn resolve_glob(glob: &Glob) -> Result<Glob, SpawnError> {
         out.push('/');
         out.push_str(c);
     }
-    Glob::new(&out).map_err(|e| SpawnError::Path {
-        path: out.clone(),
+    Glob::new(&out).map_err(|e| CageError::Path {
+        path: PathBuf::from(&out),
         error: io::Error::new(io::ErrorKind::InvalidData, e),
     })
 }
@@ -248,9 +252,9 @@ struct Resolver {
 }
 
 impl Resolver {
-    fn path(&mut self, p: &AbsPath) -> Result<AbsPath, SpawnError> {
-        let resolved = resolve(p).map_err(|error| SpawnError::Path {
-            path: p.to_string(),
+    fn path(&mut self, p: &AbsPath) -> Result<AbsPath, CageError> {
+        let resolved = resolve(p).map_err(|error| CageError::Path {
+            path: as_path(p).to_path_buf(),
             error,
         })?;
         if resolved != *p {
@@ -270,7 +274,7 @@ impl Resolver {
         }
     }
 
-    fn glob(&mut self, g: &Glob) -> Result<Glob, SpawnError> {
+    fn glob(&mut self, g: &Glob) -> Result<Glob, CageError> {
         let resolved = resolve_glob(g)?;
         if resolved != *g {
             self.record(g.as_str().into(), resolved.as_str().into());
@@ -293,7 +297,7 @@ impl Resolver {
 }
 
 /// The policy with every macOS-relevant path resolved, and the rewrites.
-pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite>), SpawnError> {
+pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite>), CageError> {
     let mut r = Resolver {
         rewrites: Vec::new(),
         links: Vec::new(),
@@ -304,6 +308,11 @@ pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite
             FsTarget::Literal(p) => FsTarget::Literal(r.path(p)?),
             FsTarget::Subpath(p) => FsTarget::Subpath(r.path(p)?),
             FsTarget::Glob(g) => FsTarget::Glob(r.glob(g)?),
+            _ => {
+                return Err(CageError::Unsupported(crate::Unsupported::Setting {
+                    setting: "a file target this backend does not know",
+                }));
+            }
         };
     }
     for rule in &out.fs {
@@ -314,6 +323,11 @@ pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite
     for p in &mut out.ipc.unix_sockets {
         *p = r.path(p)?;
         exact_allow(p)?;
+    }
+    // The workdir is checked against the rules (which are resolved), so it
+    // is resolved too; the command starts in the spelling the caller wrote.
+    if let Some(w) = &mut out.workdir {
+        *w = r.path(w)?;
     }
     if let Some(layer) = &mut out.seatbelt {
         for rule in &mut layer.rules {
@@ -342,8 +356,8 @@ pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite
         }
     }
     for link in ROOT_LINKS {
-        let link = AbsPath::new(*link).map_err(|e| SpawnError::Path {
-            path: (*link).into(),
+        let link = AbsPath::new(*link).map_err(|e| CageError::Path {
+            path: PathBuf::from(*link),
             error: io::Error::new(io::ErrorKind::InvalidInput, e),
         })?;
         if std::fs::symlink_metadata(as_path(&link)).is_ok_and(|m| m.file_type().is_symlink())

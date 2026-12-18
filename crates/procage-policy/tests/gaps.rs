@@ -107,10 +107,6 @@ fn contradictions_are_reported_together() {
     let mut p = Policy::default();
     p.process.exec = Exec::Never;
     p.fs.push(subpath(Access::Exec, "/usr/bin"));
-    p.net = Network::Proxy {
-        http: None,
-        socks: None,
-    };
     p.grants.push(grant("bad", Access::Protect));
     p.grants.push(grant("twice", Access::Read));
     p.grants.push(grant("twice", Access::Write));
@@ -123,7 +119,6 @@ fn contradictions_are_reported_together() {
     program.process.exec = Exec::Program;
     program.grants.push(grant("tool", Access::Exec));
     assert_eq!(program.validate(), Err(vec![PolicyError::ExecConflict]));
-    assert!(errors.contains(&PolicyError::EmptyProxy));
     assert!(errors.contains(&PolicyError::GrantAccess {
         name: GrantName::new("bad").unwrap()
     }));
@@ -170,6 +165,7 @@ fn the_empty_policy_denies_everything_on_every_target() {
                         .any(|r| r.syscall == linux::Syscall::Socket)
                 );
             }
+            _ => unreachable!("two plans"),
         }
     }
 }
@@ -337,7 +333,7 @@ fn linux_plan(p: &Policy, target: Target) -> Result<LinuxPlan, LowerError> {
         .allow(Construct::ProcOtherProcesses);
     match lower(p, target, &options)? {
         Plan::Linux(plan) => Ok(plan),
-        Plan::Seatbelt(_) => unreachable!(),
+        _ => unreachable!(),
     }
 }
 

@@ -189,10 +189,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
         Construct::NetLoopback => p.net = Network::Loopback(ports(&[8080])),
         Construct::IpcUnixSockets => p.ipc.unix_sockets = vec![path("/tmp/agent")],
         Construct::NetProxy => {
-            p.net = Network::Proxy {
-                http: Some(port(3128)),
-                socks: None,
-            }
+            p.net = Network::Proxy(procage_policy::Allowlist::new(["crates.io"]).unwrap())
         }
         Construct::NetIp => p.net = Network::Ip,
         Construct::NetAll => p.net = Network::All,
@@ -268,10 +265,7 @@ pub fn agent_workspace() -> Policy {
         FsTarget::Literal(path("/etc/hosts")),
     ));
     p.grants.push(grant("scratch", Access::Write));
-    p.net = Network::Proxy {
-        http: Some(port(3128)),
-        socks: Some(port(1080)),
-    };
+    p.net = Network::Proxy(procage_policy::Allowlist::new(["crates.io", "*.npmjs.org"]).unwrap());
     p.process.fork = true;
     p.process.signals = Signals::SelfAndChildren;
     p.env = EnvPolicy::Allowlist(vec!["PATH".into()]);

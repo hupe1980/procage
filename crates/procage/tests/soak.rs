@@ -9,10 +9,9 @@
 
 use std::process::{Command, Stdio};
 
-use procage::macos::testing;
-use procage::native::{Cage, CageOptions, Grants};
-use procage::policy::{AbsPath, Access, FsRule, FsTarget, Network, Policy, Port, presets};
-use procage::proxy::{Allowlist, Proxy};
+use procage::macos::{CageExt, testing};
+use procage::policy::{AbsPath, Access, Allowlist, FsRule, FsTarget, Network, Policy, presets};
+use procage::{Cage, CageOptions};
 
 fn quiet(program: &str) -> Command {
     let mut c = Command::new(program);
@@ -54,14 +53,14 @@ fn a_long_running_host_stays_bounded() {
         .map(|_| {
             let mut c = quiet("/bin/sleep");
             c.arg("30");
-            cage.spawn(&mut c, &Grants::new()).unwrap()
+            cage.spawn(&mut c).unwrap()
         })
         .collect();
     assert_eq!(testing::slot_profiles(&cage), 7);
     let mut detached = runs.pop().unwrap().detach();
     // The detached run's slot is retired: its profile goes.
     for mut run in runs {
-        run.kill_all().unwrap();
+        run.kill().unwrap();
     }
     assert_eq!(testing::slot_profiles(&cage), 6);
     let _ = detached.kill();
@@ -80,16 +79,10 @@ fn a_long_running_host_stays_bounded() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(2_000);
     let mut p = presets::minimal::v3();
-    p.net = Network::Proxy {
-        http: Some(Port::new(3128).unwrap()),
-        socks: None,
-    };
-    let proxy = Proxy::new(Allowlist::new(["example.invalid"]).unwrap());
-    let cage = Cage::with_options(&p, &CageOptions::default().with_proxy(proxy)).unwrap();
+    p.net = Network::Proxy(Allowlist::new(["example.invalid"]).unwrap());
+    let cage = Cage::with_options(&p, &CageOptions::default()).unwrap();
     let spawn = || {
-        let mut child = cage
-            .spawn(&mut quiet("/usr/bin/true"), &Grants::new())
-            .unwrap();
+        let mut child = cage.spawn(&mut quiet("/usr/bin/true")).unwrap();
         child.wait().unwrap();
     };
     // Warm up: allocator pools, the first thread stacks.
@@ -128,7 +121,7 @@ fn a_long_running_host_stays_bounded() {
     let sleeper = || {
         let mut c = quiet("/bin/sleep");
         c.arg("30");
-        cage.spawn(&mut c, &Grants::new()).unwrap()
+        cage.spawn(&mut c).unwrap()
     };
     let mut first = sleeper();
     let second = sleeper();
@@ -137,7 +130,7 @@ fn a_long_running_host_stays_bounded() {
     let mut detached = second.detach();
     assert_eq!(testing::proxy_slots(&cage), (0, 1, 1));
     assert_eq!(testing::slot_profiles(&cage), 0);
-    first.kill_all().unwrap();
+    first.kill().unwrap();
     drop(first);
     assert_eq!(testing::proxy_slots(&cage), (1, 0, 1));
     // An ended loop's thread may still be leaving.

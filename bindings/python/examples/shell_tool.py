@@ -38,13 +38,15 @@ def shell(command: str, workspace: str, timeout: float = 60.0) -> str:
         )
     except TimeoutError:
         return f"timed out after {timeout} s"
+    except procage.Error as e:
+        return f"not run: {e}" + (f"\nhint: {e.hint}" if e.hint else "")
     report = [f"exit code: {done.returncode}"]
     if done.stdout:
         report.append(done.stdout)
     if done.stderr:
         report.append("stderr:\n" + done.stderr)
     for v in done.violations:
-        report.append("refused: " + v["message"])
+        report.append(f"refused ({v['kind']}): " + v["message"])
     return "\n".join(report)
 
 
