@@ -52,7 +52,7 @@ An answer names the policy's rules. Show it to the user deciding about the polic
 ```rust
 use procage::policy::explain::{Direction, diff};
 
-let d = diff(&presets::build::v2(&root), &presets::build::v3(&root), &[Target::MacOs], &LowerOptions::default())?;
+let d = diff(&presets::build::v3(&root), &presets::build::v4(&root), &[Target::MacOs], &LowerOptions::default())?;
 for e in d.entries.iter().filter(|e| e.direction == Direction::Loosens) {
     println!("{:?} now allows {:?} on {:?}", e.by, e.ops, e.paths);
 }

@@ -132,6 +132,9 @@ pub enum Filter {
     IoctlCommand(u32),
     /// `(ipc-posix-name "…")`.
     IpcPosixName(String),
+    /// `(info-type "…")`: the kind of system information a `system-info`
+    /// operation asks for, e.g. `vfs.disk-space` (free space on a volume).
+    InfoType(String),
 }
 
 /// Why a deny rule denies: the code a denial message carries after the run
@@ -255,7 +258,8 @@ impl Rule {
             | Filter::XpcServiceNamePrefix(s)
             | Filter::RemoteIp(s)
             | Filter::LocalIp(s)
-            | Filter::IpcPosixName(s) => Some(s.as_bytes()),
+            | Filter::IpcPosixName(s)
+            | Filter::InfoType(s) => Some(s.as_bytes()),
             Filter::GlobalNameParam(name)
             | Filter::GlobalNamePrefixParam(name)
             | Filter::RemoteIpParam(name) => Some(name.as_bytes()),
@@ -367,6 +371,7 @@ fn render_filter(filter: &Filter, params: &mut Params) -> Result<String, EscapeE
             string_value(s.as_bytes(), params)?
         ),
         Filter::SysctlName(s) => format!("(sysctl-name {})", string_value(s.as_bytes(), params)?),
+        Filter::InfoType(s) => format!("(info-type {})", string_value(s.as_bytes(), params)?),
         Filter::SysctlNamePrefix(s) => format!(
             "(sysctl-name-prefix {})",
             string_value(s.as_bytes(), params)?
@@ -578,6 +583,27 @@ mod tests {
             r.render(&mut p).unwrap(),
             "(deny file-ioctl (ioctl-command #x80017472))"
         );
+        // An information type goes through the escaper like every string.
+        let r = Rule::new(
+            Effect::Deny,
+            &["system-info"],
+            vec![Filter::InfoType("vfs.disk-space".into())],
+        )
+        .quietly();
+        assert_eq!(
+            r.render(&mut p).unwrap(),
+            "(deny system-info (info-type \"vfs.disk-space\") (with no-report))"
+        );
+        let r = Rule::new(
+            Effect::Deny,
+            &["system-info"],
+            vec![Filter::InfoType("a\"b\\c".into())],
+        );
+        assert_eq!(
+            r.render(&mut p).unwrap(),
+            "(deny system-info (info-type \"a\\\"b\\\\c\"))"
+        );
+        assert!(r.values().any(|v| v == b"a\"b\\c"));
     }
 
     #[test]

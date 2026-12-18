@@ -18,7 +18,7 @@ use procage::native::{Cage, Grants};
 use procage::policy::{AbsPath, presets};
 
 let workspace = AbsPath::new("/Users/me/project")?;
-let cage = Cage::new(&presets::agent_readonly::v3(&workspace))?;
+let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
 let status = cage
     .spawn(&mut std::process::Command::new("make"), &Grants::new())?
     .wait()?;
@@ -29,7 +29,7 @@ From Python (`pip install procage`, macOS arm64 and Linux):
 ```python
 import procage
 
-policy = procage.Policy.preset("agent_readonly", 3, workspace="/Users/me/project")
+policy = procage.Policy.preset("agent_readonly", 4, workspace="/Users/me/project")
 done = procage.run(policy, ["make"])  # runs in the workspace
 ```
 
@@ -38,7 +38,7 @@ From Node.js (`npm install procage`, macOS arm64 and Linux):
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_readonly", 3, { workspace: "/Users/me/project" });
+const policy = Policy.preset("agent_readonly", 4, { workspace: "/Users/me/project" });
 const done = await run(policy, ["make"]);
 ```
 
@@ -111,7 +111,7 @@ kernel facts and all suites on each of these runners.
 T1 needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, the
 setting Ubuntu documents; the tests run as an ordinary user. CI also boots
 mainline kernels 5.15 to 7.3 (Landlock ABI 1 to 11). Untested: macOS 15
-and earlier (on 15.8.2 the developer tools fail under base V2 and V3),
+and earlier (on 15.8.2 the developer tools fail under base V2 and later),
 Intel Macs.
 
 **Known limits:** no Linux PID namespace, no loopback

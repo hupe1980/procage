@@ -162,12 +162,25 @@ threatspec:
   - entity: The V4 quiet list
     reason: folded into component.base, whose rules it is; its risks are threat.quiet-hides-attack and threat.info-type-misread
   extends: null
-  generated: '2026-12-18T18:12:29Z'
+  generated: '2026-12-18T18:38:49Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Complexity Tracking: 903ea500e7ccf842
+      Constitution Check: 227ca4076071c4c1
+      Decisions (implementation): 6f90992ff6f05f53
+      Design: 2741a667ef2f6a89
+      'Implementation Plan: Base V4 — quiet records on macOS 27.2 and later': 6ee66b6b6d7904d4
+      Project Structure: e3b0c44298fc1c14
+      Project Structure › Documentation (this feature): e8fe68ef2c24c245
+      Project Structure › Source Code (repository root): e7246e4af44c4784
+      Summary: 4c1c1c6a22853cc2
+      Technical Context: 2c5958cf3c91ae12
+    sha256: 9bf90046eb9b22d27711591b990dee61024ddc450d1c73e96db0131e83ea367a
   - path: spec.md
     sections:
       Assumptions: 2d7fa17021d48358
@@ -176,16 +189,16 @@ threatspec:
       Context: 6b9775851eedd943
       'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 09557cf61613f650
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 4eb52de8cbe6a62a
+      Requirements › Functional Requirements: 473b27ad114f9d84
       Requirements › Key Entities: b1ed4a2373866337
       Success Criteria: c7f141e105f98329
       User Scenarios & Testing: e3b0c44298fc1c14
       User Scenarios & Testing › Edge Cases: f715620d603b7fc4
       'User Scenarios & Testing › User Story 1 - Developer-tool records stay short on macOS 27.2 and later (Priority: P1)': 85d2a0ad15e99779
-      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': 9810c4c7f666fc39
+      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': cb681170dde1c8a6
       'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': c1dcc63b71d5c9e7
       'User Scenarios & Testing › User Story 4 - A new macOS point release is caught before users notice (Priority: P2)': 3f7ddbcb3e05b5d9
-    sha256: 2353d1f75b1b3c5ba98b8073ba21aa1e139e2517a1841d5b0c0a4963753860e5
+    sha256: 3f08bf19fd45e359b1f8703489676ca0bd463a44c9488bc3c0ff0d5e81bd8c0b
   surfaces:
   - external-input
   - authorization
@@ -460,11 +473,16 @@ mitigations:
     requirements:
     - SR-005
     touchpoints:
-    - component.presets
+    - crates/procage-policy/src/presets.rs
+    - bindings/python/src/lib.rs
+    - bindings/nodejs/src/lib.rs
+    - crates/procage-policy/tests/presets.rs
+    - bindings/python/tests/test_procage.py
+    - bindings/nodejs/test/procage.test.js
 - id: mitigation.info-type-fact
-  name: 'A kernel fact on every macOS lane: the info-type filter compiles, refuses vfs.disk-space quietly and still
-    reports another information type; if any supported release fails it, the free-space rule is left out of V4 before
-    release'
+  name: 'A kernel fact (KF-M31) on every macOS lane: the info-type filter compiles, the vfs.disk-space query statfs
+    makes is refused (rounded) without a log line, and a quiet rule of another information type leaves it logged;
+    if any supported release fails it, the free-space rule is left out of V4 before release'
   riskReduction: 85
   attributes:
     threats:
@@ -474,8 +492,9 @@ mitigations:
     requirements:
     - SR-003
     touchpoints:
-    - component.info-type
-    - component.libsandbox
+    - crates/procage-policy/src/sbpl.rs
+    - crates/procage-kernel-facts/src/bin/kf-probe/macos.rs
+    - crates/procage-kernel-facts/tests/kernel_facts.rs
 - id: mitigation.quiet-first
   name: V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer
     and reads the CoreDevice bundle
@@ -488,7 +507,9 @@ mitigations:
     requirements:
     - SR-004
     touchpoints:
-    - component.base
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage-policy/tests/base.rs
+    - crates/procage/tests/spawn_macos.rs
 - id: mitigation.quiet-list-rules
   name: A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target,
     under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices
@@ -502,8 +523,9 @@ mitigations:
     requirements:
     - SR-002
     touchpoints:
-    - component.base
-    - component.tests
+    - crates/procage-policy/src/base.rs
+    - crates/procage-policy/tests/base.rs
+    - crates/procage/tests/spawn_macos.rs
 - id: mitigation.release-watch
   name: V4 measured on 26.6, 27.0, 27.2.1 and 27.3 before release; weekly scheduled macOS CI; the V4 test prints
     the macOS version, build and ten largest remaining entries on every run
@@ -516,7 +538,9 @@ mitigations:
     requirements:
     - SR-006
     touchpoints:
-    - component.tests
+    - .github/workflows/ci.yml
+    - crates/procage/tests/spawn_macos.rs
+    - specs/052-base-v4/research.md
 - id: mitigation.strip-equals-v3
   name: For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals
     V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every
@@ -530,8 +554,11 @@ mitigations:
     requirements:
     - SR-001
     touchpoints:
-    - component.base
-    - component.presets
+    - crates/procage-policy/tests/base.rs
+    - crates/procage-policy/tests/presets.rs
+    - crates/procage-policy/src/lower/linux.rs
+    - crates/procage/tests/escape_macos.rs
+    - justfile
 - id: mitigation.tier-by-rule
   name: The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never
     by target text, and prints both counts
@@ -544,7 +571,7 @@ mitigations:
     requirements:
     - SR-007
     touchpoints:
-    - component.tests
+    - crates/procage/tests/spawn_macos.rs
 requirements:
 - id: SR-001
   statement: 'V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report
@@ -581,15 +608,18 @@ requirements:
   tasks: []
 - id: SR-003
   statement: 'The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space
-    query is refused without a report, and a system-info query of another type is still reported; otherwise V4 MUST
-    NOT carry the free-space rule and MUST NOT quiet system-info as a whole.'
+    query is refused without a report, and a system-info denial of a type the quiet rule does not name is still
+    reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.'
   priority: P2
   mitigations:
   - mitigation.info-type-fact
   acceptance:
   - given: a quiet deny of system-info for info-type vfs.disk-space
-    then: the first is refused and not reported, the second is refused and reported
-    when: a caged child queries free space and then another information type
+    then: the figure is rounded and no log line names the query
+    when: a caged process queries free space with statfs
+  - given: a quiet deny of system-info for info-type net.link.addr
+    then: the query is refused and logged as system-info vfs.disk-space
+    when: a caged process queries free space with statfs
   tasks: []
 - id: SR-004
   statement: V4's quiet denies MUST come before every allow, so access the caller's policy grants is never refused

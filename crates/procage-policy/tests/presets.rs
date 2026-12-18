@@ -289,11 +289,73 @@ fn v3_presets_differ_from_v2_only_by_the_base() {
     }
 }
 
+fn all_v4() -> Vec<(&'static str, Policy)> {
+    let w = AbsPath::new("/work").unwrap();
+    vec![
+        ("minimal", minimal::v4()),
+        ("agent_readonly", agent_readonly::v4(&w)),
+        ("agent_workspace", agent_workspace::v4(&w)),
+        ("build", build::v4(&w)),
+    ]
+}
+
+#[test]
+fn every_v4_preset_is_pinned() {
+    let fixtures = [
+        include_str!("fixtures/presets/minimal-v4.sb"),
+        include_str!("fixtures/presets/agent_readonly-v4.sb"),
+        include_str!("fixtures/presets/agent_workspace-v4.sb"),
+        include_str!("fixtures/presets/build-v4.sb"),
+    ];
+    for ((name, policy), fixture) in all_v4().into_iter().zip(fixtures) {
+        pinned(&format!("{name}-v4.sb"), &profile(&policy), fixture);
+    }
+}
+
+/// Version 4 is version 3 on base V4.
+#[test]
+fn v4_presets_differ_from_v3_only_by_the_base() {
+    for ((name, v3), (_, v4)) in all_v3().into_iter().zip(all_v4()) {
+        assert_eq!(
+            v4.preset,
+            Some(PresetTag {
+                name: name.into(),
+                version: 4
+            })
+        );
+        assert_eq!(v4.base, Base::V4);
+        let mut same = v4.clone();
+        same.base = Base::V3;
+        same.preset = v3.preset.clone();
+        assert_eq!(same, v3, "{name}");
+    }
+}
+
+/// Each preset version N is on base VN.
+#[test]
+fn preset_versions_name_their_base() {
+    let bases = [Base::V1, Base::V2, Base::V3, Base::V4];
+    for (i, list) in [all(), all_v2(), all_v3(), all_v4()]
+        .into_iter()
+        .enumerate()
+    {
+        for (name, p) in list {
+            assert_eq!(p.base, bases[i], "{name}");
+            assert_eq!(p.preset.unwrap().version as usize, i + 1, "{name}");
+        }
+    }
+}
+
 /// No preset version reaches other processes' `/proc` entries on Linux, so
 /// none needs `proc-other-processes`.
 #[test]
 fn presets_do_not_reach_other_processes_on_linux() {
-    for (name, p) in all().into_iter().chain(all_v2()).chain(all_v3()) {
+    for (name, p) in all()
+        .into_iter()
+        .chain(all_v2())
+        .chain(all_v3())
+        .chain(all_v4())
+    {
         for tier in [Tier::T1, Tier::T2] {
             let target = Target::Linux {
                 tier,

@@ -78,6 +78,19 @@ fn require(name: &'static str) -> Result<*mut c_void, &'static str> {
     resolve(name).ok_or(name)
 }
 
+/// The free blocks `statfs` reports for `path`, or the errno.
+pub fn free_blocks(path: &str) -> Result<u64, i32> {
+    let c = CString::new(path).map_err(|_| libc::EINVAL)?;
+    let mut st = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: `c` is a NUL-terminated path and `st` is a writable statfs.
+    let rc = unsafe { libc::statfs(c.as_ptr(), st.as_mut_ptr()) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0));
+    }
+    // SAFETY: statfs succeeded, so it filled `st`.
+    Ok(unsafe { st.assume_init() }.f_bfree)
+}
+
 /// The names in [`SYMBOLS`] that do not resolve after loading libsandbox.
 pub fn missing_symbols() -> Vec<&'static str> {
     load_libsandbox();

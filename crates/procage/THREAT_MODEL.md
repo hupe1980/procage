@@ -45,11 +45,11 @@ It does **not**:
   controller side carries the cage's untrusted bytes, escape sequences
   included;
 - keep its base profiles' quiet records exact on macOS releases other than
-  those CI runs (26.6.2 and 27.0.1): the bases were curated on 26.6.2, and a
-  later release can add probes that show up as violation records (on 27.2,
-  base V3 keeps about half of developer tools' records out instead of three
-  quarters). A base never allows more on a new release; a needed entry
-  becomes a new base version;
+  those measured (26.6.2 and 27.0 in CI, 27.2.1 for base V4): a later
+  release can add probes that show up as violation records (on 27.2, base
+  V3 keeps only about half of developer tools' records out; V4 was made for
+  it). A base never allows more on a new release; a needed entry becomes a
+  new base version;
 - deny the `secrets`, `trust-handoff` and `persistence` paths on Linux where
   a rule reaches them, except through approximations the caller accepts
   (masks taken at spawn on T1; entry-by-entry grants for read-only reach on

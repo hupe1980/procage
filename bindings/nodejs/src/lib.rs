@@ -130,7 +130,7 @@ pub struct Policy {
 #[napi]
 impl Policy {
     /// A preset by name (`minimal`, `agent_readonly`, `agent_workspace`,
-    /// `build`) and version (1 to 3); every preset but `minimal` needs an
+    /// `build`) and version (1 to 4); every preset but `minimal` needs an
     /// absolute workspace, which becomes its runs' working directory.
     #[napi(factory)]
     pub fn preset(name: String, version: u32, workspace: Option<String>) -> Result<Policy> {
@@ -145,15 +145,19 @@ impl Policy {
             ("minimal", 1) => minimal::v1(),
             ("minimal", 2) => minimal::v2(),
             ("minimal", 3) => minimal::v3(),
+            ("minimal", 4) => minimal::v4(),
             ("agent_readonly", 1) => agent_readonly::v1(&root()?),
             ("agent_readonly", 2) => agent_readonly::v2(&root()?),
             ("agent_readonly", 3) => agent_readonly::v3(&root()?),
+            ("agent_readonly", 4) => agent_readonly::v4(&root()?),
             ("agent_workspace", 1) => agent_workspace::v1(&root()?),
             ("agent_workspace", 2) => agent_workspace::v2(&root()?),
             ("agent_workspace", 3) => agent_workspace::v3(&root()?),
+            ("agent_workspace", 4) => agent_workspace::v4(&root()?),
             ("build", 1) => build::v1(&root()?),
             ("build", 2) => build::v2(&root()?),
             ("build", 3) => build::v3(&root()?),
+            ("build", 4) => build::v4(&root()?),
             _ => return Err(policy_error(format!("no preset {name} version {version}"))),
         };
         let workspace = if name == "minimal" {

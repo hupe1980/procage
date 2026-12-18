@@ -30,7 +30,7 @@ use procage::policy::{AbsPath, Access, Base, FsRule, FsTarget, Policy};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut policy = Policy::default(); // denies everything
-    policy.base = Base::V3; // what ordinary programs and developer tools need to start
+    policy.base = Base::V4; // what ordinary programs and developer tools need to start
     policy.fs.push(FsRule::new(
         Access::Read,
         FsTarget::Subpath(AbsPath::new("/tmp/project")?),
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - `Policy::default()` grants nothing: no files, no network, no process creation, an empty environment, no terminal.
-- `Base::V3` is a frozen, opt-in set of rules that lets ordinary programs and developer tools start. It grants nothing in your home directory. See [base profiles](@/docs/policies.md#base-profiles).
+- `Base::V4` is a frozen, opt-in set of rules that lets ordinary programs and developer tools start. It grants nothing in your home directory. See [base profiles](@/docs/policies.md#base-profiles).
 - `Cage::new` resolves paths (on macOS `/tmp` becomes `/private/tmp`) and lowers the policy. A `Cage` is reusable for any number of spawns, from any thread.
 - `spawn` takes a `std::process::Command`, so arguments, working directory, standard streams and explicit variables work as usual. The returned `Child` dereferences to `std::process::Child`.
 
@@ -58,7 +58,7 @@ Presets cover common shapes and carry the full hard-deny tier:
 use procage::policy::{presets, AbsPath};
 
 let workspace = AbsPath::new("/path/to/project")?;
-let policy = presets::agent_workspace::v3(&workspace); // read, write and exec in the workspace
+let policy = presets::agent_workspace::v4(&workspace); // read, write and exec in the workspace
 ```
 
 See [Presets](@/docs/presets.md).

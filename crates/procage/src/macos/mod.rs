@@ -24,10 +24,10 @@
 //!
 //! **Limits:**
 //!
-//! - the base profiles are curated for macOS 26.6.2;
-//!   [`Base::V1`](procage_policy::Base::V1) does not run Xcode's tool shims
-//!   (`/usr/bin/git`, `/usr/bin/python3`): use
-//!   [`Base::V3`](procage_policy::Base::V3), see `procage_policy::base`;
+//! - the base profiles are curated for macOS 26.6.2 (V4's quiet denies for
+//!   27.2.1); [`Base::V1`](procage_policy::Base::V1) does not run Xcode's
+//!   tool shims (`/usr/bin/git`, `/usr/bin/python3`): use
+//!   [`Base::V4`](procage_policy::Base::V4), see `procage_policy::base`;
 //! - procage installs no helper program of its own (so R-26 does not apply).
 //!
 //! With `Tty::Inherit` the child runs in its own process group, so its reads

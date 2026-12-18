@@ -2131,19 +2131,6 @@ const QUIET: [&str; 6] = [
     "/dev/tty",
 ];
 
-/// The running macOS major version.
-fn macos_major() -> u32 {
-    let out = Command::new("/usr/bin/sw_vers")
-        .arg("-productVersion")
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .split('.')
-        .next()
-        .and_then(|m| m.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 fn quiet_probe(v: &procage::Violation) -> bool {
     let target = v.target.as_deref().unwrap_or("");
     QUIET.iter().any(|q| target.contains(q))
@@ -2234,98 +2221,291 @@ fn repeated_denials_merge() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The developer-tool set still works under V3, its reports
-/// fall by at least 90 % against V2, no quiet probe is left, and commands
-/// that do not go through Apple's Xcode shim leave an empty record.
-#[test]
-fn v3_shrinks_developer_tool_records() {
-    let _guard = violation_lock();
-    let (root, work) = violation_workspace("v3-tools");
+/// The running macOS version (`27.2.1`) and build (`26B131`).
+fn macos_release() -> (String, String) {
+    let field = |flag: &str| {
+        let out = Command::new("/usr/bin/sw_vers").arg(flag).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    (field("-productVersion"), field("-buildVersion"))
+}
+
+/// One base's reports for the developer-tool set: outside the hard-deny
+/// tier, inside it (classified by the rule that refused, never by the
+/// target), and every entry by operation and target.
+#[derive(Default)]
+struct ToolRecord {
+    outside: usize,
+    inside: usize,
+    entries: std::collections::BTreeMap<String, usize>,
+}
+
+/// The developer-tool set: commands every host has, and `clang` and
+/// `make` where developer tools are installed.
+fn tool_set(work: &Path) -> Vec<&'static str> {
     std::fs::write(
         work.join("hello.c"),
         "#include <stdio.h>\nint main(){puts(\"hi\");}\n",
     )
     .unwrap();
-    let dev = developer_tools();
-    {
-        let cage = reporting(&developer_policy(Base::V3, &work));
-        for script in [
-            "ls -la >/dev/null",
-            "echo a | sed s/a/b/ | grep b >/dev/null",
-            "perl -e 1",
-        ] {
-            let record = violations_of(&cage, &work, script);
-            assert!(record.is_empty(), "{script}: {record:#?}");
-        }
-    }
     let mut scripts = vec![
         "ls -la >/dev/null",
         "echo a | sed s/a/b/ | grep b >/dev/null",
         "perl -e 1",
         "ruby -e 1",
     ];
-    if dev {
+    if developer_tools() {
         scripts.extend([
             "clang -o hello hello.c && ./hello >/dev/null",
             "make --version >/dev/null",
         ]);
     }
-    // What V3 still reports, by operation and target.
-    let left = std::cell::RefCell::new(std::collections::BTreeMap::<String, usize>::new());
-    let count = |base: Base| -> usize {
-        let cage = reporting(&developer_policy(base, &work));
-        scripts
-            .iter()
-            .map(|script| {
-                let mut cmd = Command::new("/bin/sh");
-                cmd.args(["-c", script])
-                    .current_dir(&work)
-                    .env("PATH", "/usr/bin:/bin")
-                    .env("HOME", std::env::var("HOME").unwrap())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
-                assert!(child.wait().unwrap().success(), "{base:?}: {script}");
-                let record = child.violations();
-                if base == Base::V3 {
-                    assert!(
-                        record.iter().all(|v| !quiet_probe(v)),
-                        "{script}: {record:#?}"
-                    );
-                    for v in record.iter() {
-                        let key = format!("{} {}", v.operation, v.target.as_deref().unwrap_or("-"));
-                        *left.borrow_mut().entry(key).or_insert(0) += v.repeats as usize;
-                    }
-                }
-                record.iter().map(|v| v.repeats as usize).sum::<usize>()
-            })
-            .sum()
-    };
-    // xcodebuild retries a refused lookup for as long as it runs, so the
-    // counts swing with host load: one of three measurements must reach the
-    // bound. V3 was curated on macOS 26 (90 %); macOS 27.0.1 makes more
-    // benign probes (80 % measured), so other releases need 75 %.
-    let percent = if macos_major() == 26 { 90 } else { 75 };
-    let shrunk = |(v2, v3): (usize, usize)| v3 * 100 <= v2 * (100 - percent);
+    scripts
+}
+
+/// Runs the set under `base` with reporting; every command must succeed,
+/// and no report may name one of `quiet`.
+fn tool_record(base: Base, work: &Path, scripts: &[&str], quiet: &[&str]) -> ToolRecord {
+    let cage = reporting(&developer_policy(base, work));
+    let mut out = ToolRecord::default();
+    for script in scripts {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script])
+            .current_dir(work)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", std::env::var("HOME").unwrap())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+        assert!(child.wait().unwrap().success(), "{base:?}: {script}");
+        let record = child.violations();
+        for v in record.iter() {
+            let target = v.target.as_deref().unwrap_or("-");
+            assert!(
+                !quiet.iter().any(|q| target.contains(q)),
+                "{base:?} {script}: {v:?}"
+            );
+            let n = v.repeats as usize;
+            if matches!(v.denied_by, procage::DeniedBy::HardDeny(_)) {
+                out.inside += n;
+            } else {
+                out.outside += n;
+            }
+            *out.entries
+                .entry(format!("{} {target}", v.operation))
+                .or_insert(0) += n;
+        }
+    }
+    out
+}
+
+/// Prints the release, and the ten largest entries `base` still reports.
+fn print_top(base: Base, entries: std::collections::BTreeMap<String, usize>) {
+    let (version, build) = macos_release();
+    println!("macOS {version} ({build}): what {base:?} still reports");
+    let mut top: Vec<_> = entries.into_iter().collect();
+    top.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (key, n) in top.iter().take(10) {
+        println!("{base:?} reports {n:>6}  {key}");
+    }
+}
+
+/// The developer-tool set under V2 and `newer`, up to three times; returns
+/// each run's counts `(v2 outside, v2 inside, newer outside, newer inside)`
+/// and prints them, and the ten largest entries `newer` still reports.
+/// Xcode's shim retries a refused lookup for as long as it runs, so the
+/// counts swing with host load: the caller's bound must hold in one run.
+fn shrink_runs(
+    newer: Base,
+    quiet: &[&str],
+    bound: impl Fn(&(usize, usize, usize, usize)) -> bool,
+) -> Vec<(usize, usize, usize, usize)> {
+    let (root, work) = violation_workspace(&format!("{newer:?}-tools"));
+    let scripts = tool_set(&work);
+    let mut entries = std::collections::BTreeMap::new();
     let mut runs = Vec::new();
     for _ in 0..3 {
-        let (v2, v3) = (count(Base::V2), count(Base::V3));
-        println!("reports: V2 {v2}, V3 {v3} (developer tools: {dev})");
-        runs.push((v2, v3));
-        if shrunk((v2, v3)) {
+        let v2 = tool_record(Base::V2, &work, &scripts, &[]);
+        let new = tool_record(newer, &work, &scripts, quiet);
+        let run = (v2.outside, v2.inside, new.outside, new.inside);
+        println!(
+            "reports: V2 {} outside the hard-deny tier, {} inside; {newer:?} {} outside, {} inside (developer tools: {})",
+            run.0,
+            run.1,
+            run.2,
+            run.3,
+            developer_tools()
+        );
+        for (k, n) in new.entries {
+            *entries.entry(k).or_insert(0) += n;
+        }
+        runs.push(run);
+        if bound(&run) {
             break;
         }
     }
-    let mut top: Vec<_> = left.into_inner().into_iter().collect();
-    top.sort_by_key(|a| std::cmp::Reverse(a.1));
-    for (key, n) in top.iter().take(10) {
-        println!("V3 reports {n:>6}  {key}");
+    print_top(newer, entries);
+    let _ = std::fs::remove_dir_all(root);
+    runs
+}
+
+/// The probes base V4 adds to V3's quiet denies.
+const QUIET_V4: [&str; 5] = [
+    "vfs.disk-space",
+    "/Library/Developer/PrivateFrameworks/CoreDevice.framework",
+    "/Library/Developer/PrivateFrameworks/CoreSimulator.framework",
+    "com.apple.analyticsd",
+    "com.apple.system.logger",
+];
+
+/// The developer-tool set still works under V3 and no V3 quiet probe is
+/// reported. V3 is frozen and its effect depends on the release: it was
+/// curated on macOS 26 (reports fall by at least 90 % against V2) and holds
+/// 75 % on 27.0; elsewhere (macOS 27.2 adds probes V3 does not know) the
+/// cut is printed and the bound is V4's.
+#[test]
+fn v3_shrinks_developer_tool_records() {
+    let _guard = violation_lock();
+    let (root, work) = violation_workspace("v3-empty");
+    let cage = reporting(&developer_policy(Base::V3, &work));
+    for script in [
+        "ls -la >/dev/null",
+        "echo a | sed s/a/b/ | grep b >/dev/null",
+        "perl -e 1",
+    ] {
+        let record = violations_of(&cage, &work, script);
+        assert!(record.is_empty(), "{script}: {record:#?}");
     }
+    let _ = std::fs::remove_dir_all(root);
+    let (version, _) = macos_release();
+    let percent = match version.split('.').take(2).collect::<Vec<_>>()[..] {
+        ["26", _] => Some(90),
+        ["27", "0"] => Some(75),
+        _ => None,
+    };
+    let shrunk = |&(v2o, v2i, o, i): &(usize, usize, usize, usize)| {
+        percent.is_some_and(|p| (o + i) * 100 <= (v2o + v2i) * (100 - p))
+    };
+    let runs = shrink_runs(Base::V3, &QUIET, shrunk);
+    if let Some(p) = percent {
+        assert!(runs.iter().any(shrunk), "{runs:?} (bound {p} %)");
+    }
+}
+
+/// Base V4 on any measured release: every command succeeds, no V3 or V4
+/// quiet probe is reported, and the reports outside the hard-deny tier fall
+/// by at least 90 % against V2 in one of three runs. The reports of the
+/// hard-deny tier (Xcode's retried LaunchServices lookup) are printed, not
+/// bounded: they measure a retry loop, not the base.
+#[test]
+fn v4_shrinks_developer_tool_records() {
+    let _guard = violation_lock();
+    let quiet: Vec<&str> = QUIET.iter().chain(&QUIET_V4).copied().collect();
+    let shrunk = |&(v2o, _, o, _): &(usize, usize, usize, usize)| o * 10 <= v2o;
+    let runs = shrink_runs(Base::V4, &quiet, shrunk);
     assert!(
-        runs.iter().copied().any(shrunk),
-        "{runs:?} (bound {percent} %)"
+        runs.iter().any(shrunk),
+        "{runs:?} (bound 90 % outside the tier)"
     );
+}
+
+/// Under V4 the free-space query is refused without a report, while V3
+/// reports it; `/bin/ls` leaves an empty record.
+#[test]
+fn v4_quiets_the_free_space_query() {
+    let _guard = violation_lock();
+    let (root, work) = violation_workspace("v4-df");
+    let disk_space = |base: Base| {
+        let record = violations_of(
+            &reporting(&developer_policy(base, &work)),
+            &work,
+            "df / >/dev/null",
+        );
+        record
+            .iter()
+            .any(|v| v.operation == "system-info" && v.target.as_deref() == Some("vfs.disk-space"))
+    };
+    assert!(disk_space(Base::V3), "V3 reports the free-space query");
+    assert!(!disk_space(Base::V4), "V4 must not report it");
+    let cage = reporting(&developer_policy(Base::V4, &work));
+    let record = violations_of(&cage, &work, "/bin/ls >/dev/null");
+    assert!(record.complete() && record.is_empty(), "{record:#?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// V4 keeps reporting what matters: Xcode's LaunchServices lookup stays one
+/// service-handoff entry per process with its count.
+#[test]
+fn v4_keeps_the_launchservices_handoff_reported() {
+    if !developer_tools() {
+        return;
+    }
+    let _guard = violation_lock();
+    let (root, work) = violation_workspace("v4-lsd");
+    tool_set(&work);
+    let cage = reporting(&developer_policy(Base::V4, &work));
+    let record = violations_of(&cage, &work, "clang -o hello hello.c");
+    let handoff: Vec<_> = record
+        .iter()
+        .filter(|v| v.target.as_deref() == Some("com.apple.lsd.modifydb"))
+        .collect();
+    assert!(!handoff.is_empty(), "{record:#?}");
+    let mut pids: Vec<u32> = handoff.iter().map(|v| v.pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    assert_eq!(
+        pids.len(),
+        handoff.len(),
+        "one entry per process: {handoff:#?}"
+    );
+    assert!(
+        handoff
+            .iter()
+            .all(|v| v.denied_by == procage::DeniedBy::HardDeny(HardDenyClass::ServiceHandoff))
+    );
+    // The bound's tiers follow the rule, not the target: the shim's reads of
+    // LaunchServices preferences are default denials, counted outside the
+    // hard-deny tier although they name LaunchServices.
+    let tiers = tool_record(Base::V4, &work, &["clang -o hello hello.c"], &[]);
+    assert!(tiers.inside >= handoff.len(), "{}", tiers.inside);
+    for v in record.iter().filter(|v| {
+        v.target
+            .as_deref()
+            .is_some_and(|t| t.contains("LaunchServices") && t.starts_with('/'))
+    }) {
+        assert_eq!(v.denied_by, procage::DeniedBy::NotGranted, "{v:?}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A quiet deny never takes away what the policy grants: with read of
+/// `/Library/Developer`, the child reads the CoreDevice bundle.
+#[test]
+fn v4_keeps_a_granted_framework_bundle() {
+    let bundle = Path::new("/Library/Developer/PrivateFrameworks/CoreDevice.framework");
+    let Ok(entry) = std::fs::read_dir(bundle).and_then(|mut d| d.next().transpose()) else {
+        return;
+    };
+    let Some(entry) = entry else { return };
+    let (root, work) = violation_workspace("v4-grant");
+    let mut policy = developer_policy(Base::V4, &work);
+    let cage = Cage::new(&policy).unwrap();
+    let listed = |cage: &Cage| {
+        let mut cmd = Command::new("/bin/ls");
+        cmd.arg(bundle)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = run(cage, cmd, &Grants::new());
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout).contains(entry.file_name().to_str().unwrap())
+    };
+    assert!(!listed(&cage), "V4 refuses the bundle without a grant");
+    policy
+        .fs
+        .push(rule(Access::Read, Path::new("/Library/Developer")));
+    assert!(listed(&Cage::new(&policy).unwrap()), "the grant wins");
     let _ = std::fs::remove_dir_all(root);
 }
 

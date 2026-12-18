@@ -134,6 +134,7 @@ constructs! {
     BaseV1 => "base-v1",
     BaseV2 => "base-v2",
     BaseV3 => "base-v3",
+    BaseV4 => "base-v4",
     TtyNewPty => "tty-new-pty",
     ProcOtherProcesses => "proc-other-processes",
     HdFcntlModify => "hd-fcntl-modify",

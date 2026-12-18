@@ -59,7 +59,7 @@ Seatbelt cannot filter `setsid`, so a descendant can leave the child's session a
 ## Limits
 
 - **Process introspection (R-25).** Unsandboxed, any process of the same user can read another's arguments and environment through `KERN_PROCARGS2`. The `process-access` hard-deny class refuses it on every base: it denies the argument sysctls by prefix (`kern.procargs`) and other processes' information, the only rule shapes the query honours (measured on 26.6.2), and keeps the run's own processes readable (`(target same-sandbox)`). `ps` cannot list them: it is setuid, and setuid programs are refused in any cage; `pgrep` needs `sysmond` and fails in any cage. Signals to other processes and task ports are refused too. Waiving `process-access` lifts all of it.
-- The base profiles are curated on macOS 26.6.2 and pass on the 27.0.1 lane. A later release can add probes that show up as violation records (on 27.2, `Base::V3` keeps about half of developer tools' records out instead of three quarters); a needed entry becomes a new base version, never an edit of a released one.
+- The base profiles are curated on macOS 26.6.2 and pass on the 27 lane; `Base::V4`'s quiet denies were measured on 27.2.1, where `Base::V3` keeps only about half of developer tools' records out. A later release can add probes that show up as violation records; CI runs weekly on the newest runner images and prints what remains, and a needed entry becomes a new base version, never an edit of a released one.
 - Apple may change or remove the private libsandbox interface in any release. procage reports a missing symbol or a failed probe as `Unsupported`, naming the macOS build.
 
 ## Useful calls

@@ -19,7 +19,7 @@ _cages: dict[str, procage.Cage] = {}
 def _cage(workspace: str) -> procage.Cage:
     """One cage per workspace, reused by every call."""
     if workspace not in _cages:
-        policy = procage.Policy.preset("agent_workspace", 3, workspace=workspace)
+        policy = procage.Policy.preset("agent_workspace", 4, workspace=workspace)
         options: dict = {"violations": True}
         if sys.platform != "darwin":
             # Linux: accept the masks taken at spawn, and waive trust-handoff

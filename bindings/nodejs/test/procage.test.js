@@ -31,7 +31,7 @@ function cage(policy, options = {}) {
   return new Cage(policy, { ...linux, ...options });
 }
 
-const preset = (ws) => Policy.preset("agent_workspace", 3, { workspace: ws });
+const preset = (ws) => Policy.preset("agent_workspace", 4, { workspace: ws });
 
 /**
  * `policy` that may also run this Node binary, wherever it is installed (a
@@ -130,12 +130,23 @@ describe("policies", () => {
     for (const [name, version, ws] of [["nope", 3, "/tmp"], ["agent_workspace", 9, "/tmp"], ["agent_workspace", 3, "rel"]]) {
       assert.throws(() => Policy.preset(name, version, { workspace: ws }), PolicyError);
     }
-    assert.throws(() => Policy.preset("agent_workspace", 3), PolicyError);
+    assert.throws(() => Policy.preset("agent_workspace", 4), PolicyError);
+  });
+
+  it("preset version N is on base VN", () => {
+    for (const name of ["minimal", "agent_readonly", "agent_workspace", "build"]) {
+      for (const version of [1, 2, 3, 4]) {
+        const doc = Policy.preset(name, version, { workspace: workspace() }).toJSON();
+        assert.equal(doc.base, `v${version}`, `${name} ${version}`);
+        assert.equal(doc.preset.version, version, `${name} ${version}`);
+      }
+      assert.throws(() => Policy.preset(name, 5, { workspace: workspace() }), PolicyError);
+    }
   });
 
   it("JSON round-trips, and URLs are paths", () => {
     const ws = workspace();
-    const p = Policy.preset("agent_readonly", 3, { workspace: new URL(`file://${ws}/`) });
+    const p = Policy.preset("agent_readonly", 4, { workspace: new URL(`file://${ws}/`) });
     assert.equal(p.workspace, ws);
     assert.deepEqual(Policy.fromJSON(JSON.stringify(p)).toJSON(), p.toJSON());
   });
@@ -143,11 +154,11 @@ describe("policies", () => {
   it("a gap throws with the gaps", () => {
     let policy, construct;
     if (MACOS) {
-      const doc = Policy.preset("minimal", 3).toJSON();
+      const doc = Policy.preset("minimal", 4).toJSON();
       doc.linux = { syscalls_deny: [], landlock_extra: [] };
       [policy, construct] = [Policy.fromJSON(doc), "linux-layer"];
     } else {
-      [policy, construct] = [Policy.preset("build", 3, { workspace: workspace() }), "net-loopback"];
+      [policy, construct] = [Policy.preset("build", 4, { workspace: workspace() }), "net-loopback"];
     }
     assert.throws(
       () => new Cage(policy, { acceptSpawnSnapshot: true }),
@@ -181,11 +192,11 @@ describe("policies", () => {
   });
 
   it("an allowed construct is checked", () => {
-    assert.throws(() => new Cage(Policy.preset("minimal", 3), { allow: ["no-such-construct"] }), PolicyError);
+    assert.throws(() => new Cage(Policy.preset("minimal", 4), { allow: ["no-such-construct"] }), PolicyError);
   });
 
   it("a relaxation name is checked", () => {
-    assert.throws(() => new Cage(Policy.preset("minimal", 3), { relax: ["waive:nope"] }), PolicyError);
+    assert.throws(() => new Cage(Policy.preset("minimal", 4), { relax: ["waive:nope"] }), PolicyError);
   });
 });
 
@@ -241,7 +252,7 @@ describe("lifetime", () => {
     const script = `
       import { Cage, Policy } from "procage";
       const linux = ${MACOS} ? {} : { acceptSpawnSnapshot: true, relax: ["waive:trust-handoff"] };
-      const c = new Cage(Policy.preset("agent_workspace", 3, { workspace: ${JSON.stringify(ws)} }), linux);
+      const c = new Cage(Policy.preset("agent_workspace", 4, { workspace: ${JSON.stringify(ws)} }), linux);
       const r = await c.spawn(["/bin/sleep", "300"]);
       console.log(r.pid);`;
     const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("..", import.meta.url)) }));

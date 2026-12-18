@@ -32,7 +32,7 @@ sandbox: sh (pid 816) was denied file-write-create /Users/me/project/.git/hooks/
 
 ## Quiet records
 
-- **Base V3** refuses the probes every program makes (logging services, the DTrace helper, `dirhelper`, group membership, `/dev/tty`) without reporting them. Over a set of everyday and developer commands it cuts reports by about 95 % against V2; commands that do not go through Apple's Xcode shim leave an empty record. The shim's reads of your preferences and caches stay reported: they name your files.
+- **Base V4** (and V3 before it) refuses the probes every program makes (logging services, the DTrace helper, `dirhelper`, group membership, `/dev/tty`) without reporting them; V4 also the free-space query, Apple's private device and simulator frameworks and the analytics services that developer tools probe on macOS 27.2. On macOS 27.2.1, over a set of everyday and developer commands, V4 cuts the reports outside the hard-deny tier by about 95 % against V2 (V3: about 64 %); commands that do not go through Apple's Xcode shim leave an empty record. The shim's reads of your preferences and caches stay reported: they name your files. So does its LaunchServices lookup, as service handoff.
 - **Identical denials merge** into one entry per process, operation, target and rule, with `repeats` counting them (`xcodebuild` retries one refused lookup thousands of times).
 
 ## What each violation says

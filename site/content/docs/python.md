@@ -14,7 +14,7 @@ The `procage` package on PyPI binds the Rust crate: the same presets, the same l
 import procage
 
 ws = "/abs/project"
-policy = procage.Policy.preset("agent_workspace", 3, workspace=ws)
+policy = procage.Policy.preset("agent_workspace", 4, workspace=ws)
 cage = procage.Cage(policy, violations=True)
 done = procage.run(cage, "make test", shell=True, text=True, timeout=600)
 print(done.returncode, done.stdout, done.violations)

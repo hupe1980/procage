@@ -646,11 +646,11 @@ pub(super) fn lower(
                 .rules
                 .extend(crate::base::linux_v1(policy.tty, handled));
         }
-        Base::V2 | Base::V3 => {
-            let construct = if policy.base == Base::V3 {
-                Construct::BaseV3
-            } else {
-                Construct::BaseV2
+        Base::V2 | Base::V3 | Base::V4 => {
+            let construct = match policy.base {
+                Base::V3 => Construct::BaseV3,
+                Base::V4 => Construct::BaseV4,
+                _ => Construct::BaseV2,
             };
             ledger.outcome(construct, Outcome::Exact, None, "");
             landlock

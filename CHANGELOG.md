@@ -6,6 +6,28 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Base::V4` (JSON `"v4"`): V3, with the benign probes developer tools
+  make on macOS 27.2 also denied quietly: `system-info` of the type
+  `vfs.disk-space` only (the free-space query), reads of Apple's private
+  `CoreDevice.framework` and `CoreSimulator.framework` bundles, and the
+  `analyticsd`, `analyticsd.messagetracer` and `system.logger` services.
+  It allows nothing V3 does not; on Linux it is V2. On macOS 27.2.1 it
+  cuts developer tools' reports outside the hard-deny tier by about 95 %
+  against V2, where V3 cuts about 64 %. `explain` names it `base-v4`.
+- Presets `minimal::v4`, `agent_readonly::v4`, `agent_workspace::v4`,
+  `build::v4` (each preset's v3 on base V4); Python and Node.js accept
+  preset version 4.
+- `sbpl::Filter::InfoType` (`(info-type "…")`).
+
+### Changed
+
+- The docs, examples and bindings recommend base V4 and presets v4.
+- CI also runs weekly, so a new runner image is tested without a commit;
+  the macOS escape suite with violation reporting runs on base V4 (it ran
+  on V3).
+
 ## [0.8.0] - 2026-11-14
 
 ### Security

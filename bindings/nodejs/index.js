@@ -5,7 +5,7 @@
 // versioned JSON format; JavaScript never writes sandbox rules itself.
 //
 //   import { Policy, run } from "procage";
-//   const policy = Policy.preset("agent_workspace", 3, { workspace: "/abs/project" });
+//   const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
 //   const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 //
 // See https://hupe1980.github.io/procage/docs/nodejs/.

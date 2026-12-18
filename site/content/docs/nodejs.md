@@ -13,7 +13,7 @@ The `procage` package on npm binds the Rust crate: the same presets, the same lo
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_workspace", 3, { workspace: "/abs/project" });
+const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
 const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 console.log(done.exitCode, done.stdout, done.violations);
 ```

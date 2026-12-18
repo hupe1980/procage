@@ -1,6 +1,6 @@
 # Threat Model: Base V4 — quiet records on macOS 27.2 and later
 
-**Feature**: `052-base-v4` · **Generated**: 2026-12-18T18:12:29Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
+**Feature**: `052-base-v4` · **Generated**: 2026-12-18T18:38:49Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
 
 > Rendered by ThreatSpec. Edit `threat-model.yaml`, not this file.
 
@@ -133,13 +133,13 @@ flowchart LR
 
 | ID | Mitigation | Kind | Threats | Requirements | Touchpoints | Status |
 |---|---|---|---|---|---|---|
-| `mitigation.exact-versions` | The preset builder and both bindings map each version explicitly with no catch-all; an unknown version is an error; a test asserts each preset vN lowers with Base VN | preventive | `threat.preset-version-mismatch` | SR-005 | `component.presets` | required |
-| `mitigation.info-type-fact` | A kernel fact on every macOS lane: the info-type filter compiles, refuses vfs.disk-space quietly and still reports another information type; if any supported release fails it, the free-space rule is left out of V4 before release | detective | `threat.info-type-misread` | SR-003 | `component.info-type`, `component.libsandbox` | required |
-| `mitigation.quiet-first` | V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer and reads the CoreDevice bundle | preventive | `threat.quiet-overrides-allow` | SR-004 | `component.base` | required |
-| `mitigation.quiet-list-rules` | A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target, under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices lookup and another system-info type still reported | preventive | `threat.quiet-hides-attack` | SR-002 | `component.base`, `component.tests` | required |
-| `mitigation.release-watch` | V4 measured on 26.6, 27.0, 27.2.1 and 27.3 before release; weekly scheduled macOS CI; the V4 test prints the macOS version, build and ten largest remaining entries on every run | detective | `threat.point-release-drift` | SR-006 | `component.tests` | required |
-| `mitigation.strip-equals-v3` | For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every macOS lane; Linux lowers V4 as V2 | preventive | `threat.v4-loosens` | SR-001 | `component.base`, `component.presets` | required |
-| `mitigation.tier-by-rule` | The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never by target text, and prints both counts | preventive | `threat.bound-masks-regression` | SR-007 | `component.tests` | required |
+| `mitigation.exact-versions` | The preset builder and both bindings map each version explicitly with no catch-all; an unknown version is an error; a test asserts each preset vN lowers with Base VN | preventive | `threat.preset-version-mismatch` | SR-005 | `crates/procage-policy/src/presets.rs`, `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs`, `crates/procage-policy/tests/presets.rs`, `bindings/python/tests/test_procage.py`, `bindings/nodejs/test/procage.test.js` | required |
+| `mitigation.info-type-fact` | A kernel fact (KF-M31) on every macOS lane: the info-type filter compiles, the vfs.disk-space query statfs makes is refused (rounded) without a log line, and a quiet rule of another information type leaves it logged; if any supported release fails it, the free-space rule is left out of V4 before release | detective | `threat.info-type-misread` | SR-003 | `crates/procage-policy/src/sbpl.rs`, `crates/procage-kernel-facts/src/bin/kf-probe/macos.rs`, `crates/procage-kernel-facts/tests/kernel_facts.rs` | required |
+| `mitigation.quiet-first` | V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer and reads the CoreDevice bundle | preventive | `threat.quiet-overrides-allow` | SR-004 | `crates/procage-policy/src/lower/macos.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | required |
+| `mitigation.quiet-list-rules` | A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target, under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices lookup and another system-info type still reported | preventive | `threat.quiet-hides-attack` | SR-002 | `crates/procage-policy/src/base.rs`, `crates/procage-policy/tests/base.rs`, `crates/procage/tests/spawn_macos.rs` | required |
+| `mitigation.release-watch` | V4 measured on 26.6, 27.0, 27.2.1 and 27.3 before release; weekly scheduled macOS CI; the V4 test prints the macOS version, build and ten largest remaining entries on every run | detective | `threat.point-release-drift` | SR-006 | `.github/workflows/ci.yml`, `crates/procage/tests/spawn_macos.rs`, `specs/052-base-v4/research.md` | required |
+| `mitigation.strip-equals-v3` | For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every macOS lane; Linux lowers V4 as V2 | preventive | `threat.v4-loosens` | SR-001 | `crates/procage-policy/tests/base.rs`, `crates/procage-policy/tests/presets.rs`, `crates/procage-policy/src/lower/linux.rs`, `crates/procage/tests/escape_macos.rs`, `justfile` | required |
+| `mitigation.tier-by-rule` | The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never by target text, and prints both counts | preventive | `threat.bound-masks-regression` | SR-007 | `crates/procage/tests/spawn_macos.rs` | required |
 
 ## Security Requirements
 
@@ -164,9 +164,10 @@ Every V4 quiet entry MUST be named exactly (one information type, one bundle sub
 
 ### SR-003 (P2) — unverified
 
-The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info query of another type is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
+The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info denial of a type the quiet rule does not name is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
 
-- **Given** a quiet deny of system-info for info-type vfs.disk-space, **when** a caged child queries free space and then another information type, **then** the first is refused and not reported, the second is refused and reported
+- **Given** a quiet deny of system-info for info-type vfs.disk-space, **when** a caged process queries free space with statfs, **then** the figure is rounded and no log line names the query
+- **Given** a quiet deny of system-info for info-type net.link.addr, **when** a caged process queries free space with statfs, **then** the query is refused and logged as system-info vfs.disk-space
 - Mitigations: `mitigation.info-type-fact`
 - Tasks: — none —
 

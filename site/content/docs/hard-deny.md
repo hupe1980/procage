@@ -14,7 +14,7 @@ Every policy carries a **hard-deny tier**: operations a caged child should never
 use procage::policy::{presets, AbsPath, HardDenyClass};
 
 let workspace = AbsPath::new("/path/to/repo")?;
-let mut policy = presets::agent_workspace::v3(&workspace);
+let mut policy = presets::agent_workspace::v4(&workspace);
 // `git init` and `git clone` write hooks and config: allow exactly that class.
 policy.waive.insert(HardDenyClass::TrustHandoff);
 ```

@@ -14,7 +14,7 @@ A receipt records that a command ran caged, and in which cage. Once the child ha
 use procage::native::{Cage, Grants};
 use procage::policy::presets;
 
-let cage = Cage::new(&presets::minimal::v3())?;
+let cage = Cage::new(&presets::minimal::v4())?;
 let mut child = cage.spawn(&mut std::process::Command::new("/bin/ls"), &Grants::new())?;
 child.wait()?;
 let receipt = child.receipt().expect("the child exited");

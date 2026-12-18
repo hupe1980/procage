@@ -352,6 +352,14 @@ mod macos {
             slow: false,
             run: m29,
         },
+        Fact {
+            id: "KF-M31",
+            statement: "a quiet system-info deny filtered by info-type silences only that type: the vfs.disk-space query statfs makes is refused (its figure rounded) without a log line, and with a quiet rule of another type it is logged",
+            kind: Kind::Enforcement,
+            tiers: &[],
+            slow: false,
+            run: m31,
+        },
     ];
 
     fn m01(c: &Ctx) -> Check {
@@ -878,6 +886,98 @@ mod macos {
             Err(Outcome::SetupFailed(
                 "log stream delivered nothing in 20 tries".into(),
             ))
+        })();
+        let _ = stream.kill();
+        let _ = stream.wait();
+        result
+    }
+
+    fn m31(c: &Ctx) -> Check {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+
+        let tag = format!("procage-kf-m31-{}", std::process::id());
+        let predicate = format!("sender == \"Sandbox\" AND eventMessage CONTAINS \"{tag}\"");
+        let mut stream = Command::new("/usr/bin/log")
+            .args(["stream", "--style", "ndjson", "--predicate", &predicate])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Outcome::SetupFailed(format!("log stream: {e}")))?;
+        let stdout = stream.stdout.take().expect("piped");
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if let Some(m) = value.get("eventMessage").and_then(|m| m.as_str())
+                    && tx.send(m.to_string()).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let result = (|| {
+            let dir = scratch()?;
+            // Runs the step with a quiet rule of `kind`; the messages up to
+            // the fence's line (the default deny of `d` comes after the
+            // free-space query), or `None` if the log delivered nothing.
+            let run = |kind: &str, attempt: u32| -> Result<Option<(Step, Vec<String>)>, Outcome> {
+                let run = format!("{tag}.{kind}.{attempt}");
+                let s = ran(c.step(&["quiet-info-type", &run, dir.as_str(), kind]))?;
+                expect(
+                    &s,
+                    &[
+                        ("statfs_errno", "0"),
+                        ("free_rounded", "1"),
+                        ("default_errno", "1"),
+                    ],
+                )?;
+                let deadline = Instant::now() + Duration::from_millis(250);
+                let mut seen = Vec::new();
+                while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                    let Ok(m) = rx.recv_timeout(left) else { break };
+                    let done = m.ends_with(&format!("/d\n{run}"));
+                    seen.push(m);
+                    if done {
+                        return Ok(Some((s, seen)));
+                    }
+                }
+                Ok(None)
+            };
+            let logged = |seen: &[String]| {
+                seen.iter()
+                    .any(|m| m.contains("system-info vfs.disk-space"))
+            };
+            let mut summary = Vec::new();
+            for (kind, want) in [("vfs.disk-space", false), ("net.link.addr", true)] {
+                let mut got = None;
+                for attempt in 0..20 {
+                    if let Some(r) = run(kind, attempt)? {
+                        got = Some(r);
+                        break;
+                    }
+                }
+                let Some((s, seen)) = got else {
+                    return Err(Outcome::SetupFailed(
+                        "log stream delivered nothing in 20 tries".into(),
+                    ));
+                };
+                if logged(&seen) != want {
+                    return Err(Outcome::Fail {
+                        expected: format!(
+                            "quiet {kind}: the free-space query {}",
+                            if want { "logged" } else { "not logged" }
+                        ),
+                        observed: format!("{seen:?}"),
+                    });
+                }
+                summary.push(format!("quiet {kind}: {} (logged: {want})", s.summary()));
+            }
+            Ok(summary.join("; "))
         })();
         let _ = stream.kill();
         let _ = stream.wait();

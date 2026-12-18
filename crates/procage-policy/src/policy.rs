@@ -341,6 +341,13 @@ pub enum Base {
     /// 2 does not (measured on macOS 26.6.2). On Linux the same as version 2.
     /// Frozen.
     V3,
+    /// Base profile version 4: version 3, with the benign probes developer
+    /// tools make on macOS 27.2 also denied quietly (the free-space query,
+    /// Apple's private device and simulator frameworks, the remaining
+    /// logging and analytics services). It allows nothing version 3 does
+    /// not (measured on macOS 27.2.1). On Linux the same as version 2.
+    /// Frozen at its first release.
+    V4,
 }
 
 /// A member of the hard-deny tier, emitted last in every plan.

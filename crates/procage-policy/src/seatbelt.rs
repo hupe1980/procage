@@ -4,7 +4,7 @@
 //! filters. There is no modifier field, so no value of this layer can produce
 //! `(with no-sandbox)`, `(with no-profile)` or any other `(with …)` form;
 //! the only modifiers procage emits are `(with message …)` (the run marker and
-//! rule kind) and `(with no-report)` (the quiet denies of base V3).
+//! rule kind) and `(with no-report)` (the quiet denies of bases V3 and V4).
 //!
 //! When lowered, raw allows land before every deny-within-allow rule and
 //! before the hard-deny tier, so a raw allow can never override them.

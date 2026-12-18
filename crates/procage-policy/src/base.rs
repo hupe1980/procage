@@ -2,10 +2,10 @@
 //! user cares about.
 //!
 //! A policy opts in with [`Base::V1`](crate::Base::V1),
-//! [`Base::V2`](crate::Base::V2) or [`Base::V3`](crate::Base::V3). Each
-//! version is frozen; a loosening needs a new version. Use V3 for developer
-//! tools (compilers, `git`, interpreters, Homebrew): V2's rules, with the
-//! probes every program makes denied quietly.
+//! [`Base::V2`](crate::Base::V2), [`Base::V3`](crate::Base::V3) or
+//! [`Base::V4`](crate::Base::V4). Each version is frozen; a change is a new
+//! version. Use V4 for developer tools (compilers, `git`, interpreters,
+//! Homebrew): V2's rules, with the benign probes they make denied quietly.
 //!
 //! **macOS** (measured on macOS 26.6.2, 25G83):
 //!
@@ -25,7 +25,7 @@
 //! or `/Volumes`, no network, no writes beyond the devices above, and no
 //! process creation or signals beyond the policy's.
 //!
-//! Xcode shims (`/usr/bin/git`, `/usr/bin/python3`) need V2 or V3.
+//! Xcode shims (`/usr/bin/git`, `/usr/bin/python3`) need V2 or later.
 //!
 //! **macOS V2** (measured on macOS 26.6.2 with Xcode 27.2 and Homebrew, by
 //! running developer tools in a cage and reading every sandbox denial): V1
@@ -57,6 +57,23 @@
 //!   the sandbox), the user's preferences and caches under `~/Library`, and
 //!   the terminal unless `Tty::Inherit`.
 //!
+//! **macOS V3 and V4** add no allow: they deny benign probes quietly
+//! (`(with no-report)`, before every allow, so a policy that grants one of
+//! these targets still gets it), so violation records show what matters.
+//!
+//! | Version | Denied quietly | Measured on |
+//! |---|---|---|
+//! | V3 | [`MACOS_V3_QUIET_SERVICES`] (logging, `dirhelper`, group membership), the dyld DTrace helper's ioctl, `/dev/tty` | macOS 26.6.2 (25G83) |
+//! | V4 | V3's, plus `system-info` of the type `vfs.disk-space` only (the free-space query of `statfs`, `getfsstat` and `getattrlist`; the sandbox answers it with a rounded figure), reads of [`MACOS_V4_QUIET_BUNDLES`] (Apple's private CoreDevice and CoreSimulator frameworks) and [`MACOS_V4_QUIET_SERVICES`] (analytics and the legacy system logger) | macOS 27.2.1 (26B131) |
+//!
+//! Neither silences a target of the hard-deny tier or a data class (Xcode's
+//! LaunchServices lookups stay reported as service handoff, merged per
+//! process), nor anything under a home directory, `/Volumes` or a temporary
+//! directory. On macOS 27.2.1 the developer-tool set (`ls`, `sed`, `grep`,
+//! `perl`, `ruby`, `clang`, `make`) reports about 1,790 denials outside the
+//! hard-deny tier under V2, about 650 under V3 and about 95 under V4 (the
+//! shim's reads of the user's preferences).
+//!
 //! **Running developer tools** in a cage:
 //!
 //! - give the child a `TMPDIR` (the `tmpdir` grant, or a writable
@@ -78,7 +95,7 @@
 //! **Linux**: read and exec for `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`,
 //! `/lib32`; read for `/etc`; read/write `/dev/null`, `/dev/zero`; read
 //! `/dev/random`, `/dev/urandom`; with `Tty::Inherit`, read/write `/dev/tty`
-//! and `/dev/pts`. Paths a host lacks are skipped. Versions 2 and 3
+//! and `/dev/pts`. Paths a host lacks are skipped. Versions 2, 3 and 4
 //! are the same on Linux: `git`, `python3`, `cc`, `make`, `perl`, `curl`,
 //! `cargo` and `rustc` run with it when `TMPDIR` (the `tmpdir` grant) and the
 //! toolchain's variables (`RUSTUP_HOME`, `CARGO_HOME`) are set.
@@ -350,6 +367,59 @@ pub fn macos_v3_quiet() -> Vec<Rule> {
             alloc::vec![Filter::Literal(b"/dev/tty".to_vec())],
         ),
     ]
+}
+
+/// The Mach services developer tools ask for that base V4 adds to V3's
+/// quiet denies: the remaining logging and analytics services (measured on
+/// macOS 27.2.1, 26B131, with the developer-tool set).
+pub const MACOS_V4_QUIET_SERVICES: &[&str] = &[
+    "com.apple.analyticsd",
+    "com.apple.analyticsd.messagetracer",
+    "com.apple.system.logger",
+];
+
+/// Apple's private device and simulator frameworks, which `xcrun` and
+/// `xcodebuild` probe on macOS 27.2 (measured on macOS 27.2.1, 26B131):
+/// base V4 denies reading them quietly. Each bundle is named exactly; the
+/// rest of `/Library/Developer` keeps its V2 rules.
+pub const MACOS_V4_QUIET_BUNDLES: &[&str] = &[
+    "/Library/Developer/PrivateFrameworks/CoreDevice.framework",
+    "/Library/Developer/PrivateFrameworks/CoreSimulator.framework",
+];
+
+/// The kinds of system information base V4 denies quietly: the free space
+/// of a volume (`statfs`, `getfsstat`, `getattrlist` volume space), which
+/// the sandbox rounds when it refuses (measured on macOS 27.2.1, 26B131).
+/// Every other kind of `system-info` stays reported.
+pub const MACOS_V4_QUIET_INFO_TYPES: &[&str] = &["vfs.disk-space"];
+
+/// The quiet denies of base V4: V3's, then the services, bundles and
+/// information types above. Like V3's, they come before every allow, so a
+/// policy that grants one of these targets still gets it.
+pub fn macos_v4_quiet() -> Vec<Rule> {
+    let deny = |ops: &[&str], filters: Vec<Filter>| Rule::new(Effect::Deny, ops, filters).quietly();
+    let mut rules = macos_v3_quiet();
+    rules.extend([
+        deny(
+            &["mach-lookup"],
+            MACOS_V4_QUIET_SERVICES
+                .iter()
+                .map(|n| Filter::GlobalName((*n).into()))
+                .collect(),
+        ),
+        deny(
+            &["file-read*"],
+            bytes(MACOS_V4_QUIET_BUNDLES, Filter::Subpath),
+        ),
+        deny(
+            &["system-info"],
+            MACOS_V4_QUIET_INFO_TYPES
+                .iter()
+                .map(|t| Filter::InfoType((*t).into()))
+                .collect(),
+        ),
+    ]);
+    rules
 }
 
 fn path(p: &str) -> AbsPath {

@@ -398,12 +398,110 @@ fn v3_lowers_like_v2_on_linux() {
     }
 }
 
+/// The quiet denies base V4 adds to V3's, pinned: V4 is frozen at its first
+/// release.
+const MACOS_V4_ADDED: &[&str] = &[
+    r#"(deny file-read* (require-any (subpath "/Library/Developer/PrivateFrameworks/CoreDevice.framework") (subpath "/Library/Developer/PrivateFrameworks/CoreSimulator.framework")) (with no-report))"#,
+    r#"(deny mach-lookup (require-any (global-name "com.apple.analyticsd") (global-name "com.apple.analyticsd.messagetracer") (global-name "com.apple.system.logger")) (with no-report))"#,
+    r#"(deny system-info (info-type "vfs.disk-space") (with no-report))"#,
+];
+
+/// V4 allows nothing V3 does not: removing its added quiet lines gives the
+/// V3 profile of the same policy, for every reference policy.
+#[test]
+fn v4_is_v3_plus_quiet_denies() {
+    for (name, mut policy) in reference_policies() {
+        policy.base = Base::V3;
+        let v3 = macos_profile(&policy);
+        policy.base = Base::V4;
+        let v4 = macos_profile(&policy);
+        let added: Vec<&str> = v4
+            .lines()
+            .filter(|l| !v3.lines().any(|m| m == *l))
+            .collect();
+        // Under `Exec::Never`/`Program` the base keeps no exec; quiet
+        // denies carry none, so the lines are the same.
+        assert_eq!(added, MACOS_V4_ADDED, "{name}");
+        let stripped: String = v4
+            .lines()
+            .filter(|l| !MACOS_V4_ADDED.contains(l))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_eq!(stripped, v3, "{name}");
+        // The quiet block comes before every allow.
+        let lines: Vec<&str> = v4.lines().collect();
+        let last_quiet = lines
+            .iter()
+            .rposition(|l| MACOS_V4_ADDED.contains(l))
+            .unwrap();
+        let first_allow = v4.lines().position(|l| l.starts_with("(allow")).unwrap();
+        assert!(last_quiet < first_allow, "{name}");
+    }
+}
+
+/// Every V4 quiet entry is named exactly and reaches no hard-deny or
+/// data-class target, no home directory, `/Volumes` or temporary directory;
+/// `system-info` is quiet for one information type only.
+#[test]
+fn v4_quiet_entries_follow_the_list_rules() {
+    let hard: Vec<String> = macos_profile(&hard_deny_base())
+        .lines()
+        .filter(|l| l.starts_with("(deny") && !l.starts_with("(deny default"))
+        .map(String::from)
+        .collect();
+    for service in base::MACOS_V4_QUIET_SERVICES {
+        assert!(hard.iter().all(|l| !l.contains(service)), "{service}");
+        // The service-handoff class denies `com.apple.lsd.` by prefix.
+        assert!(!service.starts_with("com.apple.lsd."), "{service}");
+        assert!(!service.contains('*'), "{service}");
+    }
+    for bundle in base::MACOS_V4_QUIET_BUNDLES {
+        assert!(hard.iter().all(|l| !l.contains(bundle)), "{bundle}");
+        for root in [
+            "/Users",
+            "/Volumes",
+            "/private/tmp",
+            "/tmp",
+            "/private/var/folders",
+            "/var/folders",
+        ] {
+            assert!(!bundle.starts_with(root), "{bundle}");
+        }
+        assert!(bundle.ends_with(".framework"), "one bundle: {bundle}");
+    }
+    assert_eq!(base::MACOS_V4_QUIET_INFO_TYPES, ["vfs.disk-space"]);
+    // No quiet rule without a filter.
+    let mut policy = Policy::default();
+    policy.base = Base::V4;
+    for line in macos_profile(&policy)
+        .lines()
+        .filter(|l| l.ends_with(" (with no-report))"))
+    {
+        assert!(line.contains(" ("), "unfiltered: {line}");
+        assert!(!line.starts_with("(deny system-info (with"), "{line}");
+    }
+}
+
+/// On Linux, V4 is V2.
+#[test]
+fn v4_lowers_like_v2_on_linux() {
+    for (name, mut policy) in reference_policies() {
+        for target in targets().into_iter().filter(|t| *t != Target::MacOs) {
+            policy.base = Base::V2;
+            let v2 = lower(&policy, target, &allow_all());
+            policy.base = Base::V4;
+            let v4 = lower(&policy, target, &allow_all());
+            assert_eq!(v2, v4, "{name} on {target}");
+        }
+    }
+}
+
 /// Under `Exec::Never` and `Exec::Program` the base reads and maps its code
 /// but executes nothing; the spawn's program is the one exec allowance.
 #[test]
 fn program_only_settings_take_exec_from_the_base() {
     for exec in [Exec::Never, Exec::Program] {
-        for b in [Base::V1, Base::V2, Base::V3] {
+        for b in [Base::V1, Base::V2, Base::V3, Base::V4] {
             let mut p = Policy::default();
             p.base = b;
             p.process.exec = exec;

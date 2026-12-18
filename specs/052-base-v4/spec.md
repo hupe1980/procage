@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: Base V3 no longer keeps developer-tool records short on macOS 27.2. Measured on macOS 27.2.1 (26B131) with Xcode installed, the caged test that bounds V3's effect fails: V3 cuts the reports of the developer-tool set by about 52 % against V2, where it must cut at least 75 %. V3 is frozen, so the fix is a new base version, V4, measured on every supported macOS release, with a guard that catches the next point release early.
 
@@ -190,9 +190,11 @@ unchanged; the escape suite passes on base V4 with reporting.
    removing V4's added quiet lines gives the V3 profile.
 2. **Given** the V4 quiet list, **When** compared with every hard-deny and
    data-class rule, **Then** no target is shared.
-3. **Given** a caged child on V4 that queries the network interface
-   addresses (`system-info` of another type), **Then** the denial is
-   reported.
+3. **Given** a quiet `system-info` rule of an information type other than
+   `vfs.disk-space`, **When** a caged child queries free space, **Then** the
+   denial is reported (the filter tells types apart; on macOS 27.2.1 no
+   unprivileged call makes another type's check observable, so the kernel
+   fact proves it this way round).
 
 ---
 
@@ -248,13 +250,19 @@ the macOS version, the build and the ten largest remaining entries.
   of the subpaths `/Library/Developer/PrivateFrameworks/CoreDevice.framework`
   and `/Library/Developer/PrivateFrameworks/CoreSimulator.framework`; and
   each further entry of the full 27.2/27.3 record that meets the rules of
-  the clarifications. Each entry MUST be documented with the release and
+  the clarifications (on 27.2.1: `mach-lookup` of `com.apple.analyticsd`,
+  `com.apple.analyticsd.messagetracer` and `com.apple.system.logger`;
+  services that act on or watch the host outside the cage, such as
+  DiskArbitration, FSEvents, `coreservicesd` and distributed notifications,
+  stay reported). Each entry MUST be documented with the release and
   build it was measured on.
 - **FR-003**: The policy IR MUST gain a typed `info-type` filter for SBPL,
   rendered through the audited escaper; a kernel fact MUST show on each
   macOS lane that libsandbox compiles it and that the free-space query the
-  tools make (which call issues it is to be measured) under the quiet rule is refused and not reported, while
-  a query of another information type is reported.
+  tools make (`statfs`, `getfsstat`, `getattrlist` volume space; refused
+  by rounding the figure, the call succeeds) under the quiet rule is
+  refused and not reported, while a quiet rule of another information type
+  leaves it reported.
 - **FR-004**: `com.apple.lsd.modifydb`, every other hard-deny or data-class
   target, and every path under a home directory, `/Volumes` or a temporary
   directory MUST stay reported under V4.
@@ -271,8 +279,9 @@ the macOS version, the build and the ten largest remaining entries.
   macOS version and build, both counts per base (outside and inside the
   hard-deny tier) and the ten largest remaining entries.
 - **FR-008**: V3's shrink test MUST keep V3 unchanged and document its
-  bound per release: 90 % on macOS 26, 75 % on 27.0; on 27.2 and later it
-  asserts success and the absence of V3's quiet probes and prints its cut.
+  bound per release: 90 % on macOS 26, 75 % on 27.0; on every other
+  release (27.2 and later; 27.1 was never measured) it asserts success and
+  the absence of V3's quiet probes and prints its cut.
 - **FR-009**: The macOS CI job MUST also run on a weekly schedule, so a new
   runner image is tested without a commit.
 - **FR-010**: The escape suite MUST pass on base V4 with violation
@@ -308,9 +317,10 @@ the macOS version, the build and the ten largest remaining entries.
   - Mitigates: `threat.quiet-hides-attack` via `mitigation.quiet-list-rules`
   - Given the V4 quiet list, when compared with every hard-deny and data-class rule and the excluded roots, then no target is shared and no entry is an unfiltered operation
   - Given clang under base V4, when the record is read, then com.apple.lsd.modifydb is reported as service handoff
-- **SR-003** (P2): The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info query of another type is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
+- **SR-003** (P2): The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info denial of a type the quiet rule does not name is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
   - Mitigates: `threat.info-type-misread` via `mitigation.info-type-fact`
-  - Given a quiet deny of system-info for info-type vfs.disk-space, when a caged child queries free space and then another information type, then the first is refused and not reported, the second is refused and reported
+  - Given a quiet deny of system-info for info-type vfs.disk-space, when a caged process queries free space with statfs, then the figure is rounded and no log line names the query
+  - Given a quiet deny of system-info for info-type net.link.addr, when a caged process queries free space with statfs, then the query is refused and logged as system-info vfs.disk-space
 - **SR-004** (P2): V4's quiet denies MUST come before every allow, so access the caller's policy grants is never refused by them.
   - Mitigates: `threat.quiet-overrides-allow` via `mitigation.quiet-first`
   - Given base V4 and a policy granting read of /Library/Developer, when the child reads the CoreDevice framework bundle, then the read succeeds

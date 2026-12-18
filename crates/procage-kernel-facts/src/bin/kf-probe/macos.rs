@@ -30,6 +30,7 @@ pub(crate) fn run(step: &str, args: &[String]) -> StepResult {
         "apply-selfcheck" => apply_selfcheck(),
         "report-denial" => report_denial(args),
         "quiet-deny" => quiet_deny(args),
+        "quiet-info-type" => quiet_info_type(args),
         "apply-then-spawn" => apply_then_spawn(),
         "read" => read(choice(
             args,
@@ -435,6 +436,49 @@ fn quiet_deny(args: &[String]) -> StepResult {
     emit("quiet_errno", eq);
     emit("overridden_errno", eo);
     emit("default_errno", ed);
+    Ok(())
+}
+
+/// Applies a deny-default profile (message: the parameter `T`, `args[0]`)
+/// with a quiet deny of `system-info` for the information type `args[2]`,
+/// then asks `statfs` for the free space of `/` (a `vfs.disk-space` query)
+/// and reads `<dir>/d` (default deny) as a fence for the log.
+fn quiet_info_type(args: &[String]) -> StepResult {
+    let tag = args
+        .first()
+        .ok_or_else(|| Fail::Usage("missing tag".into()))?;
+    let dir = scratch_arg(args, 1)?;
+    let kind = choice(args, 2, &["vfs.disk-space", "net.link.addr"])?;
+    let d = format!("{dir}/d");
+    std::fs::write(&d, "x").map_err(|e| setup(e.to_string()))?;
+    let before = sys::free_blocks("/").map_err(|e| setup(format!("statfs: errno {e}")))?;
+    let sbpl = format!(
+        "(version 1)(deny default (with message (param \"T\")))(allow file-read-metadata)\
+         (deny system-info (info-type \"{kind}\") (with no-report))"
+    );
+    let sb = sandbox()?;
+    let bc = sb
+        .compile(&sbpl, &[("T", tag)])
+        .map_err(|e| setup(format!("compile failed: {:?}", e.text)))?;
+    sb.apply_path_a(&bc).map_err(|e| {
+        emit("apply_errno", e);
+        setup(format!("apply failed: errno {e}"))
+    })?;
+    let after = sys::free_blocks("/");
+    emit("statfs_errno", after.err().unwrap_or(0));
+    let after = after.unwrap_or(0);
+    // A refused query gets a rounded figure (measured on macOS 27.2.1).
+    emit(
+        "free_rounded",
+        u8::from(after != before && after.is_multiple_of(10_000)),
+    );
+    emit("free_before", before);
+    emit("free_after", after);
+    let fence = match std::fs::read(&d) {
+        Ok(_) => 0,
+        Err(e) => io_errno(&e),
+    };
+    emit("default_errno", fence);
     Ok(())
 }
 

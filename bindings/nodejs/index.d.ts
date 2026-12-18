@@ -38,7 +38,7 @@ export type PresetName = "minimal" | "agent_readonly" | "agent_workspace" | "bui
 export class Policy {
   private constructor();
   /** Every preset but `minimal` needs an absolute workspace, its runs' working directory. */
-  static preset(name: PresetName, version: 1 | 2 | 3, options?: { workspace?: string | URL }): Policy;
+  static preset(name: PresetName, version: 1 | 2 | 3 | 4, options?: { workspace?: string | URL }): Policy;
   /** A policy from the versioned JSON format; unknown fields throw `PolicyError`. */
   static fromJSON(doc: string | object): Policy;
   toJSON(): object;

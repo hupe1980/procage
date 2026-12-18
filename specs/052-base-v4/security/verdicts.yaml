@@ -1,0 +1,43 @@
+verdicts:
+  - requirement: SR-001
+    verdict: verified
+    method: test
+    evidence: "crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies"
+    result: pass
+    justification: "For every reference policy the V4 profile adds exactly the three pinned quiet lines and minus them equals V3; V1-V3 and presets v1-v3 fixtures pass unchanged; V4 lowers to the V2 plan on every Linux target; the macOS escape suite passes 34/34 (1 ignored) on base V4 with reporting on macOS 27.2.1 (26B131). Also: crates/procage-policy/tests/base.rs::v4_lowers_like_v2_on_linux, crates/procage-policy/tests/presets.rs::every_v4_preset_is_pinned, crates/procage/tests/escape_macos.rs (PROCAGE_ESCAPE_BASE=v4)."
+  - requirement: SR-002
+    verdict: verified
+    method: test
+    evidence: "crates/procage-policy/tests/base.rs::v4_quiet_entries_follow_the_list_rules"
+    result: pass
+    justification: "No V4 service, bundle or information type appears in a hard-deny or data-class rule, none lies under a home, /Volumes or temporary root, no quiet rule is unfiltered; caged clang under V4 reports com.apple.lsd.modifydb once per process as service handoff. Also: crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported."
+  - requirement: SR-003
+    verdict: verified
+    method: test
+    evidence: "crates/procage-kernel-facts/tests/kernel_facts.rs::m31"
+    result: pass
+    justification: "KF-M31 passes on 27.2.1: with a quiet vfs.disk-space rule statfs succeeds with a rounded figure and no log line; with a quiet net.link.addr rule the free-space query is logged. The filter renders through the escaper. Caged df reports the query under V3 and not under V4. Also: crates/procage-policy/src/sbpl.rs::tests::rendering, crates/procage/tests/spawn_macos.rs::v4_quiets_the_free_space_query."
+  - requirement: SR-004
+    verdict: verified
+    method: test
+    evidence: "crates/procage/tests/spawn_macos.rs::v4_keeps_a_granted_framework_bundle"
+    result: pass
+    justification: "The V4 quiet lines precede every allow in every reference profile; a caged ls of the CoreDevice bundle is refused under V4 and succeeds once the policy grants read of /Library/Developer. Also: crates/procage-policy/tests/base.rs::v4_is_v3_plus_quiet_denies."
+  - requirement: SR-005
+    verdict: verified
+    method: test
+    evidence: "crates/procage-policy/tests/presets.rs::preset_versions_name_their_base"
+    result: pass
+    justification: "Every preset at versions 1-4 has base VN and tag N in Rust, Python (32 tests OK) and Node.js (27 pass, 1 skipped); version 5 raises PolicyError in both bindings; the Rust builder maps Base to version by an exhaustive match. Also: bindings/python/tests/test_procage.py::test_preset_version_n_is_on_base_vn, bindings/nodejs/test/procage.test.js (preset version N is on base VN)."
+  - requirement: SR-006
+    verdict: pending-ci
+    method: ci
+    evidence: ".github/workflows/ci.yml"
+    result: pending
+    justification: "The workflow has a weekly schedule and the V4 test prints the macOS version, build and ten largest entries (seen locally on 27.2.1, 26B131). No CI run is on record yet, and the 26.6, 27.0 and 27.3 measurements are a release gate (T023). Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records."
+  - requirement: SR-007
+    verdict: verified
+    method: test
+    evidence: "crates/procage/tests/spawn_macos.rs::v4_keeps_the_launchservices_handoff_reported"
+    result: pass
+    justification: "tool_record counts by DeniedBy::HardDeny; the test asserts the LaunchServices lookup is HardDeny(ServiceHandoff) and counted inside, while the shim's LaunchServices preference reads are NotGranted and counted outside; both counts are printed per base. Also: crates/procage/tests/spawn_macos.rs::v4_shrinks_developer_tool_records."

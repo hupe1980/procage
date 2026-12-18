@@ -78,13 +78,16 @@ fn rule(access: Access, p: impl AsRef<Path>) -> FsRule {
 }
 
 /// Base profile V1 plus exec of this test binary; with
-/// `PROCAGE_ESCAPE_BASE=v3`, base V3 (the most permissive base), so the
-/// suite shows that every canary holds there too.
+/// `PROCAGE_ESCAPE_BASE=v3` or `v4`, that base (V2's allows, the most
+/// permissive, and the most quiet denies), so the suite shows that every
+/// canary holds, and is reported, there too.
 fn policy() -> Policy {
     let mut p = Policy::default();
     p.base = match std::env::var("PROCAGE_ESCAPE_BASE").as_deref() {
         Ok("v3") => Base::V3,
-        _ => Base::V1,
+        Ok("v4") => Base::V4,
+        Ok(other) => panic!("PROCAGE_ESCAPE_BASE={other}: not v3 or v4"),
+        Err(_) => Base::V1,
     };
     let exe = real(&std::env::current_exe().unwrap());
     p.fs.push(FsRule::new(Access::Exec, FsTarget::Literal(abs(exe))));
@@ -1497,7 +1500,7 @@ fn probe_script() -> String {
 /// same probes under `Exec::Granted` run, so the refusal is the setting's.
 #[test]
 fn r38_only_the_program_executes() {
-    for base in [Base::V1, Base::V2, Base::V3] {
+    for base in [Base::V1, Base::V2, Base::V3, Base::V4] {
         let control = bash_under(Exec::Granted, base, &probe_script());
         for t in EXEC_PROBES {
             assert!(

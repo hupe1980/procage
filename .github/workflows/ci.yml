@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so a new runner image (a macOS point release) is tested without
+  # a commit; the V4 test prints the build and what it still reports.
+  schedule:
+    - cron: "17 5 * * 1"
 
 # Read-only token; no job uses secrets.
 permissions:
@@ -91,10 +95,10 @@ jobs:
         run: cargo test --locked -p procage --test escape_macos
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
-      - name: Escape suite on base V3 with violation reporting
+      - name: Escape suite on base V4 with violation reporting
         run: cargo test --locked -p procage --test escape_macos
         env:
-          PROCAGE_ESCAPE_BASE: v3
+          PROCAGE_ESCAPE_BASE: v4
           PROCAGE_ESCAPE_VIOLATIONS: "1"
       - name: Lowered profiles compile (well-formedness only)
         run: cargo test --locked -p procage-kernel-facts --test policy_compiles

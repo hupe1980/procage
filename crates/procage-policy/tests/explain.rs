@@ -246,15 +246,19 @@ fn every_preset(root: &AbsPath) -> Vec<Policy> {
         minimal::v1(),
         minimal::v2(),
         minimal::v3(),
+        minimal::v4(),
         agent_readonly::v1(root),
         agent_readonly::v2(root),
         agent_readonly::v3(root),
+        agent_readonly::v4(root),
         agent_workspace::v1(root),
         agent_workspace::v2(root),
         agent_workspace::v3(root),
+        agent_workspace::v4(root),
         build::v1(root),
         build::v2(root),
         build::v3(root),
+        build::v4(root),
     ]
 }
 
@@ -548,7 +552,7 @@ fn entries_are_tagged_with_their_target() {
 fn preset_versions_differ_only_in_their_base() {
     let root = abs("/work");
     let all = every_preset(&root);
-    for chunk in all.chunks(3) {
+    for chunk in all.chunks(4) {
         for pair in chunk.windows(2) {
             for t in TARGETS {
                 if lowers(&pair[0], t).is_none() || lowers(&pair[1], t).is_none() {
@@ -558,8 +562,8 @@ fn preset_versions_differ_only_in_their_base() {
                 let d = diff(&pair[0], &pair[1], &[t], &opts).unwrap();
                 assert!(d.settings.contains(&(t, "base")), "{t}");
                 assert!(d.settings.contains(&(t, "preset")), "{t}");
-                // v3 only adds quiet denies to v2.
-                if pair[1].base == Base::V3 {
+                // v3 and v4 only add quiet denies to the version before.
+                if matches!(pair[1].base, Base::V3 | Base::V4) {
                     assert!(
                         d.entries.iter().all(|e| e.direction == Direction::Tightens),
                         "{t}: {:?}",

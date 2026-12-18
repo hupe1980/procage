@@ -52,17 +52,17 @@
 //! approximation: paths created later are not covered) and tier T2 cannot
 //! enforce the class; the lowering table gives the details.
 //!
-//! **Presets** (frozen; use version 3). Each returns an ordinary [`Policy`]
+//! **Presets** (frozen; use version 4). Each returns an ordinary [`Policy`]
 //! with the base profile of its version, the full hard-deny tier, an
 //! environment allowlist of [`PRESET_ENV`], and a [`PresetTag`]:
 //!
 //! | Preset | Adds |
 //! |---|---|
-//! | [`minimal::v1`], [`minimal::v2`], [`minimal::v3`] | nothing |
-//! | [`agent_readonly::v1`], [`agent_readonly::v2`], [`agent_readonly::v3`] | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
-//! | [`agent_workspace::v1`], [`agent_workspace::v2`], [`agent_workspace::v3`] | as `agent_readonly`, plus write and exec on the workspace |
+//! | [`minimal::v1`], [`minimal::v2`], [`minimal::v3`], [`minimal::v4`] | nothing |
+//! | [`agent_readonly::v1`] to [`agent_readonly::v4`] | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
+//! | [`agent_workspace::v1`] to [`agent_workspace::v4`] | as `agent_readonly`, plus write and exec on the workspace |
 //! | [`build::v1`] | as `agent_workspace`, plus loopback network |
-//! | [`build::v2`], [`build::v3`] | as `build::v1`, plus Unix sockets in the workspace |
+//! | [`build::v2`], [`build::v3`], [`build::v4`] | as `build::v1`, plus Unix sockets in the workspace |
 //!
 //! Every preset keeps the default [`Lifetime::Run`](crate::Lifetime::Run):
 //! the processes a forking preset's child starts end with the run. On Linux
@@ -371,14 +371,17 @@ pub fn git_dir() -> Glob {
     glob("/**/.git")
 }
 
-/// The common start of preset `name` at `version` (base V1, V2 or V3).
-fn base(name: &str, version: u32) -> Policy {
+/// The common start of preset `name` on `base`: version N is on base VN.
+fn base(name: &str, base: Base) -> Policy {
+    let version = match base {
+        Base::V1 => 1,
+        Base::V2 => 2,
+        Base::V3 => 3,
+        Base::V4 => 4,
+        Base::None => unreachable!("every preset has a base"),
+    };
     Policy {
-        base: match version {
-            1 => Base::V1,
-            2 => Base::V2,
-            _ => Base::V3,
-        },
+        base,
         env: EnvPolicy::Allowlist(PRESET_ENV.iter().map(|v| v.to_string()).collect()),
         preset: Some(PresetTag {
             name: name.into(),
@@ -406,17 +409,22 @@ pub mod minimal {
 
     /// Version 1.
     pub fn v1() -> Policy {
-        base("minimal", 1)
+        base("minimal", Base::V1)
     }
 
     /// Version 2: base profile V2.
     pub fn v2() -> Policy {
-        base("minimal", 2)
+        base("minimal", Base::V2)
     }
 
     /// Version 3: base profile V3.
     pub fn v3() -> Policy {
-        base("minimal", 3)
+        base("minimal", Base::V3)
+    }
+
+    /// Version 4: base profile V4.
+    pub fn v4() -> Policy {
+        base("minimal", Base::V4)
     }
 }
 
@@ -426,21 +434,28 @@ pub mod agent_readonly {
 
     /// Version 1.
     pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", 1);
+        let mut p = base("agent_readonly", Base::V1);
         workspace(&mut p, root, &[Access::Read]);
         p
     }
 
     /// Version 2: as version 1 on base profile V2.
     pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", 2);
+        let mut p = base("agent_readonly", Base::V2);
         workspace(&mut p, root, &[Access::Read]);
         p
     }
 
     /// Version 3: as version 2 on base profile V3.
     pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", 3);
+        let mut p = base("agent_readonly", Base::V3);
+        workspace(&mut p, root, &[Access::Read]);
+        p
+    }
+
+    /// Version 4: as version 3 on base profile V4.
+    pub fn v4(root: &AbsPath) -> Policy {
+        let mut p = base("agent_readonly", Base::V4);
         workspace(&mut p, root, &[Access::Read]);
         p
     }
@@ -452,21 +467,28 @@ pub mod agent_workspace {
 
     /// Version 1.
     pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", 1);
+        let mut p = base("agent_workspace", Base::V1);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p
     }
 
     /// Version 2: as version 1 on base profile V2.
     pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", 2);
+        let mut p = base("agent_workspace", Base::V2);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p
     }
 
     /// Version 3: as version 2 on base profile V3.
     pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", 3);
+        let mut p = base("agent_workspace", Base::V3);
+        workspace(&mut p, root, &[Access::Write, Access::Exec]);
+        p
+    }
+
+    /// Version 4: as version 3 on base profile V4.
+    pub fn v4(root: &AbsPath) -> Policy {
+        let mut p = base("agent_workspace", Base::V4);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p
     }
@@ -478,7 +500,7 @@ pub mod build {
 
     /// Version 1.
     pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("build", 1);
+        let mut p = base("build", Base::V1);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p.net = Network::Loopback(Ports::Any);
         p
@@ -487,7 +509,7 @@ pub mod build {
     /// Version 2: as version 1 on base profile V2, plus Unix sockets in the
     /// workspace (test servers).
     pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("build", 2);
+        let mut p = base("build", Base::V2);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p.net = Network::Loopback(Ports::Any);
         p.ipc.unix_sockets = alloc::vec![root.clone()];
@@ -496,7 +518,16 @@ pub mod build {
 
     /// Version 3: as version 2 on base profile V3.
     pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("build", 3);
+        let mut p = base("build", Base::V3);
+        workspace(&mut p, root, &[Access::Write, Access::Exec]);
+        p.net = Network::Loopback(Ports::Any);
+        p.ipc.unix_sockets = alloc::vec![root.clone()];
+        p
+    }
+
+    /// Version 4: as version 3 on base profile V4.
+    pub fn v4(root: &AbsPath) -> Policy {
+        let mut p = base("build", Base::V4);
         workspace(&mut p, root, &[Access::Write, Access::Exec]);
         p.net = Network::Loopback(Ports::Any);
         p.ipc.unix_sockets = alloc::vec![root.clone()];

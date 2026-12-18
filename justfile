@@ -208,7 +208,7 @@ escape:
     @echo "==> gate: escape (macOS)"
     cargo test --locked -p procage --test escape_macos --test spelling_macos
     PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
-    PROCAGE_ESCAPE_BASE=v3 PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
+    PROCAGE_ESCAPE_BASE=v4 PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
     PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_macos --test tokio --test proxy
 
 # Linux facts in a container under Docker's default seccomp profile (tier T2).

@@ -7,13 +7,13 @@ weight = 30
 group = "Policies"
 +++
 
-A preset is a function that returns an ordinary `Policy`, to inspect and extend like any other. Presets are **frozen**: a version never loosens. Use version 3.
+A preset is a function that returns an ordinary `Policy`, to inspect and extend like any other. Presets are **frozen**: a version never loosens. Use version 4.
 
 ```rust
 use procage::policy::{presets, AbsPath, Network};
 
 let workspace = AbsPath::new("/path/to/project")?;
-let mut policy = presets::agent_workspace::v3(&workspace);
+let mut policy = presets::agent_workspace::v4(&workspace);
 policy.net = Network::All; // your own addition; the preset tag stays for receipts
 ```
 
@@ -21,11 +21,11 @@ policy.net = Network::All; // your own addition; the preset tag stays for receip
 
 | Preset | Adds |
 |---|---|
-| `minimal::v1`, `v2`, `v3` | nothing |
-| `agent_readonly::v1`, `v2`, `v3` | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
-| `agent_workspace::v1`, `v2`, `v3` | as `agent_readonly`, plus write and exec on the workspace |
+| `minimal::v1` to `v4` | nothing |
+| `agent_readonly::v1` to `v4` | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
+| `agent_workspace::v1` to `v4` | as `agent_readonly`, plus write and exec on the workspace |
 | `build::v1` | as `agent_workspace`, plus loopback network (any port) |
-| `build::v2`, `build::v3` | as `build::v1`, plus Unix sockets in the workspace |
+| `build::v2`, `v3`, `v4` | as `build::v1`, plus Unix sockets in the workspace |
 
 Every preset also has:
 
