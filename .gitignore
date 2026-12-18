@@ -45,3 +45,6 @@ __pycache__/
 # Generated: the Spec Kit extension cache and threat-model generator inputs.
 /.specify/extensions/.cache/
 /specs/**/security/incoming-*
+
+# threatspec --dev install: local agent-skill copies (the .claude/ symlinks point here)
+/.specify/extensions/threatspec/.specify-dev/
