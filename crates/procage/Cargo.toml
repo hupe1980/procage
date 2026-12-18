@@ -30,6 +30,13 @@ name = "proxy"
 path = "tests/proxy.rs"
 required-features = ["proxy"]
 
+# Long-running hosts stay bounded: the compile cache, slot profiles and the
+# proxy's listener slots; needs the proxy feature.
+[[test]]
+name = "soak"
+path = "tests/soak.rs"
+required-features = ["proxy"]
+
 # The async handle; needs the feature.
 [[test]]
 name = "tokio"

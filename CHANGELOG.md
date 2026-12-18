@@ -20,6 +20,9 @@ All notable changes to procage are listed here. The format follows
   `build::v4` (each preset's v3 on base V4); Python and Node.js accept
   preset version 4.
 - `sbpl::Filter::InfoType` (`(info-type "…")`).
+- `linux::Probe::pidfd_errno`.
+- Benchmarks: a proxied case and the proxy's first-connection latency;
+  every case now ends its run with `kill_all`.
 
 ### Changed
 
@@ -27,6 +30,39 @@ All notable changes to procage are listed here. The format follows
 - CI also runs weekly, so a new runner image is tested without a commit;
   the macOS escape suite with violation reporting runs on base V4 (it ran
   on V3).
+- macOS, `CageOptions::with_proxy`: the listeners belong to the cage, one
+  set per run running at once, each compiled once; a proxied spawn no
+  longer compiles a profile (measured: from about 10 ms to the cached
+  cost). Connections queued on a set when a run ends are closed unserved.
+- `procage-proxy`: `Proxy::serve` blocks in `accept` instead of polling
+  every 10 ms, so a run's first connection is served at once and an idle
+  run never wakes. `Run::close` stops serving and says whether the accept
+  loops ended (within a second).
+- Linux: ending a run with violation reporting, and the blocking wait for
+  a tokio-managed child, wait for their event instead of sleeping in
+  1–2 ms steps.
+- macOS: the link check (R-08) reads each directory's entries with their
+  link counts in batches (`getattrlistbulk`); it finds exactly what the
+  entry-by-entry walk finds, and still runs in full before every spawn.
+
+### Fixed
+
+- Ending a Linux run could send `SIGKILL` to an unrelated process of the
+  same user that took the pid of a descendant between the `/proc` listing
+  and the signal. Run ending now signals through process file
+  descriptors, each checked against the listed start time; where the
+  caller's seccomp profile refuses them, `linux::probe().pidfd_errno`
+  says so and processes are signalled by pid as before.
+- macOS: a long-running host's memory grew without bound. The compile
+  cache kept every profile it ever compiled (profile text included), and
+  every proxied spawn added one. The process-wide cache now holds at most
+  32 profiles (least recently used out, keyed by SHA-256); each cage keeps
+  the profiles of its own run-marker and proxy slots and frees a retired
+  slot's.
+- macOS: a detached proxied run's ports went back to the system when its
+  listeners closed, so a later bind could hand them to a run the survivor
+  could then reach. They now stay bound, unserved, until the process
+  exits.
 
 ## [0.8.0] - 2026-11-14
 

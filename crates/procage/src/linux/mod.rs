@@ -1642,6 +1642,12 @@ impl Cage {
     }
 }
 
+/// Waits until the child `pid` has exited, without reaping it.
+#[cfg(feature = "tokio")]
+pub(crate) fn wait_exit(pid: libc::pid_t) -> io::Result<()> {
+    sys::wait_exit(pid)
+}
+
 /// The run's reporting once its spawn returned: what the supervisor's
 /// hand-over gave, for a run that reports violations.
 fn supervise(

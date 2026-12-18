@@ -18,10 +18,9 @@
 //! `ENOSYS`, so a call stays refused.
 
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::SystemTime;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime};
 
 use procage_policy::linux::{Action, SeccompRule, Syscall};
 
@@ -32,7 +31,7 @@ use crate::violation::{DeniedBy, Sink, Violation, lock};
 pub(crate) enum Started {
     /// The supervisor serves the run; the flag is set once the listener has
     /// hung up (no process of the run uses the filter any more).
-    Serving(Arc<AtomicBool>),
+    Serving(Arc<Done>),
     /// The kernel refused a listener (the errno); the plain filter is in
     /// force (reporting only: supervised exec fails the spawn instead).
     Refused(i32),
@@ -86,16 +85,50 @@ pub(crate) fn start(
                     return;
                 }
             };
-            let done = Arc::new(AtomicBool::new(false));
+            let done = Arc::new(Done::default());
             let _ = tell.send(Started::Serving(done.clone()));
             drop(tell);
+            // Set however the thread ends, so no wait outlives it.
+            let _set = SetOnDrop(&done);
             supervise(&listener, sentinel.as_ref(), &rules, record.as_ref());
-            done.store(true, Ordering::Release);
         })?;
     Ok(Pending {
         wake: Some(wake_write),
         started,
     })
+}
+
+/// Set when no process of a run is left (the supervisor ended); waited for
+/// by the run's end without polling.
+#[derive(Debug, Default)]
+pub(crate) struct Done {
+    set: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Done {
+    fn set(&self) {
+        *self.set.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.changed.notify_all();
+    }
+
+    /// Waits until set, at most `timeout`; whether it is set.
+    pub(crate) fn wait(&self, timeout: Duration) -> bool {
+        let set = self.set.lock().unwrap_or_else(|e| e.into_inner());
+        *self
+            .changed
+            .wait_timeout_while(set, timeout, |set| !*set)
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+    }
+}
+
+struct SetOnDrop<'a>(&'a Done);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.set();
+    }
 }
 
 fn supervise(

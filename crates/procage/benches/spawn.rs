@@ -1,10 +1,11 @@
 //! Spawn benchmarks: what a caged spawn costs next to a plain one and next to
 //! the tools others shell out to.
 //!
-//! `cargo bench -p procage --bench spawn` (add `-- --quick` for a short run).
-//! Each case spawns a no-op program and waits for it; the table gives the
-//! median, p90 and p99 and the median's overhead over a plain spawn. Run it
-//! outside any other sandbox; numbers are only comparable on one machine.
+//! `just bench` (`cargo bench -p procage --features proxy --bench spawn`;
+//! add `-- --quick` for a short run). Each case spawns a no-op program,
+//! waits for it and ends the run (`kill_all`); the table gives the median,
+//! p90 and p99 and the median's overhead over a plain spawn. Run it outside
+//! any other sandbox; numbers are only comparable on one machine.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -54,6 +55,19 @@ fn measure(iterations: usize, mut run: impl FnMut()) -> Stats {
 fn spawn_in(cage: &Cage) {
     let mut child = cage.spawn(&mut command(), &Grants::new()).expect("spawn");
     child.wait().expect("wait");
+    child.kill_all().expect("end the run");
+}
+
+/// The policy with networking through a proxy of the cage's own.
+#[cfg(feature = "proxy")]
+fn proxied(policy: &Policy) -> (Policy, procage::proxy::Proxy) {
+    let mut p = policy.clone();
+    p.net = procage::policy::Network::Proxy {
+        http: Some(procage::policy::Port::new(3128).expect("port")),
+        socks: None,
+    };
+    let allow = procage::proxy::Allowlist::new(["example.invalid"]).expect("allowlist");
+    (p, procage::proxy::Proxy::new(allow))
 }
 
 fn host() -> String {
@@ -173,6 +187,23 @@ fn main() {
             format!("procage, with violation reporting{label}"),
             measure(n, || spawn_in(&reporting)),
         ));
+        // A proxy of the cage's own (Linux: tier T1 only).
+        #[cfg(feature = "proxy")]
+        {
+            #[cfg(target_os = "linux")]
+            let t1 = tier == procage::policy::Tier::T1;
+            #[cfg(target_os = "macos")]
+            let t1 = true;
+            if t1 {
+                let (p, proxy) = proxied(&policy);
+                let cage = Cage::with_options(&p, &options.clone().with_proxy(proxy))
+                    .expect("proxied cage");
+                rows.push((
+                    format!("procage, with a proxy{label}"),
+                    measure(n, || spawn_in(&cage)),
+                ));
+            }
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -224,6 +255,8 @@ fn main() {
     }
     let plain = rows[0].1.median;
     let explain = explain_time(n);
+    #[cfg(all(feature = "proxy", target_os = "macos"))]
+    let first = first_connection(&policy, n / 3);
     println!("{}", host());
     println!(
         "{n} iterations per case{}",
@@ -245,6 +278,47 @@ fn main() {
         "explain, agent_workspace v3, a 4,000-byte path: {:.3} ms per question (median)",
         explain.as_secs_f64() * 1e3
     );
+    #[cfg(all(feature = "proxy", target_os = "macos"))]
+    println!(
+        "proxy, a run's first connection answered (refused host): {:.3} ms (median)",
+        first.as_secs_f64() * 1e3
+    );
+}
+
+/// How long a run's first proxied connection takes to be answered: from
+/// the connect to the proxy's refusal of a host that is not allowed, on a
+/// run just spawned (macOS: the caller can reach the run's listener).
+#[cfg(all(feature = "proxy", target_os = "macos"))]
+fn first_connection(policy: &Policy, n: usize) -> Duration {
+    use std::io::{Read, Write};
+    let (p, proxy) = proxied(policy);
+    let cage = Cage::with_options(&p, &CageOptions::default().with_proxy(proxy)).expect("cage");
+    let mut times: Vec<Duration> = (0..n + 10)
+        .map(|_| {
+            let mut sleeper = Command::new("/bin/sleep");
+            sleeper.arg("5").stdin(Stdio::null());
+            let mut child = cage.spawn(&mut sleeper, &Grants::new()).expect("spawn");
+            let addr = sleeper
+                .get_envs()
+                .find(|(k, _)| *k == "HTTPS_PROXY")
+                .and_then(|(_, v)| v?.to_str())
+                .expect("proxy variable")
+                .trim_start_matches("http://")
+                .to_string();
+            let start = Instant::now();
+            let mut s = std::net::TcpStream::connect(&addr).expect("connect");
+            s.write_all(b"CONNECT denied.invalid:443 HTTP/1.1\r\n\r\n")
+                .expect("request");
+            let mut reply = [0u8; 12];
+            s.read_exact(&mut reply).expect("reply");
+            let took = start.elapsed();
+            child.kill_all().expect("end the run");
+            took
+        })
+        .skip(10)
+        .collect();
+    times.sort();
+    times[times.len() / 2]
 }
 
 /// The time `Explainer::explain` takes for the longest path a question

@@ -448,8 +448,9 @@ impl Proc {
         }
     }
 
-    /// Waits for the process, blocking. A tokio child is polled (it may not
-    /// be waited for twice); only the end of a run calls this, after the
+    /// Waits for the process, blocking. A tokio child is waited for without
+    /// being reaped (tokio keeps its status: it may not be waited for
+    /// twice), then collected; only the end of a run calls this, after the
     /// run's processes were killed.
     pub(crate) fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
         match self {
@@ -459,7 +460,18 @@ impl Proc {
                 if let Some(status) = c.try_wait()? {
                     return Ok(status);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                let Some(pid) = c.id() else {
+                    continue;
+                };
+                let Ok(pid) = libc::pid_t::try_from(pid) else {
+                    return Err(io::Error::other("pid out of range"));
+                };
+                // ECHILD: reaped meanwhile; `try_wait` gives its status.
+                match crate::native::wait_exit(pid) {
+                    Ok(()) => {}
+                    Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {}
+                    Err(e) => return Err(e),
+                }
             },
         }
     }

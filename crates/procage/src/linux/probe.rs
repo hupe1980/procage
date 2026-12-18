@@ -22,6 +22,13 @@ pub struct Probe {
     /// Docker's default seccomp profile, `EACCES` under Ubuntu's AppArmor
     /// restriction).
     pub userns_errno: Option<i32>,
+    /// `None` when process file descriptors work: ending a run then
+    /// signals each of its processes through one, after checking that the
+    /// pid still names the process found (its start time), so a pid reused
+    /// meanwhile is never signalled. Else the errno of `pidfd_open` or
+    /// `pidfd_send_signal` (`EPERM` or `ENOSYS` under a seccomp profile
+    /// that refuses them), and processes are signalled by pid.
+    pub pidfd_errno: Option<i32>,
 }
 
 /// The namespaces a T1 child unshares (the network one is added unless the
@@ -53,11 +60,15 @@ pub fn probe() -> &'static Probe {
         } else {
             None
         };
+        let pidfd_errno = sys::pidfd_open(sys::pid())
+            .and_then(|fd| sys::pidfd_signal(&fd, 0))
+            .err();
         Probe {
             tier,
             landlock_abi,
             errata,
             userns_errno,
+            pidfd_errno,
         }
     })
 }

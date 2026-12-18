@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: procage is meant for long-running hosts that spawn many short commands (an MCP host, an agent harness, a build tool): one cage, thousands of runs. A review of the spawn path in 0.8.0 found that such a host pays for work that does not depend on the run, and in one case keeps memory it never gives back. A cached macOS spawn costs more than the published target; a proxied macOS spawn compiles its profile every time and grows the compile cache without bound; on Linux, ending a run and waiting for the violation record poll with sleeps, and ending a run signals descendants by a pid read from `/proc`, which another process may have taken meanwhile. This change makes the spawn path bounded in memory, free of polling, race-free where the kernel allows it, and measurably faster, without weakening any check.
 
@@ -350,7 +350,9 @@ directories, walk limit reached); the benchmark's cached case.
   benchmark docs MUST state the new medians with host, build and date, and
   the revised macOS target.
 - **FR-012**: No new crate dependency; no new public API beyond the probe
-  field of FR-008.
+  field of FR-008 and `procage_proxy::Run::close`, which tells the cage
+  whether a run's accept loops ended before its listeners are reused
+  (added by the plan).
 
 ### Key Entities
 
@@ -399,6 +401,10 @@ directories, walk limit reached); the benchmark's cached case.
 - **SR-008** (P3): linux::probe() MUST report whether run ending uses process file descriptors, and the fallback MUST be the 0.8.0 run-ending path, unweakened.
   - Mitigates: `threat.pidfd-fallback-silent` via `mitigation.probe-reports-path`
   - Given a container whose seccomp profile refuses pidfd_open, when probe() is read and a run with descendants ends, then the probe reports the fallback and no process of the run is left
+- **SR-009** (P3): A retired proxy slot MUST keep only its listeners (one per protocol) and no accept thread, and a slot MUST be retired only after detach, a failed kill, an undelivered record or accept loops that did not stop in time
+  - Mitigates: `threat.retired-listeners-exhaust` via `mitigation.bounded-retirement`
+  - Given a proxied cage on macOS and a run that is detached, when its slot is retired, then the process holds one more listener per protocol of the policy, no more proxy threads than before the run, and the slot's compiled profile is freed
+  - Given a run that ended cleanly, when its slot is released, then the slot is free and the next run reuses its ports
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*

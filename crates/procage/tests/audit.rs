@@ -333,3 +333,41 @@ fn an_exempt_object_store_keeps_the_rest_of_the_check() {
     ));
     cleanup();
 }
+
+/// Nothing is kept between spawns: a hard link to a protected file made
+/// after a cage's first spawn, in a directory the check never reads, is
+/// found by the next spawn, which is refused (R-08). Tier T2 cannot
+/// protect: not applicable there.
+#[test]
+fn a_link_planted_between_spawns_refuses_the_next() {
+    let ws = workspace("planted");
+    let outside = workspace("planted-outside");
+    std::fs::create_dir_all(ws.join("secret")).unwrap();
+    std::fs::write(ws.join("secret/key"), "k").unwrap();
+    let mut p = presets::minimal::v3();
+    p.fs.push(FsRule::new(
+        Access::Protect,
+        FsTarget::Subpath(AbsPath::new(ws.join("secret").to_str().unwrap()).unwrap()),
+    ));
+    let cage = match Cage::new(&p) {
+        Ok(cage) => cage,
+        Err(procage::native::SpawnError::Lower(e)) if cfg!(target_os = "linux") => {
+            println!("not applicable here: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    for planted in [false, true] {
+        if planted {
+            std::fs::hard_link(ws.join("secret/key"), outside.join("copy")).unwrap();
+        }
+        let spawned = cage.spawn(&mut sh(&ws, "true"), &Grants::new());
+        match (planted, spawned) {
+            (false, Ok(mut child)) => {
+                child.wait().unwrap();
+            }
+            (true, Err(e)) => assert!(e.to_string().contains("another name"), "{e}"),
+            (planted, other) => panic!("planted {planted}: {:?}", other.map(|_| ())),
+        }
+    }
+}

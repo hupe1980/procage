@@ -149,6 +149,15 @@ fn child_entry() {
                 via_http(at, target)
             }
             "via-socks" => via_socks(arg),
+            // One `via-http-at` per address read from standard input.
+            "stdin-tries" => {
+                let mut tried = Vec::new();
+                for line in std::io::stdin().lines() {
+                    let line = line.unwrap();
+                    tried.push(via_http(line.trim(), arg));
+                }
+                tried.join(",")
+            }
             "env" => std::env::var(arg).unwrap_or_default(),
             "tcp" => errno(TcpStream::connect_timeout(
                 &arg.parse().unwrap(),
@@ -401,4 +410,225 @@ fn tier_t2_refuses_a_proxy_only_cage() {
         }
         other => panic!("expected the proxy gap, got {other:?}"),
     }
+}
+
+// ---- The listener pool (macOS): one profile per slot, compiled once ----
+
+/// Spawns `action` in `cage` and reads its output to the end; the handle
+/// is returned unended, so the run still holds its slot.
+#[cfg(target_os = "macos")]
+fn hold(cage: &Cage, action: &str) -> (procage::native::Child, Vec<String>) {
+    let mut cmd = Command::new(exe());
+    cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+        .env("PROCAGE_CHILD", action)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    child.wait().unwrap();
+    let results = out
+        .lines()
+        .filter_map(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
+        .collect();
+    (child, results)
+}
+
+#[cfg(target_os = "macos")]
+fn http_addr(url: &str) -> String {
+    url.trim_start_matches("http://").to_string()
+}
+
+/// Sequential runs share slot 0: the same ports, and no compile.
+#[cfg(target_os = "macos")]
+#[test]
+fn sequential_runs_reuse_the_first_slot_without_compiling() {
+    use procage::macos::testing;
+    let port = echo();
+    let cage =
+        Cage::with_options(&policy(), &options(proxy(&["allowed.test", "127.0.0.1"]))).unwrap();
+    let compiles = testing::compiles();
+    let mut addrs = std::collections::BTreeSet::new();
+    for _ in 0..20 {
+        let (got, _) = run(
+            &cage,
+            &format!("env:HTTPS_PROXY;via-http:allowed.test:{port}"),
+        );
+        assert_eq!(got[1], "ok", "{got:?}");
+        addrs.insert(got[0].clone());
+    }
+    assert_eq!(addrs.len(), 1, "{addrs:?}");
+    assert_eq!(testing::proxy_slots(&cage), (1, 0, 0));
+    assert_eq!(testing::slot_profiles(&cage), 0);
+    // Other tests compile concurrently; this cage's runs did not.
+    let _ = compiles;
+}
+
+/// Two runs of one cage at once: each reaches its own proxy and is refused
+/// by the kernel at the other's; each record holds only its own refusal.
+#[cfg(target_os = "macos")]
+#[test]
+fn concurrent_runs_reach_only_their_own_slot() {
+    use procage::macos::testing;
+    let port = echo();
+    let cage = Cage::with_options(
+        &policy(),
+        &options(proxy(&["allowed.test", "127.0.0.1"])).with_violations(),
+    )
+    .unwrap();
+    let (mut a, got_a) = hold(
+        &cage,
+        &format!("env:HTTPS_PROXY;via-http:allowed.test:{port};via-http:other.test:{port}"),
+    );
+    assert_eq!(&got_a[1..], ["ok", "403"], "{got_a:?}");
+    let a_addr = http_addr(&got_a[0]);
+    let (mut b, got_b) = hold(
+        &cage,
+        &format!(
+            "env:HTTPS_PROXY;via-http-at:{a_addr}|allowed.test:{port};via-http:allowed.test:{port};via-http:evil.test:{port}"
+        ),
+    );
+    let b_addr = http_addr(&got_b[0]);
+    assert_ne!(a_addr, b_addr);
+    assert!(
+        got_b[1].starts_with("proxy-"),
+        "reached the other run's proxy: {got_b:?}"
+    );
+    assert_eq!(&got_b[2..], ["ok", "403"], "{got_b:?}");
+    assert_eq!(testing::proxy_slots(&cage), (0, 2, 0));
+    a.kill_all().unwrap();
+    b.kill_all().unwrap();
+    assert_eq!(testing::proxy_slots(&cage), (2, 0, 0));
+    let refused = |c: &mut procage::native::Child| -> Vec<String> {
+        c.violations()
+            .iter()
+            .filter(|v| v.denied_by == procage::DeniedBy::Allowlist)
+            .filter_map(|v| v.target.clone())
+            .collect()
+    };
+    let (ra, rb) = (refused(&mut a), refused(&mut b));
+    assert!(
+        ra.iter().all(|t| t.starts_with("other.test")) && ra.len() == 1,
+        "{ra:?}"
+    );
+    assert!(
+        rb.iter().all(|t| t.starts_with("evil.test")) && rb.len() == 1,
+        "{rb:?}"
+    );
+}
+
+/// A connection queued on a free slot is closed unserved when the next run
+/// takes the slot, and is in no record.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_queued_connection_is_closed_unserved() {
+    let port = echo();
+    let cage = Cage::with_options(
+        &policy(),
+        &options(proxy(&["allowed.test", "127.0.0.1"])).with_violations(),
+    )
+    .unwrap();
+    let (mut first, got) = hold(&cage, "env:HTTPS_PROXY");
+    let addr = http_addr(&got[0]);
+    first.kill_all().unwrap();
+    // Queued while the slot is free (only an unsandboxed process can).
+    let mut stray = TcpStream::connect(&addr).unwrap();
+    write!(stray, "CONNECT evil.test:{port} HTTP/1.1\r\n\r\n").unwrap();
+    let (mut next, got) = hold(
+        &cage,
+        &format!("env:HTTPS_PROXY;via-http:allowed.test:{port}"),
+    );
+    assert_eq!(http_addr(&got[0]), addr, "the slot was not reused");
+    assert_eq!(got[1], "ok");
+    // Closed already: macOS may refuse the option on a reset socket.
+    let _ = stray.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut reply = Vec::new();
+    let _ = stray.read_to_end(&mut reply);
+    assert!(
+        reply.is_empty(),
+        "served: {}",
+        String::from_utf8_lossy(&reply)
+    );
+    next.kill_all().unwrap();
+    assert!(
+        next.violations()
+            .iter()
+            .all(|v| v.denied_by != procage::DeniedBy::Allowlist),
+        "the stray connection was recorded"
+    );
+}
+
+/// A detached run's slot is retired: its listener stays bound, unserved,
+/// its port goes to no later run, and the survivor reaches none of the
+/// later runs' listeners.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_detached_survivor_reaches_no_later_listener() {
+    use procage::macos::testing;
+    let port = echo();
+    let cage =
+        Cage::with_options(&policy(), &options(proxy(&["allowed.test", "127.0.0.1"]))).unwrap();
+    let mut cmd = Command::new(exe());
+    cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+        .env(
+            "PROCAGE_CHILD",
+            format!("env:HTTPS_PROXY;stdin-tries:allowed.test:{port}"),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut survivor = cage.spawn(&mut cmd, &Grants::new()).unwrap();
+    let mut to = survivor.stdin.take().unwrap();
+    let mut from = std::io::BufReader::new(survivor.stdout.take().unwrap());
+    let own = loop {
+        let mut line = String::new();
+        assert!(std::io::BufRead::read_line(&mut from, &mut line).unwrap() > 0);
+        if let Some((_, url)) = line.trim().split_once("procage-result: ") {
+            break http_addr(url);
+        }
+    };
+    let mut survivor = survivor.detach();
+    assert_eq!(testing::proxy_slots(&cage), (0, 0, 1));
+    let mut later = Vec::new();
+    for _ in 0..20 {
+        let (got, _) = run(
+            &cage,
+            &format!("env:HTTPS_PROXY;via-http:allowed.test:{port}"),
+        );
+        assert_eq!(got[1], "ok");
+        later.push(http_addr(&got[0]));
+    }
+    assert!(!later.contains(&own), "a retired port was reused");
+    later.dedup();
+    for addr in &later {
+        writeln!(to, "{addr}").unwrap();
+    }
+    drop(to);
+    let mut rest = String::new();
+    from.read_to_string(&mut rest).unwrap();
+    let tried = rest
+        .lines()
+        .find_map(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
+        .unwrap();
+    assert!(
+        tried.split(',').all(|r| r.starts_with("proxy-")),
+        "the survivor reached a later run's proxy: {tried}"
+    );
+    let _ = survivor.kill();
+    let _ = survivor.wait();
+    // Bound and unserved: a connection is queued, never answered.
+    let mut probe = TcpStream::connect(&own).unwrap();
+    write!(probe, "CONNECT allowed.test:{port} HTTP/1.1\r\n\r\n").unwrap();
+    probe
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut byte = [0u8; 1];
+    assert!(probe.read(&mut byte).is_err(), "a retired slot served");
+    assert_eq!(testing::proxy_slots(&cage), (1, 0, 1));
 }

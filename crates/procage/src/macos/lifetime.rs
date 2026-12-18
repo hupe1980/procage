@@ -15,7 +15,7 @@
 //! kill found no process carrying it; until then, and forever after
 //! `detach` or a failed kill, no other run of this process gets it.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io;
 use std::sync::{Mutex, OnceLock};
@@ -41,10 +41,15 @@ pub(crate) fn prefix() -> &'static str {
     })
 }
 
-/// Slots in use or retired.
-fn taken() -> &'static Mutex<BTreeSet<u32>> {
-    static TAKEN: OnceLock<Mutex<BTreeSet<u32>>> = OnceLock::new();
-    TAKEN.get_or_init(Default::default)
+/// Slots in use (`false`) or retired (`true`).
+fn taken() -> std::sync::MutexGuard<'static, BTreeMap<u32, bool>> {
+    static TAKEN: Mutex<BTreeMap<u32, bool>> = Mutex::new(BTreeMap::new());
+    TAKEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether `slot` was retired: no run of this process gets it again.
+pub(crate) fn retired(slot: u32) -> bool {
+    taken().get(&slot).copied().unwrap_or(false)
 }
 
 /// The marker slot of one run. Dropping it retires the slot; only
@@ -54,28 +59,27 @@ pub(crate) struct Run {
     slot: u32,
     marker: CString,
     probe: CString,
+    /// Set by [`Run::free`]; otherwise dropping retires the slot.
+    freed: bool,
 }
 
 impl Run {
     /// The lowest slot no live or retired run holds.
     pub(crate) fn take() -> Run {
-        let mut taken = taken().lock().unwrap_or_else(|e| e.into_inner());
+        let mut taken = taken();
         let slot = (0..=u32::MAX)
-            .find(|s| !taken.contains(s))
+            .find(|s| !taken.contains_key(s))
             .unwrap_or_else(|| unreachable!("fewer than 2^32 runs"));
-        taken.insert(slot);
+        taken.insert(slot, false);
         Run::of(slot)
     }
 
     fn of(slot: u32) -> Run {
-        let name = |suffix: &str| {
-            CString::new(format!("{}{suffix}", prefix()))
-                .unwrap_or_else(|_| unreachable!("hex digits and dots only"))
-        };
         Run {
             slot,
             marker: name(&slot.to_string()),
             probe: name("probe"),
+            freed: false,
         }
     }
 
@@ -96,23 +100,32 @@ impl Run {
         self.slot
     }
 
-    /// Whether this is slot 0, the one a cage compiles when it is prepared.
-    pub(crate) fn is_first(&self) -> bool {
-        self.slot == 0
-    }
-
     /// Makes the slot available again. Only once no process carries it.
-    pub(crate) fn free(self) {
-        taken()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.slot);
+    pub(crate) fn free(mut self) {
+        taken().remove(&self.slot);
+        self.freed = true;
     }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !self.freed
+            && let Some(retired) = taken().get_mut(&self.slot)
+        {
+            *retired = true;
+        }
+    }
+}
+
+/// `<prefix><suffix>`.
+fn name(suffix: &str) -> CString {
+    CString::new(format!("{}{suffix}", prefix()))
+        .unwrap_or_else(|_| unreachable!("hex digits and dots only"))
 }
 
 /// The parameters of slot 0, compiled when a cage is prepared.
 pub(crate) fn first_params() -> [(String, String); 2] {
-    params(&Run::of(0).marker)
+    params(&name("0"))
 }
 
 fn params(marker: &CString) -> [(String, String); 2] {
@@ -131,7 +144,7 @@ pub(crate) fn probe(lib: &sys::Libsandbox) -> Result<(), SpawnError> {
     static RESULT: OnceLock<Result<(), String>> = OnceLock::new();
     RESULT
         .get_or_init(|| {
-            let probe = Run::of(0).probe;
+            let probe = name("probe");
             let pid = std::process::id().cast_signed();
             match lib.allows_lookup(pid, &probe) {
                 Ok(true) => Ok(()),
@@ -224,7 +237,9 @@ mod tests {
         let c = Run::take();
         assert_eq!(c.slot, a_slot);
         // Dropping retires.
+        assert!(!retired(b_slot));
         drop(b);
+        assert!(retired(b_slot));
         let d = Run::take();
         assert_ne!(d.slot, b_slot);
         c.free();
@@ -233,7 +248,9 @@ mod tests {
 
     #[test]
     fn names_are_plain() {
-        let run = Run::of(7);
+        let mut run = Run::of(7);
+        // Names only: slot 7 is not taken here.
+        run.freed = true;
         for name in [&run.marker, &run.probe] {
             let s = name.to_str().unwrap();
             assert!(s.starts_with(prefix()), "{s}");

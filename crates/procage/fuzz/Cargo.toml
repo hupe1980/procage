@@ -1,0 +1,25 @@
+[package]
+name = "procage-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: it needs nightly and libFuzzer, which the stable gates
+# of the main workspace do not.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+procage = { path = ".." }
+
+[[bin]]
+name = "bulk"
+path = "fuzz_targets/bulk.rs"
+test = false
+doc = false
+bench = false

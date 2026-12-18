@@ -5,6 +5,7 @@ use std::io;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
+use super::Lease;
 use super::lifetime::{self, Run};
 use super::sys;
 use super::violations::{self, Sink};
@@ -39,8 +40,14 @@ pub struct Child {
     pid: u32,
     dropped_env: Vec<String>,
     tmpdir: Option<PathBuf>,
-    run: Option<Run>,
+    /// The run's slots (run marker, proxy), until the run ended.
+    lease: Option<Lease>,
     reporting: Reporting,
+    /// A fence of the run's record failed: its marker slot is retired.
+    undelivered: bool,
+    /// The run's proxy did not stop in time: its listener slot is retired.
+    #[cfg(feature = "proxy")]
+    proxy_late: bool,
     /// The record as it was when the run ended.
     ended: Option<Violations>,
     /// What the run's receipt is made of.
@@ -61,7 +68,7 @@ impl Child {
         inner: Proc,
         dropped_env: Vec<String>,
         tmpdir: Option<PathBuf>,
-        run: Option<Run>,
+        lease: Lease,
         reporting: Reporting,
         receipt: crate::receipt::RunFacts,
         audit: crate::audit::RunAudit,
@@ -71,8 +78,11 @@ impl Child {
             inner: Some(inner),
             dropped_env,
             tmpdir,
-            run,
+            lease: Some(lease),
             reporting,
+            undelivered: false,
+            #[cfg(feature = "proxy")]
+            proxy_late: false,
             ended: None,
             receipt,
             killed: false,
@@ -178,22 +188,27 @@ impl Child {
     /// The second half, once the child is reaped (`waited`): the marker
     /// search and the record.
     pub(crate) fn end(&mut self, waited: io::Result<()>) -> io::Result<()> {
-        // The run's connections close with it, before its record does.
+        // The run's connections close with it, before its record does; its
+        // listeners serve another run only once every accept loop stopped.
         #[cfg(feature = "proxy")]
-        drop(self.proxy.take());
-        let ended = match &self.run {
+        if let Some(proxy) = self.proxy.take() {
+            self.proxy_late |= !proxy.close();
+        }
+        #[cfg(feature = "proxy")]
+        let proxy_clean = !self.proxy_late;
+        #[cfg(not(feature = "proxy"))]
+        let proxy_clean = true;
+        let ended = match self.run() {
             Some(run) if self.reporting.forking => lifetime::end(run),
             _ => Ok(()),
         };
         // Every denial of the run must have arrived before its marker can tag
         // another run's; without a fence the slot is retired instead.
-        let delivered = self.finish_record();
+        self.undelivered |= !self.finish_record();
         ended?;
-        // No process carries the marker any more: another run may have it.
-        if let Some(run) = self.run.take()
-            && delivered
-        {
-            run.free();
+        // No process of the run is left: another run may have its slots.
+        if let Some(lease) = self.lease.take() {
+            lease.end(!self.undelivered, proxy_clean);
         }
         waited
     }
@@ -211,7 +226,7 @@ impl Child {
         if delivered {
             violations::lock(record).finish();
         }
-        if let Some(run) = &self.run {
+        if let Some(run) = self.run() {
             violations::unregister(run.marker());
         }
         violations::lock(record).close();
@@ -282,18 +297,19 @@ impl Child {
 
     pub(crate) fn release(mut self) -> Proc {
         self.tmpdir = None;
-        if let (Some(_), Some(run)) = (&self.reporting.record, &self.run) {
+        if let (Some(_), Some(run)) = (&self.reporting.record, self.run()) {
             violations::unregister(run.marker());
         }
         self.reporting.record = None;
-        self.run = None;
+        // Retires the run's slots: a process of the run may live on.
+        self.lease = None;
         self.inner
             .take()
             .unwrap_or_else(|| unreachable!("present until drop or detach"))
     }
 
     pub(super) fn run(&self) -> Option<&Run> {
-        self.run.as_ref()
+        self.lease.as_ref().and_then(Lease::run)
     }
 
     /// Environment names the passthrough denylist dropped for this spawn.

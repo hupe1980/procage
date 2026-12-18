@@ -333,6 +333,14 @@ fn the_probe_reports_the_expected_tier() {
         assert_eq!(measured, expected, "TIER MISMATCH");
     }
     assert_eq!(p.tier == Some(Tier::T1), p.userns_errno.is_none());
+    println!("process file descriptors: {:?}", p.pidfd_errno);
+    // Both container lanes allow them (Docker's default profile does); a
+    // lane whose profile refuses them names the errno it expects.
+    if let Ok(errno) = std::env::var("PROCAGE_EXPECT_PIDFD_ERRNO") {
+        assert_eq!(p.pidfd_errno, Some(errno.parse().unwrap()));
+    } else if std::env::var("PROCAGE_EXPECT_TIER").is_ok() {
+        assert_eq!(p.pidfd_errno, None, "run ending falls back to pids");
+    }
 }
 
 #[test]
@@ -2293,4 +2301,104 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
         .unwrap();
     child.wait().unwrap();
     assert_eq!(out, "replaced-refused\n");
+}
+
+// ---- Ending runs: only the run's processes, without polling ----
+
+/// Ending runs whose descendants come and go never signals another
+/// process: sentinels (same user, started while runs end) all survive the
+/// runs and die only of the test's own `SIGTERM`. `PROCAGE_STRESS` sets the
+/// number of runs per tier (default 300).
+#[test]
+fn ending_runs_signals_no_stranger() {
+    use std::os::unix::process::ExitStatusExt;
+    let runs: usize = std::env::var("PROCAGE_STRESS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    for tier in tiers() {
+        let mut p = base();
+        p.process.fork = true;
+        let cage = Cage::with_options(&p, &options(tier)).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Sentinels take whatever pids the runs' descendants give back.
+        let churn = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut sentinels = Vec::new();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = Command::new("/bin/true").status();
+                    if sentinels.len() < 200 {
+                        sentinels.push(
+                            // Longer than any run count takes: a sentinel
+                            // must not end on its own.
+                            Command::new("/bin/sleep")
+                                .arg("3600")
+                                .stdin(Stdio::null())
+                                .spawn()
+                                .unwrap(),
+                        );
+                    }
+                }
+                sentinels
+            })
+        };
+        for _ in 0..runs {
+            let mut sh = Command::new("/bin/sh");
+            sh.args([
+                "-c",
+                "for i in 1 2 3 4 5 6; do /bin/sh -c 'exit 0' & done; /bin/sleep 30 & wait",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+            let mut child = cage.spawn(&mut sh, &Grants::new()).unwrap();
+            child.kill_all().unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let sentinels = churn.join().unwrap();
+        assert!(!sentinels.is_empty());
+        for mut s in sentinels {
+            let pid = s.id();
+            Command::new("/bin/sh")
+                .args(["-c", &format!("kill -TERM {pid}")])
+                .status()
+                .unwrap();
+            let status = s.wait().unwrap();
+            assert_eq!(
+                status.signal(),
+                Some(15),
+                "{tier}: sentinel {pid} ended with {status:?}"
+            );
+        }
+    }
+}
+
+/// Eight threads end 1,000 reporting runs: every `kill_all` returns, and
+/// every record is complete.
+#[test]
+fn reporting_runs_end_from_many_threads() {
+    for tier in tiers() {
+        let cage = std::sync::Arc::new(reporting(base(), tier));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let cage = cage.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..125 {
+                        let mut t = Command::new("/bin/true");
+                        t.stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null());
+                        let mut child = cage.spawn(&mut t, &Grants::new()).unwrap();
+                        child.wait().unwrap();
+                        child.kill_all().unwrap();
+                        assert!(child.violations().complete(), "{tier}");
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+    }
 }

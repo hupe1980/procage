@@ -59,11 +59,13 @@ An empty list, `*` and a wildcard over one label (`*.com`) are refused when the 
 
 | System | Boundary |
 |---|---|
-| macOS | The profile allows outbound connections to the run's proxy ports only: fresh loopback ports per run, passed as profile parameters. Every other address, UDP and DNS included, is denied. |
+| macOS | The profile allows outbound connections to the run's proxy ports only: loopback ports of the run's own, passed as profile parameters. Every other address, UDP and DNS included, is denied. |
 | Linux T1 | The child runs in a network namespace of its own. Before it is restricted it brings up the namespace's loopback, listens there on the policy's ports, and hands the listeners to the parent, which serves them. They are the only endpoints the child can reach; Landlock allows connecting to those ports only (ABI 4+), and seccomp allows only IP sockets (and Unix sockets if `ipc.unix_sockets` names paths). |
 | Linux T2 | No network namespace, and port rules alone are no boundary (TCP Fast Open, MPTCP): `Network::Proxy` is a capability gap. |
 
-A run cannot reach another run's proxy: on macOS its profile names only its own ports, on Linux the other run's listeners are in another namespace. The escape suites check every direct route on each proxy tier (R-36) and the parser's one reading of a host (R-35); the proxy crate's table-driven suite and a fuzz target back the parser.
+A run cannot reach another run's proxy: on macOS its profile names only its own ports, on Linux the other run's listeners are in another namespace.
+
+On macOS the listeners belong to the cage, one set per run running at once, and each set's profile is compiled once: sequential runs reuse the first set, so a proxied spawn costs what any cached spawn costs (no compile). A run holds its set until no process of the run is left; connections still queued then are closed unserved. The set of a detached run (or of a run whose end failed) stays bound, and unserved, until your process exits, so no later run gets its ports: one descriptor per protocol per such run. The proxy waits for connections in `accept`, without polling: an idle run costs no wake-ups, and a connection is served as soon as it arrives. The escape suites check every direct route on each proxy tier (R-36) and the parser's one reading of a host (R-35); the proxy crate's table-driven suite and a fuzz target back the parser.
 
 ## Without procage
 
@@ -75,7 +77,8 @@ use procage::proxy::{Allowlist, Protocol, Proxy};
 
 let proxy = Proxy::new(Allowlist::new(["crates.io"])?);
 let run = proxy.serve(vec![(Protocol::Http, TcpListener::bind("127.0.0.1:0")?)], |r| eprintln!("{r}"))?;
-// … dropping `run` closes the listener and every connection.
+// … dropping `run` (or `run.close()`, which says whether its accept loops
+// ended within a second) stops serving and closes every connection.
 ```
 
 Without `with_proxy`, `Network::Proxy` on macOS keeps its plain meaning: outbound connections to your own proxy at the policy's ports.

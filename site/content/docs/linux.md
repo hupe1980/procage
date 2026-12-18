@@ -16,7 +16,7 @@ Linux has no single sandbox call. procage combines kernel features into a **tier
 | **T2** | Landlock and seccomp only | Landlock ABI 1+ | A Docker container with default settings; hosts that restrict user namespaces (for example Ubuntu's AppArmor restriction) |
 | none | | | Preparing a cage fails with `Unsupported`; procage never runs a child unsandboxed |
 
-`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport Landlock) and whether a user namespace with mounts works, tried in a throwaway child with the same calls the T1 child makes. `Cage::with_options` picks the strongest tier unless `CageOptions::with_tier` asks for one; asking for T1 where it is unavailable is `Unsupported`.
+`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport Landlock) and whether a user namespace with mounts works, tried in a throwaway child with the same calls the T1 child makes. `Cage::with_options` picks the strongest tier unless `CageOptions::with_tier` asks for one; asking for T1 where it is unavailable is `Unsupported`. Ending a run signals the child, its descendants and its session through process file descriptors, each checked against the start time listed in `/proc`, so a pid reused meanwhile by another process is never signalled; where the seccomp profile refuses them, `probe().pidfd_errno` says so and processes are signalled by pid.
 
 ## Spawning
 

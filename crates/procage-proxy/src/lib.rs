@@ -42,8 +42,8 @@ use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub use addr::is_public;
 pub use allow::{Allowlist, AllowlistError};
@@ -184,8 +184,12 @@ impl Proxy {
         &self.allow
     }
 
-    /// Serves `listeners` until the returned [`Run`] is dropped, calling
-    /// `on_refusal` for each refused request.
+    /// Serves `listeners` until the returned [`Run`] is dropped or closed,
+    /// calling `on_refusal` for each refused request.
+    ///
+    /// Each listener gets a thread that blocks in `accept` (the listeners
+    /// are set to blocking mode): an idle run never wakes, and a connection
+    /// is taken as soon as it arrives.
     pub fn serve(
         &self,
         listeners: Vec<(Protocol, TcpListener)>,
@@ -198,17 +202,36 @@ impl Proxy {
             active: AtomicUsize::new(0),
             next: AtomicU64::new(0),
             conns: Mutex::new(HashMap::new()),
+            loops: Mutex::new(0),
+            wakes: AtomicUsize::new(0),
+            changed: Condvar::new(),
         });
-        let mut addrs = Vec::new();
+        let mut run = Run {
+            shared,
+            addrs: Vec::new(),
+            wakes: Vec::new(),
+        };
         for (protocol, listener) in listeners {
-            listener.set_nonblocking(true)?;
-            addrs.push((protocol, listener.local_addr()?));
-            let shared = shared.clone();
-            std::thread::Builder::new()
+            listener.set_nonblocking(false)?;
+            let addr = listener.local_addr()?;
+            let wake = listener.try_clone()?;
+            *run.shared.loops() += 1;
+            let shared = run.shared.clone();
+            let spawned = std::thread::Builder::new()
                 .name(format!("procage-proxy-{protocol}"))
-                .spawn(move || accept(&shared, &listener, protocol))?;
+                .spawn(move || {
+                    accept(&shared, &listener, protocol);
+                    *shared.loops() -= 1;
+                    shared.changed.notify_all();
+                });
+            if let Err(e) = spawned {
+                *run.shared.loops() -= 1;
+                return Err(e);
+            }
+            run.addrs.push((protocol, addr));
+            run.wakes.push(wake);
         }
-        Ok(Run { shared, addrs })
+        Ok(run)
     }
 
     /// Decides `host:port` and connects: the name check before any query,
@@ -241,13 +264,19 @@ impl Proxy {
     }
 }
 
-/// A proxy serving one run's listeners. Dropping it closes the listeners
-/// and shuts down every connection of the run.
+/// A proxy serving one run's listeners. Dropping or [closing](Run::close)
+/// it stops the accept loops, which close their listeners, and shuts down
+/// every connection of the run.
 #[derive(Debug)]
 pub struct Run {
     shared: Arc<Shared>,
     addrs: Vec<(Protocol, SocketAddr)>,
+    /// A copy of each listener, to wake its loop.
+    wakes: Vec<TcpListener>,
 }
+
+/// How long stopping waits for the accept loops.
+const STOP_DEADLINE: Duration = Duration::from_secs(1);
 
 impl Run {
     /// The listeners' addresses.
@@ -267,17 +296,78 @@ impl Run {
     pub fn connections(&self) -> usize {
         self.shared.active.load(Ordering::Acquire)
     }
+
+    /// Stops serving: shuts down every connection of the run, wakes the
+    /// accept loops and waits until they have ended, at most a second.
+    /// `true` when every loop ended. A loop that has not ended yet never
+    /// serves again: after each `accept` it sees the stop and closes the
+    /// connection unserved. Dropping a `Run` does the same.
+    pub fn close(mut self) -> bool {
+        self.stop()
+    }
+
+    fn stop(&mut self) -> bool {
+        {
+            let mut conns = self.shared.lock();
+            self.shared.stop.store(true, Ordering::Release);
+            for stream in conns.values().flatten() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            conns.clear();
+        }
+        // Wakes a loop parked on the stop (resource exhaustion).
+        self.shared.changed.notify_all();
+        for listener in self.wakes.drain(..) {
+            wake(listener);
+        }
+        let deadline = Instant::now() + STOP_DEADLINE;
+        let mut loops = self.shared.loops();
+        while *loops > 0 {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            loops = self
+                .shared
+                .changed
+                .wait_timeout(loops, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
+    }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
-        let mut conns = self.shared.lock();
-        self.shared.stop.store(true, Ordering::Release);
-        for stream in conns.values().flatten() {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-        conns.clear();
+        self.stop();
     }
+}
+
+/// Makes a loop blocked in `accept` on `listener` return. On Linux,
+/// shutting a listening socket down does that (`accept` fails with
+/// `EINVAL`), wherever the listener lives (procage's are in the child's
+/// network namespace, out of the caller's reach by address).
+#[cfg(target_os = "linux")]
+fn wake(listener: TcpListener) {
+    let socket = TcpStream::from(std::os::fd::OwnedFd::from(listener));
+    let _ = socket.shutdown(Shutdown::Both);
+}
+
+/// Makes a loop blocked in `accept` on `listener` return: elsewhere a
+/// shutdown does not wake `accept`, so it gets a connection of its own,
+/// which it closes unserved.
+#[cfg(not(target_os = "linux"))]
+fn wake(listener: TcpListener) {
+    let Ok(mut addr) = listener.local_addr() else {
+        return;
+    };
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr {
+            SocketAddr::V4(_) => IpAddr::from([127, 0, 0, 1]),
+            SocketAddr::V6(_) => IpAddr::from(std::net::Ipv6Addr::LOCALHOST),
+        });
+    }
+    let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(100));
 }
 
 struct Shared {
@@ -288,6 +378,12 @@ struct Shared {
     next: AtomicU64,
     /// Clones of each connection's sockets, to shut them down at the end.
     conns: Mutex<HashMap<u64, Vec<TcpStream>>>,
+    /// Accept loops still running.
+    loops: Mutex<usize>,
+    /// Returns from `accept`, all loops together.
+    wakes: AtomicUsize,
+    /// Signalled when a loop ends and when the run stops.
+    changed: Condvar,
 }
 
 impl fmt::Debug for Shared {
@@ -301,6 +397,22 @@ impl fmt::Debug for Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Vec<TcpStream>>> {
         self.conns.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loops(&self) -> MutexGuard<'_, usize> {
+        self.loops.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    /// Waits up to `timeout` unless the run stops meanwhile.
+    fn pause(&self, timeout: Duration) {
+        let loops = self.loops();
+        if !self.stopped() {
+            let _ = self.changed.wait_timeout(loops, timeout);
+        }
     }
 
     /// Keeps a clone of `stream` for the end of the run; `false` (and the
@@ -322,18 +434,28 @@ impl Shared {
     }
 }
 
+/// Accepts until the run stops. It blocks in `accept`; a connection taken
+/// after the stop is closed unserved.
 fn accept(shared: &Arc<Shared>, listener: &TcpListener, protocol: Protocol) {
-    while !shared.stop.load(Ordering::Acquire) {
-        let stream = match listener.accept() {
+    loop {
+        let accepted = listener.accept();
+        shared.wakes.fetch_add(1, Ordering::Relaxed);
+        if shared.stopped() {
+            return;
+        }
+        let stream = match accepted {
             Ok((stream, _)) => stream,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            Err(_) => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
+            Err(e) => match e.kind() {
+                io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted => continue,
+                // Out of descriptors or buffers: the connection is still
+                // queued, so accepting again at once would spin. Waits a
+                // little, or until the run stops.
+                _ if matches!(e.raw_os_error(), Some(EMFILE | ENFILE | ENOBUFS | ENOMEM)) => {
+                    shared.pause(Duration::from_millis(50));
+                    continue;
+                }
+                _ => return,
+            },
         };
         let limit = shared.proxy.limits.connections;
         if shared.active.fetch_add(1, Ordering::AcqRel) >= limit {
@@ -404,8 +526,86 @@ fn relay(client: TcpStream, upstream: TcpStream) {
     let _ = up.join();
 }
 
+// The resource-exhaustion errors of `accept` (no libc dependency here):
+// the same numbers on Linux and the BSDs, except `ENOBUFS`.
+const ENOMEM: i32 = 12;
+const ENFILE: i32 = 23;
+const EMFILE: i32 = 24;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const ENOBUFS: i32 = 105;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+const ENOBUFS: i32 = 55;
+
 /// `bytes` as a host for a refusal: escaped and at most 255 characters.
 pub(crate) fn shown(bytes: &[u8]) -> String {
     let text: String = String::from_utf8_lossy(bytes).escape_debug().collect();
     text.chars().take(255).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn serve() -> Run {
+        let allow = Allowlist::new(["example.invalid"]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Proxy::new(allow)
+            .serve(vec![(Protocol::Http, listener)], |_| {})
+            .unwrap()
+    }
+
+    #[test]
+    fn an_idle_run_does_not_wake_and_stops_at_once() {
+        let run = serve();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(run.shared.wakes.load(Ordering::Relaxed), 0);
+        let shared = run.shared.clone();
+        let start = Instant::now();
+        assert!(run.close());
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert_eq!(*shared.loops(), 0);
+    }
+
+    #[test]
+    fn a_connection_is_served_without_delay() {
+        let run = serve();
+        let addr = run.addr(Protocol::Http).unwrap();
+        let mut times = Vec::new();
+        for _ in 0..20 {
+            let start = Instant::now();
+            let mut client = TcpStream::connect(addr).unwrap();
+            client
+                .write_all(b"CONNECT nowhere.invalid:443 HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let mut reply = [0u8; 12];
+            client.read_exact(&mut reply).unwrap();
+            times.push(start.elapsed());
+            assert!(reply.starts_with(b"HTTP/1.1 403"), "{reply:?}");
+        }
+        times.sort();
+        // The old loop slept 10 ms between polls.
+        assert!(times[10] < Duration::from_millis(5), "{times:?}");
+        assert!(run.close());
+    }
+
+    #[test]
+    fn a_connection_after_the_stop_is_not_served() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let keep = listener.try_clone().unwrap();
+        let allow = Allowlist::new(["example.invalid"]).unwrap();
+        let run = Proxy::new(allow)
+            .serve(vec![(Protocol::Http, listener)], |_| {})
+            .unwrap();
+        assert!(run.close());
+        // The listener lives on in `keep`; nobody serves it.
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut byte = [0u8; 1];
+        assert!(client.read(&mut byte).is_err());
+        drop(keep);
+    }
 }

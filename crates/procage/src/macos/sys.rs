@@ -13,6 +13,7 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::OnceLock;
 
 /// `sandbox_profile_t` as returned by `sandbox_compile_string`.
@@ -470,7 +471,7 @@ pub(crate) fn signal_ignored(sig: c_int) -> bool {
 /// parent.
 pub(crate) struct ChildPlan {
     pub(crate) ops: ChildOps,
-    pub(crate) bytecode: std::sync::Arc<[u8]>,
+    pub(crate) bytecode: std::sync::Arc<super::profiles::Bytecode>,
     pub(crate) tokens: Vec<CString>,
     pub(crate) limits: Vec<(c_int, u64, u64)>,
     pub(crate) session: Session,
@@ -679,6 +680,122 @@ pub(crate) fn case_sensitive(path: &CStr) -> Option<bool> {
 pub(crate) fn uid() -> u32 {
     // SAFETY: getuid is a system call without arguments.
     unsafe { libc::getuid() }
+}
+
+/// Opens the directory `path` for a bulk read: `O_NOFOLLOW`, so a
+/// directory replaced by a symbolic link since it was listed is not
+/// followed. Its device comes with it.
+pub(crate) fn open_dir(path: &CStr) -> std::io::Result<(OwnedFd, u64)> {
+    // SAFETY: `path` is a NUL-terminated string alive for the call.
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just returned by `open` and is owned by nobody else.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: an all-zero `stat` is valid; `st` is a valid out-pointer.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is open; `st` is a valid out-pointer.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &raw mut st) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    #[allow(clippy::cast_sign_loss)]
+    let dev = st.st_dev as u64;
+    Ok((fd, dev))
+}
+
+/// One batch of `dir`'s entries into `buf` (`getattrlistbulk`, with the
+/// attributes [`crate::audit::bulk`] reads, invalid ones packed): the
+/// number of records, 0 at the end.
+pub(crate) fn read_bulk(dir: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
+    use crate::audit::bulk::{COMMON, FILE};
+    let mut list = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: COMMON,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: FILE,
+        forkattr: 0,
+    };
+    loop {
+        // SAFETY: `list` and `buf` are valid for the call, `buf.len()` is
+        // its size; the kernel writes at most that many bytes.
+        let n = unsafe {
+            libc::getattrlistbulk(
+                dir.as_raw_fd(),
+                (&raw mut list).cast(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                u64::from(libc::FSOPT_PACK_INVAL_ATTRS),
+            )
+        };
+        if n >= 0 {
+            return Ok(usize::try_from(n).unwrap_or(0));
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+/// The resident memory of the calling process in bytes and its thread
+/// count (zeros when unknown).
+pub(crate) fn task_info() -> (u64, usize) {
+    // SAFETY: an all-zero `proc_taskinfo` is valid.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).unwrap_or(0);
+    // SAFETY: `info` is a writable buffer of `size` bytes for the call.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if n == size {
+        let threads = usize::try_from(info.pti_threadnum).unwrap_or(0);
+        (info.pti_resident_size, threads)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Waits until the child `pid` has exited, without reaping it
+/// (`waitid` with `WNOWAIT`): whoever owns its status collects it after.
+#[cfg(feature = "tokio")]
+pub(crate) fn wait_exit(pid: libc::pid_t) -> std::io::Result<()> {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+    };
+    loop {
+        // SAFETY: an all-zero `siginfo_t` is valid.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid out-pointer for the call.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                id,
+                &raw mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
 }
 
 /// Sends SIGKILL to `pid`.

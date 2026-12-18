@@ -150,22 +150,43 @@ threatspec:
   - entity: Slot profile table
     reason: modelled as component.slot-table (per-cage, in-memory)
   extends: null
-  generated: '2026-12-18T18:13:23Z'
+  generated: '2026-12-18T18:30:48Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Child call sequence (principle IV): 246b1ccc0438cdba
+      Constitution Check: 204def9cd07a3261
+      Decisions (implementation): ad200c1345236933
+      Design: e3b0c44298fc1c14
+      Design › 1. Compiled profiles (macOS) — `macos/profiles.rs` (new): eb95419e4e819370
+      Design › 2. Run-marker slots — `macos/lifetime.rs`: 8e0d40dbd1244ded
+      Design › 3. Proxy listener pool (macOS) — `proxied.rs`: 9612ec0b43908a22
+      Design › 4. Blocking accept — `procage-proxy/src/lib.rs`: 1d81e4c692dcc4d4
+      Design › 5. Linux waits — `linux/supervisor.rs`, `linux/child.rs`, `unix.rs`: e5361ca69f963e4e
+      Design › 6. Linux run ending — `linux/child.rs`, `linux/sys.rs`, `linux/probe.rs`: 90136446eb0a5b7b
+      Design › 7. Bulk link check (macOS) — `audit.rs`, `macos/sys.rs`, `audit/bulk.rs` (new, safe): d3b5213c9fb522c4
+      Design › 8. Benchmarks, soak, docs: bfdeda5e034b03a6
+      'Implementation Plan: A fast and bounded spawn path': a6c993f6abc30cb7
+      Project Structure: e3b0c44298fc1c14
+      Project Structure › Documentation (this feature): 2965a2a0e9a2a408
+      Project Structure › Source Code: 098e535ffbe4ce55
+      Summary: 25840e6b2a337b85
+      Technical Context: 27740585beb9c5cf
+    sha256: a591208d71ee82b319409a87e8825e2fd1bfe0264865f2ee40fa705329ce41c0
   - path: spec.md
     sections:
       Assumptions: 6ca1cd6a45344ba4
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: 015363e8f84586fa
       Context: fca2a2d4805fa9cb
-      'Feature Specification: A fast and bounded spawn path': f254030dfec7a063
+      'Feature Specification: A fast and bounded spawn path': af59c94c95689985
       Out of Scope: 20784040defe8555
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 8893d3ffe3e66e2e
+      Requirements › Functional Requirements: 64bbf580ce2a998f
       Requirements › Key Entities: 3a2e06c8a3d7a209
       Success Criteria: e3b0c44298fc1c14
       Success Criteria › Measurable Outcomes: cc726138fb3adfae
@@ -176,7 +197,7 @@ threatspec:
       'User Scenarios & Testing › User Story 3 - Ending a Linux run never signals a stranger (Priority: P1)': e61f6ac1bef36111
       'User Scenarios & Testing › User Story 4 - No polling on the spawn and end paths (Priority: P2)': 51acada685a25cec
       'User Scenarios & Testing › User Story 5 - A cheaper macOS link check that misses nothing (Priority: P2)': b0d2cedddbc6f2db
-    sha256: 230e915edf07457e0c8b4b3b0c1e0c1c179c6235ba09b11589132888c0e6088d
+    sha256: 76e104ce3fdc5eaedd9f1531134ef476655f4c1f19172ce8e7ab2772dc626419
   surfaces:
   - authorization
   - external-input
@@ -338,7 +359,7 @@ threats:
     source: spec.md#Context
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.harness
     elements:
     - component.compile-cache
@@ -360,7 +381,7 @@ threats:
     source: spec.md#FR-001
     assets:
     - asset.cage-boundary
-    status: open
+    status: mitigated
     actor: actor.harness
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -384,7 +405,7 @@ threats:
     source: spec.md#FR-009
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.link-check
@@ -408,7 +429,7 @@ threats:
     source: spec.md#FR-009
     assets:
     - asset.cage-boundary
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -431,7 +452,7 @@ threats:
     source: spec.md#FR-007
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.harness
     elements:
     - component.run-end
@@ -454,7 +475,7 @@ threats:
     source: spec.md#Context
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.run-end
@@ -476,7 +497,7 @@ threats:
     source: spec.md#FR-008
     assets:
     - asset.host
-    status: open
+    status: mitigated
     actor: actor.harness
     elements:
     - component.run-end
@@ -497,7 +518,7 @@ threats:
     source: spec.md#FR-005
     assets:
     - asset.violation-record
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.proxy-pool
@@ -521,7 +542,7 @@ threats:
     assets:
     - asset.run-separation
     - asset.violation-record
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
@@ -530,6 +551,27 @@ threats:
     profile: stride
     severity: high
     technique: broken-access-control
+- id: threat.retired-listeners-exhaust
+  name: A host that detaches many proxied runs keeps each retired slot's listeners bound until it exits, so its
+    descriptors or accept threads grow with every detach
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-772
+  risk:
+    impact: 40
+    likelihood: 30
+  attributes:
+    source: plan.md#3-proxy-listener-pool-macos
+    assets:
+    - asset.host
+    status: mitigated
+    actor: actor.harness
+    elements:
+    - component.proxy-pool
+    profile: stride
+    severity: low
+    technique: resource-exhaustion
 - id: threat.retired-slot-reused
   name: A slot retired after detach or a failed kill is handed to a later run (its marker or its listener), so a
     surviving process of the old run is found as, or reaches the proxy of, the new run
@@ -544,7 +586,7 @@ threats:
     source: spec.md#FR-004
     assets:
     - asset.run-separation
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
     - component.slot-table
@@ -560,14 +602,29 @@ mitigations:
   attributes:
     threats:
     - threat.cache-unbounded
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
     touchpoints:
-    - component.compile-cache
-    - component.slot-table
-    - component.proxy-pool
+    - crates/procage/src/macos/profiles.rs
+    - crates/procage/src/macos/mod.rs
+    - crates/procage/src/macos/lifetime.rs
+    - crates/procage/src/proxied.rs
+- id: mitigation.bounded-retirement
+  name: A retired slot keeps exactly one listener per protocol and no thread; only detach, a failed kill, a record
+    without its fence or accept loops that did not stop retire a slot; the cost is documented
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.retired-listeners-exhaust
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-009
+    touchpoints:
+    - crates/procage/src/proxied.rs
+    - crates/procage/src/macos/child.rs
 - id: mitigation.bounded-waits
   name: Every event-driven wait keeps a deadline (today's 1 s and 2 s for the supervisor) and the shutdown wake
     is sent after the stop flag is set; tests end runs from a multithreaded parent
@@ -575,13 +632,15 @@ mitigations:
   attributes:
     threats:
     - threat.lost-wakeup
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-006
     touchpoints:
-    - component.run-end
-    - component.proxy-pool
+    - crates/procage-proxy/src/lib.rs
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage/src/linux/child.rs
+    - crates/procage/src/unix.rs
 - id: mitigation.digest-and-slot-keys
   name: The process-wide cache is keyed by SHA-256 over length-prefixed profile text and every parameter; slot tables
     are indexed by the exact (run-marker slot, proxy slot) and filled only from a compile with that slot's parameters
@@ -589,13 +648,13 @@ mitigations:
   attributes:
     threats:
     - threat.cache-wrong-profile
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
     touchpoints:
-    - component.compile-cache
-    - component.slot-table
+    - crates/procage/src/macos/profiles.rs
+    - crates/procage/src/macos/mod.rs
 - id: mitigation.pidfd-confirmed
   name: Signals on Linux go through a process file descriptor whose start time was confirmed against the listing
     after opening; a mismatch is left alone; the direct child's descriptor is opened at spawn
@@ -603,24 +662,25 @@ mitigations:
   attributes:
     threats:
     - threat.pid-reuse-signal
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-005
     touchpoints:
-    - component.run-end
+    - crates/procage/src/linux/child.rs
+    - crates/procage/src/linux/sys.rs
 - id: mitigation.probe-reports-path
   name: The Linux probe records whether process file descriptors are usable and reports the run-ending path in use
   riskReduction: 70
   attributes:
     threats:
     - threat.pidfd-fallback-silent
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-008
     touchpoints:
-    - component.run-end
+    - crates/procage/src/linux/probe.rs
 - id: mitigation.slot-lifecycle
   name: A slot is held until no process of the run is left; a freed slot's queued connections are closed unserved
     before reuse; a retired slot is never reused and its listeners stay bound and unserved until the process exits
@@ -630,14 +690,16 @@ mitigations:
     - threat.retired-slot-reused
     - threat.proxy-slot-crosses-runs
     - threat.proxy-attribution-lost
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-003
     - SR-004
     touchpoints:
-    - component.proxy-pool
-    - component.slot-table
+    - crates/procage/src/proxied.rs
+    - crates/procage/src/macos/child.rs
+    - crates/procage/src/macos/lifetime.rs
+    - crates/procage-proxy/src/lib.rs
 - id: mitigation.walk-equivalence
   name: The bulk walk is a full walk before every spawn with no cache between spawns; its results are checked against
     the per-file walk on a generated corpus; any short or failed bulk read makes the result incomplete; the record
@@ -647,12 +709,14 @@ mitigations:
     threats:
     - threat.link-check-misses
     - threat.hostile-tree-walk
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-007
     touchpoints:
-    - component.link-check
+    - crates/procage/src/audit.rs
+    - crates/procage/src/audit/bulk.rs
+    - crates/procage/src/macos/sys.rs
 requirements:
 - id: SR-001
   statement: A spawn MUST be caged by the profile compiled for exactly its policy, run-marker slot and proxy slot;
@@ -775,5 +839,140 @@ requirements:
     then: the probe reports the fallback and no process of the run is left
     when: probe() is read and a run with descendants ends
   tasks: []
-verification: []
+- id: SR-009
+  statement: A retired proxy slot MUST keep only its listeners (one per protocol) and no accept thread, and a slot
+    MUST be retired only after detach, a failed kill, an undelivered record or accept loops that did not stop in
+    time
+  priority: P3
+  mitigations:
+  - mitigation.bounded-retirement
+  acceptance:
+  - given: a proxied cage on macOS and a run that is detached
+    then: the process holds one more listener per protocol of the policy, no more proxy threads than before the
+      run, and the slot's compiled profile is freed
+    when: its slot is retired
+  - given: a run that ended cleanly
+    then: the slot is free and the next run reuses its ports
+    when: its slot is released
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: crates/procage/tests/proxy.rs::concurrent_runs_reach_only_their_own_slot
+  result: pass
+  verdict: verified
+  justification: Two concurrent runs of one cage get profiles that differ only in a proxy parameter; each caged
+    child reaches its own proxy and the kernel refuses the other's port. The digest's boundary shift (name ab value
+    c vs a bc) is covered by profiles.rs tests::shifted_boundaries_give_different_keys, and concurrent forking runs
+    finding only their own marker by escape_macos.rs r23_concurrent_runs_are_separate and spawn_macos.rs the_run_marker_matches_only_its_run
+    (2 runs, not 4).
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: daeb192bbe3e00fd0f719ae1500e5e826bedb31c7c338e955503e67ae2ac5b07
+  worktree: clean
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: crates/procage/tests/soak.rs::a_long_running_host_stays_bounded
+  result: pass
+  verdict: verified
+  justification: 40 distinct policies leave at most 32 cached (10,000 inserts in profiles.rs tests::the_cache_keeps_the_most_recent);
+    a cage with 8 concurrent runs, one detached, frees its slot profiles and its own drop leaves live profiles at
+    most +1; 10,000 proxied spawns (PROCAGE_SOAK=10000, run 2026-12-18) compiled 0 and held 33 profiles before and
+    after.
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: 60401840eb6f8286654d93cbd30c9e7a1700147cf6698e369b64e403a8c95ec2
+  worktree: clean
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: crates/procage/tests/proxy.rs::a_detached_survivor_reaches_no_later_listener
+  result: pass
+  verdict: verified
+  justification: A detached proxied run's survivor tries every port of 20 later runs and reaches none; its retired
+    port is never handed out again and stays bound and unserved. Cross-run refusal between concurrent runs is concurrent_runs_reach_only_their_own_slot.
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: daeb192bbe3e00fd0f719ae1500e5e826bedb31c7c338e955503e67ae2ac5b07
+  worktree: clean
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/proxy.rs::a_queued_connection_is_closed_unserved
+  result: pass
+  verdict: verified
+  justification: A connection queued on a free slot is closed without a reply when the next run takes the slot and
+    appears in no record; concurrent_runs_reach_only_their_own_slot asserts each reporting run records exactly its
+    own refused host.
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: daeb192bbe3e00fd0f719ae1500e5e826bedb31c7c338e955503e67ae2ac5b07
+  worktree: clean
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: crates/procage/tests/spawn_linux.rs::ending_runs_signals_no_stranger
+  result: pass
+  verdict: verified
+  justification: Sentinels churn pids while runs with short-lived descendants end through kill_all; every sentinel
+    dies only of the test's SIGTERM. Run with PROCAGE_STRESS=10000 on T1 and T2 in Docker (2026-12-18). The identity
+    check with a forged start time is child.rs tests::a_reused_pid_is_not_signalled.
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: fde90148fbaa999ad4cc57d779030f81311aac86befdb15b68aadbc479a4c70c
+  worktree: clean
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: test
+  evidence: crates/procage/tests/spawn_linux.rs::reporting_runs_end_from_many_threads
+  result: pass
+  verdict: verified
+  justification: 8 threads end 1,000 reporting runs on T1 and T2; every kill_all returns and every record is complete.
+    The idle proxied run is procage-proxy lib.rs tests::an_idle_run_does_not_wake_and_stops_at_once (no wake during
+    the idle period, loops ended at close).
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: fde90148fbaa999ad4cc57d779030f81311aac86befdb15b68aadbc479a4c70c
+  worktree: clean
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/src/audit.rs::tests::the_bulk_walk_equals_the_walk_by_entry
+  result: pass
+  verdict: verified
+  justification: '24 generated trees with hard links inside and outside protected trees, symbolic links, unreadable
+    directories and the limit reached, 3 configurations each: findings, completeness and visited count equal. The
+    planted link is tests/audit.rs a_link_planted_between_spawns_refuses_the_next; the parser''s bounds are bulk.rs
+    tests and the bulk fuzz target (2,024,638 runs, no crash).'
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: 1b1b542cf91a2a384bda6d4e3541c7d80b09ac1b9cfc277df06c058861c6da7f
+  worktree: clean
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: crates/procage/tests/spawn_linux.rs::the_probe_reports_the_expected_tier
+  result: pass
+  verdict: verified
+  justification: In the linux-no-pidfd lane (seccomp refuses pidfd_open) the probe reports EPERM, and the run-ending
+    suites (spawn_linux, escape_linux, child.rs tests::both_paths_end_a_session for both paths) leave no process
+    of a run.
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: fde90148fbaa999ad4cc57d779030f81311aac86befdb15b68aadbc479a4c70c
+  worktree: clean
+- id: verification.sr-009.2026-12-18
+  requirement: SR-009
+  method: test
+  evidence: crates/procage/tests/soak.rs::a_long_running_host_stays_bounded
+  result: pass
+  verdict: verified
+  justification: 'Step 4 detaches a proxied run: the slot is retired (census 0,1,1), its slot profile freed (slot_profiles
+    1 to 0), the thread count returns to the count before the runs, and a cleanly ended slot is reused (census 1,0,1
+    after a further spawn).'
+  verified_at: '2026-12-18T19:13:43Z'
+  commit: 405ae9e
+  evidence_sha256: 60401840eb6f8286654d93cbd30c9e7a1700147cf6698e369b64e403a8c95ec2
+  worktree: clean
 decisions: []

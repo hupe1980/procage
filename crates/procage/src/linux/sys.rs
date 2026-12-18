@@ -1246,6 +1246,64 @@ pub(crate) fn kill(pid: libc::pid_t) {
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }
 
+/// A process file descriptor for `pid` (`pidfd_open`, Linux 5.3): it names
+/// the process that has `pid` now, and no other later.
+pub(crate) fn pidfd_open(pid: libc::pid_t) -> Result<OwnedFd, i32> {
+    // SAFETY: a system call with integer arguments; on success the result
+    // is a new descriptor this process owns.
+    let rc = check(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) })?;
+    let fd = c_int::try_from(rc).map_err(|_| libc::EBADF)?;
+    // SAFETY: `fd` was just returned by the kernel and is owned by nobody
+    // else.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Sends `signal` to the process `pidfd` names (`pidfd_send_signal`,
+/// Linux 5.1); signal 0 only checks.
+pub(crate) fn pidfd_signal(pidfd: &OwnedFd, signal: c_int) -> Result<(), i32> {
+    // SAFETY: a system call on a descriptor this process owns, with no
+    // `siginfo` (NULL) and no flags.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            signal,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    })
+    .map(drop)
+}
+
+/// Waits until the child `pid` has exited, without reaping it
+/// (`waitid` with `WNOWAIT`): whoever owns its status collects it after.
+#[cfg(feature = "tokio")]
+pub(crate) fn wait_exit(pid: libc::pid_t) -> std::io::Result<()> {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+    };
+    loop {
+        // SAFETY: an all-zero `siginfo_t` is valid.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid out-pointer for the call.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                id,
+                &raw mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
 /// Whether this process leads its session, and whether it leads its
 /// process group.
 pub(crate) fn leads() -> (bool, bool) {

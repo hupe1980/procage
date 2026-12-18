@@ -5,13 +5,14 @@ use std::io;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::unix::Proc;
 use crate::violation::{Coverage, Sink, Violation, Violations, lock};
 
+use super::supervisor::Done;
 use super::sys;
 
 /// A spawn's violation reporting.
@@ -23,7 +24,7 @@ pub(super) enum Reporting {
     Unavailable(String),
     /// The supervisor records into `record` and sets `done` when no process
     /// of the run is left.
-    On { record: Sink, done: Arc<AtomicBool> },
+    On { record: Sink, done: Arc<Done> },
 }
 
 /// A running caged child.
@@ -46,6 +47,9 @@ pub struct Child {
     inner: Option<Proc>,
     /// The child's pid, which is also its process group's id.
     pid: u32,
+    /// The child's process file descriptor, where the probe found them
+    /// usable: it signals the child and no process that later has its pid.
+    pidfd: Option<OwnedFd>,
     dropped_env: Vec<String>,
     tmpdir: Option<PathBuf>,
     reporting: Reporting,
@@ -71,8 +75,15 @@ impl Child {
         receipt: crate::receipt::RunFacts,
         audit: crate::audit::RunAudit,
     ) -> Self {
+        let pid = inner.pid();
+        // Opened before the child is reaped: until then its pid is its own.
+        let pidfd = match (super::probe().pidfd_errno, libc::pid_t::try_from(pid)) {
+            (None, Ok(pid)) => sys::pidfd_open(pid).ok(),
+            _ => None,
+        };
         Self {
-            pid: inner.pid(),
+            pid,
+            pidfd,
             inner: Some(inner),
             dropped_env,
             tmpdir,
@@ -142,11 +153,7 @@ impl Child {
         }
         // The listener hangs up as soon as the last process of the run is
         // gone; a descendant that outlives the child keeps it open.
-        let start = Instant::now();
-        while !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(1) {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        if done.load(Ordering::Acquire) {
+        if done.wait(Duration::from_secs(1)) {
             lock(record).finish();
         }
     }
@@ -178,14 +185,20 @@ impl Child {
         let pid =
             libc::pid_t::try_from(self.pid).map_err(|_| io::Error::other("pid out of range"))?;
         let running = self.inner_mut().running()?;
+        let pidfds = self.pidfd.is_some();
         if running {
             // Found before the child dies (its children are reparented when
             // it exits); the child is killed first, so it cannot see a
             // descendant die and exit by itself.
             let below = descendants(pid);
-            sys::kill(pid);
-            for descendant in below {
-                sys::kill(descendant);
+            match &self.pidfd {
+                Some(pidfd) => {
+                    let _ = sys::pidfd_signal(pidfd, libc::SIGKILL);
+                }
+                None => sys::kill(pid),
+            }
+            for descendant in &below {
+                descendant.kill(pidfds);
             }
         }
         // The child leads its own session unless it shares the caller's
@@ -195,7 +208,7 @@ impl Child {
         // with that pid means no member is left, and the session or group
         // of that id is another's.
         if running || !sys::alive(pid) {
-            kill_session(pid);
+            kill_session_with(pid, pidfds);
         }
         self.killed |= running;
         Ok(())
@@ -208,10 +221,7 @@ impl Child {
         drop(self.proxy.take());
         // No process of the run is left: the listener hangs up at once.
         if let Reporting::On { done, .. } = &self.reporting {
-            let start = Instant::now();
-            while !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            done.wait(Duration::from_secs(2));
         }
         self.settle();
         if let Reporting::On { record, .. } = &self.reporting {
@@ -294,27 +304,31 @@ impl Child {
 /// group outlive a reaped leader while members remain, and their id cannot
 /// be handed to another process while they exist.
 pub(super) fn kill_session(sid: libc::pid_t) {
-    let mut killed = Vec::new();
+    kill_session_with(sid, super::probe().pidfd_errno.is_none());
+}
+
+/// [`kill_session`], through process file descriptors when `pidfds`.
+fn kill_session_with(sid: libc::pid_t, pidfds: bool) {
+    let mut seen: Vec<(libc::pid_t, u64)> = Vec::new();
     for _ in 0..64 {
-        let members: Vec<libc::pid_t> = processes()
+        let members: Vec<Process> = processes()
             .into_iter()
-            .filter(|p| p.session == sid && !p.zombie && !killed.contains(&p.pid))
-            .map(|p| p.pid)
+            .filter(|p| p.session == sid && !p.zombie && !seen.contains(&(p.pid, p.start)))
             .collect();
         if members.is_empty() {
             break;
         }
         for member in members {
-            sys::kill(member);
-            killed.push(member);
+            member.kill(pidfds);
+            seen.push((member.pid, member.start));
         }
     }
     sys::killpg(sid);
 }
 
-/// Every process with its parent and session, from `/proc/<pid>/stat`
-/// (readable for every process, unlike the `children` lists, which some
-/// kernels lack).
+/// Every process with its parent, session and start time, from
+/// `/proc/<pid>/stat` (readable for every process, unlike the `children`
+/// lists, which some kernels lack).
 fn processes() -> Vec<Process> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
@@ -323,40 +337,90 @@ fn processes() -> Vec<Process> {
         .flatten()
         .filter_map(|e| {
             let pid: libc::pid_t = e.file_name().to_str()?.parse().ok()?;
-            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
-            // `pid (comm) state ppid pgrp session ...`; comm may contain
-            // spaces and ')'.
-            let mut rest = stat[stat.rfind(')')? + 1..].split_whitespace();
-            let zombie = rest.next()? == "Z";
-            let ppid = rest.next()?.parse().ok()?;
-            let session = rest.nth(1)?.parse().ok()?;
-            Some(Process {
-                pid,
-                ppid,
-                session,
-                zombie,
-            })
+            stat(pid)
         })
         .collect()
 }
 
+/// Process `pid` as `/proc/<pid>/stat` shows it now.
+fn stat(pid: libc::pid_t) -> Option<Process> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(pid, &stat)
+}
+
+/// `pid (comm) state ppid pgrp session ... starttime ...`; comm may contain
+/// spaces and ')'.
+fn parse_stat(pid: libc::pid_t, stat: &str) -> Option<Process> {
+    let mut rest = stat[stat.rfind(')')? + 1..].split_whitespace();
+    let zombie = rest.next()? == "Z";
+    let ppid = rest.next()?.parse().ok()?;
+    let session = rest.nth(1)?.parse().ok()?;
+    // Field 22, in clock ticks since boot; this was field 6.
+    let start = rest.nth(15)?.parse().ok()?;
+    Some(Process {
+        pid,
+        ppid,
+        session,
+        zombie,
+        start,
+    })
+}
+
 /// One process, from `/proc/<pid>/stat`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Process {
     pid: libc::pid_t,
     ppid: libc::pid_t,
     session: libc::pid_t,
     zombie: bool,
+    /// When it started: with the pid, it names one process.
+    start: u64,
+}
+
+impl Process {
+    /// Sends `SIGKILL` to this process. With `pidfds`, through a process
+    /// file descriptor, and only when the process the descriptor names
+    /// started when the listing said: a pid reused since then belongs to
+    /// another process, which is left alone (`false`). Without, by pid.
+    fn kill(&self, pidfds: bool) -> bool {
+        if !pidfds {
+            sys::kill(self.pid);
+            return true;
+        }
+        let pidfd = match sys::pidfd_open(self.pid) {
+            Ok(pidfd) => pidfd,
+            // Gone: nothing to signal.
+            Err(libc::ESRCH) => return false,
+            // Refused although the probe allowed it: by pid, as without.
+            Err(_) => {
+                sys::kill(self.pid);
+                return true;
+            }
+        };
+        // The descriptor names whatever had the pid at the open; the
+        // start time read after it says whether that is the one listed.
+        if !confirmed(self, stat(self.pid).as_ref()) {
+            return false;
+        }
+        sys::pidfd_signal(&pidfd, libc::SIGKILL).is_ok()
+    }
+}
+
+/// Whether `now` (read after opening a descriptor) is the process
+/// `listed`.
+fn confirmed(listed: &Process, now: Option<&Process>) -> bool {
+    now.is_some_and(|now| now.pid == listed.pid && now.start == listed.start)
 }
 
 /// Every process below `pid` that can still be found from it.
-fn descendants(pid: libc::pid_t) -> Vec<libc::pid_t> {
+fn descendants(pid: libc::pid_t) -> Vec<Process> {
     let all = processes();
-    let mut out = Vec::new();
+    let mut out: Vec<Process> = Vec::new();
     let mut queue = vec![pid];
     while let Some(p) = queue.pop() {
         for proc in &all {
-            if proc.ppid == p && !out.contains(&proc.pid) {
-                out.push(proc.pid);
+            if proc.ppid == p && !out.iter().any(|o| o.pid == proc.pid) {
+                out.push(proc.clone());
                 queue.push(proc.pid);
             }
         }
@@ -393,6 +457,80 @@ impl Drop for Child {
         }
         if let Some(dir) = self.tmpdir.take() {
             let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_time_is_read_past_any_comm() {
+        let line = "42 (a) b) c) S 7 42 42 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 987654 1 2";
+        let p = parse_stat(42, line).unwrap();
+        assert_eq!(
+            (p.ppid, p.session, p.start, p.zombie),
+            (7, 42, 987_654, false)
+        );
+        assert!(parse_stat(1, "1 (x) S 0").is_none());
+    }
+
+    #[test]
+    fn a_reused_pid_is_not_signalled() {
+        let listed = stat(sys::pid()).unwrap();
+        assert!(confirmed(&listed, Some(&listed.clone())));
+        let other = Process {
+            start: listed.start + 1,
+            ..listed.clone()
+        };
+        assert!(!confirmed(&listed, Some(&other)));
+        assert!(!confirmed(&listed, None));
+        // A listed process whose start differs from the live one with its
+        // pid (this process) is left alone: this test lives on.
+        let stale = Process {
+            start: listed.start.saturating_sub(1),
+            ..listed
+        };
+        if super::super::probe().pidfd_errno.is_none() {
+            assert!(!stale.kill(true));
+        }
+    }
+
+    #[test]
+    fn both_paths_end_a_session() {
+        for pidfds in [true, false] {
+            if pidfds && super::super::probe().pidfd_errno.is_some() {
+                continue;
+            }
+            // A session of its own, so the kill reaches only these.
+            let mut child = std::process::Command::new("setsid")
+                .args(["/bin/sh", "-c", "sleep 30 & sleep 30 & wait"])
+                .spawn()
+                .unwrap();
+            let sid = libc::pid_t::try_from(child.id()).unwrap();
+            // Until the members exist.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while processes().iter().filter(|p| p.session == sid).count() < 3
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            kill_session_with(sid, pidfds);
+            child.wait().unwrap();
+            // SIGKILL is sent; a loaded host may take a moment to deliver it.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let left = loop {
+                let left: Vec<_> = processes()
+                    .into_iter()
+                    .filter(|p| p.session == sid && !p.zombie)
+                    .collect();
+                if left.is_empty() || std::time::Instant::now() > deadline {
+                    break left;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(left.is_empty(), "pidfds {pidfds}: {left:?}");
         }
     }
 }

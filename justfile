@@ -14,7 +14,7 @@ default:
 ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows versions
 
 # `ci` plus the Linux facts and tests in containers.
-ci-all: ci kf-linux kf-linux-t1 linux linux-t1
+ci-all: ci kf-linux kf-linux-t1 linux linux-t1 linux-no-pidfd
 
 fmt:
     cargo fmt --all
@@ -33,6 +33,7 @@ lint:
     # The fuzz targets are their own workspace; check that they still build.
     cargo check --manifest-path crates/procage-policy/fuzz/Cargo.toml --bins
     cargo check --manifest-path crates/procage-proxy/fuzz/Cargo.toml --bins
+    cargo check --manifest-path crates/procage/fuzz/Cargo.toml --bins
 
 # Unit tests, doc tests and the kernel facts.
 test:
@@ -43,7 +44,7 @@ test:
 
 # Spawn latency against a plain spawn and sandbox-exec or bwrap; run outside any sandbox.
 bench *ARGS:
-    cargo bench -p procage --bench spawn -- {{ARGS}}
+    cargo bench -p procage --features proxy --bench spawn -- {{ARGS}}
 
 # The kernel facts only; pass an id prefix to filter, e.g. `just facts KF-M1`.
 facts *FILTER:
@@ -68,6 +69,7 @@ fuzz-all secs="60":
     just fuzz format {{secs}}
     just fuzz lower {{secs}}
     just fuzz host {{secs}} procage-proxy
+    just fuzz bulk {{secs}} procage
 
 # Bisects the rule count where libsandbox starts to abort (slow, opt-in).
 bisect:
@@ -254,6 +256,17 @@ linux tier="T2":
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test native --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy'
+
+# Run ending where the seccomp profile refuses process file descriptors:
+# the probe says so and runs end by pid, as in 0.8.0.
+linux-no-pidfd:
+    @echo "==> gate: linux-no-pidfd"
+    docker run --rm --user 65534:65534 \
+        --security-opt seccomp="$PWD/crates/procage/tests/seccomp/no-pidfd.json" \
+        -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
+        -e PROCAGE_EXPECT_PIDFD_ERRNO=1 \
+        -v "$PWD":/src:ro -w /src {{rust_image}} \
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux'
 
 # The Python wheel, built as the release builds it, and its tests (macOS host).
 python:

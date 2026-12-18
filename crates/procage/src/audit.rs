@@ -29,7 +29,16 @@
 //!
 //! Both walks stay on the device they start on, never follow a symbolic link
 //! and stop at the cage's walk limit; a result past the limit, or with an
-//! entry that could not be read, is incomplete, never clean.
+//! entry that could not be read, is incomplete, never clean. Nothing is
+//! kept between spawns: a link made since the last spawn shows in the file,
+//! not in its directory, so every spawn walks every target again. On macOS
+//! the link check reads each directory's entries with their link counts in
+//! batches (`getattrlistbulk`) and finds exactly what reading them one by
+//! one finds.
+
+// Plain parsing, built everywhere so it is fuzzed on every host.
+#[doc(hidden)]
+pub mod bulk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -285,6 +294,17 @@ pub(crate) struct LinkResult {
 /// targets: names that all lie inside the protected set (a lock file and its
 /// link in the same directory) give nothing away.
 pub(crate) fn links(targets: &Targets, limit: usize) -> LinkResult {
+    #[cfg(target_os = "macos")]
+    {
+        let mut bulk = crate::macos::BulkLister::new();
+        links_with(targets, limit, &mut |dir, dev| bulk.list(dir, dev))
+    }
+    #[cfg(not(target_os = "macos"))]
+    links_with(targets, limit, &mut list_each)
+}
+
+/// [`links`], listing directories with `list`.
+pub(crate) fn links_with(targets: &Targets, limit: usize, list: &mut List<'_>) -> LinkResult {
     let mut r = LinkResult {
         complete: true,
         ..LinkResult::default()
@@ -299,7 +319,7 @@ pub(crate) fn links(targets: &Targets, limit: usize) -> LinkResult {
                 symbolic: true,
             }),
             Ok(_) if targets.exempt(path, *hidden) => {}
-            Ok(m) => note(&mut seen, path, &m, *hidden),
+            Ok(m) => note(&mut seen, path, &Meta::from(&m), *hidden),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => r.complete = false,
         }
@@ -310,36 +330,38 @@ pub(crate) fn links(targets: &Targets, limit: usize) -> LinkResult {
         if targets.exempt(root, *hidden) {
             continue;
         }
-        walk_skipping(
+        walk_links(
             root,
             limit,
             caller,
             &mut r,
-            &mut |path, m, _| note(&mut seen, path, m, *hidden),
+            &mut |path, m| note(&mut seen, path, m, *hidden),
             &|dir| targets.exempt(dir, *hidden),
+            list,
         );
     }
     for (root, hidden) in &targets.classes {
         if targets.exempt(root, *hidden) {
             continue;
         }
-        walk_skipping(
+        walk_links(
             root,
             limit,
             caller,
             &mut r,
-            &mut |path, m, _| note(&mut seen, path, m, *hidden),
+            &mut |path, m| note(&mut seen, path, m, *hidden),
             &|dir| cache(dir) || targets.exempt(dir, *hidden),
+            list,
         );
     }
     for (prefix, pattern, hidden) in &targets.globs {
         let skip = |dir: &Path| targets.exempt(dir, *hidden);
-        walk_skipping(
+        walk_links(
             prefix,
             limit,
             caller,
             &mut r,
-            &mut |path, m, _| {
+            &mut |path, m| {
                 if skip(path) {
                     return;
                 }
@@ -355,6 +377,7 @@ pub(crate) fn links(targets: &Targets, limit: usize) -> LinkResult {
                 }
             },
             &skip,
+            list,
         );
     }
     for (path, links, names) in seen.into_values() {
@@ -420,18 +443,18 @@ fn glob_match(pattern: &str, path: &Path) -> Option<bool> {
     Some(go(&p, &s))
 }
 
-fn note_unaccounted(seen: &mut Names, path: &Path, m: &std::fs::Metadata) {
-    if m.file_type().is_file() && m.nlink() > 1 {
-        seen.entry((m.dev(), m.ino()))
-            .or_insert_with(|| (path.to_path_buf(), m.nlink(), BTreeMap::new()));
+fn note_unaccounted(seen: &mut Names, path: &Path, m: &Meta) {
+    if m.kind == Kind::File && m.links > 1 {
+        seen.entry((m.dev, m.ino))
+            .or_insert_with(|| (path.to_path_buf(), m.links, BTreeMap::new()));
     }
 }
 
-fn note(seen: &mut Names, path: &Path, m: &std::fs::Metadata, hidden: bool) {
-    if m.file_type().is_file() && m.nlink() > 1 {
+fn note(seen: &mut Names, path: &Path, m: &Meta, hidden: bool) {
+    if m.kind == Kind::File && m.links > 1 {
         *seen
-            .entry((m.dev(), m.ino()))
-            .or_insert_with(|| (path.to_path_buf(), m.nlink(), BTreeMap::new()))
+            .entry((m.dev, m.ino))
+            .or_insert_with(|| (path.to_path_buf(), m.links, BTreeMap::new()))
             .2
             .entry(path.to_path_buf())
             .or_insert(false) |= hidden;
@@ -444,6 +467,128 @@ fn note(seen: &mut Names, path: &Path, m: &std::fs::Metadata, hidden: bool) {
 fn cache(dir: &Path) -> bool {
     dir.file_name()
         .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains("cache"))
+}
+
+/// What the link check needs of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Meta {
+    pub(crate) kind: Kind,
+    /// Its names (regular files; 0 otherwise is fine, it is not read).
+    pub(crate) links: u64,
+    pub(crate) dev: u64,
+    pub(crate) ino: u64,
+    pub(crate) uid: u32,
+}
+
+/// The kinds the link check tells apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+impl From<&std::fs::Metadata> for Meta {
+    fn from(m: &std::fs::Metadata) -> Meta {
+        let t = m.file_type();
+        let kind = if t.is_file() {
+            Kind::File
+        } else if t.is_dir() {
+            Kind::Dir
+        } else if t.is_symlink() {
+            Kind::Symlink
+        } else {
+            Kind::Other
+        };
+        Meta {
+            kind,
+            links: m.nlink(),
+            dev: m.dev(),
+            ino: m.ino(),
+            uid: m.uid(),
+        }
+    }
+}
+
+/// One directory's entries in the order it gives them, each with its
+/// metadata, or `None` for an entry that could not be read.
+pub(crate) type Listing = Vec<Option<(PathBuf, Meta)>>;
+
+/// Lists the directory at a path, expected on a device: `Ok(None)` when it
+/// turns out to be on another one (a mount point), `Err` when it cannot be
+/// read.
+pub(crate) type List<'a> = dyn FnMut(&Path, u64) -> std::io::Result<Option<Listing>> + 'a;
+
+/// Lists `dir` one entry at a time: `read_dir`, then `lstat` per entry (on
+/// macOS the oracle of the bulk lister's tests).
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) fn list_each(dir: &Path, _dev: u64) -> std::io::Result<Option<Listing>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        out.push(entry.ok().and_then(|entry| {
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            Some((path, Meta::from(&meta)))
+        }));
+    }
+    Ok(Some(out))
+}
+
+/// The link check's walk of `root` (not following links, not leaving its
+/// device, not descending into directories below `root` that `skip`
+/// names), calling `each` for every entry; marks `r` incomplete past
+/// `limit` or on an unreadable entry. A directory another user owns that
+/// the caller cannot search is skipped, as in [`walk`].
+#[allow(clippy::too_many_arguments)]
+fn walk_links(
+    root: &Path,
+    limit: usize,
+    caller: Option<u32>,
+    r: &mut LinkResult,
+    each: &mut dyn FnMut(&Path, &Meta),
+    skip: &dyn Fn(&Path) -> bool,
+    list: &mut List<'_>,
+) {
+    let Ok(meta) = std::fs::symlink_metadata(root) else {
+        return;
+    };
+    let meta = Meta::from(&meta);
+    let dev = meta.dev;
+    let mut stack = vec![(root.to_path_buf(), meta)];
+    while let Some((path, meta)) = stack.pop() {
+        if r.visited >= limit {
+            r.complete = false;
+            return;
+        }
+        r.visited += 1;
+        each(&path, &meta);
+        if meta.kind != Kind::Dir || meta.dev != dev || (path != root && skip(&path)) {
+            continue;
+        }
+        let entries = match list(&path, dev) {
+            Ok(Some(entries)) => entries,
+            // A mount point: not this device's.
+            Ok(None) => continue,
+            Err(_) => {
+                let closed = caller.is_some_and(|uid| {
+                    meta.uid != uid
+                        && std::fs::symlink_metadata(path.join("."))
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+                });
+                if !closed {
+                    r.complete = false;
+                }
+                continue;
+            }
+        };
+        for entry in entries {
+            match entry {
+                Some(entry) => stack.push(entry),
+                None => r.complete = false,
+            }
+        }
+    }
 }
 
 /// Walks `root` (not following links, not leaving its device), calling
@@ -958,6 +1103,85 @@ mod tests {
                 "another user's closed directory is skipped"
             );
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The bulk lister finds what reading entries one by one finds:
+    /// findings, completeness and visited count, on generated trees with
+    /// hard links inside and outside protected trees, symbolic links,
+    /// unreadable directories and walk limits.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_bulk_walk_equals_the_walk_by_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("bulk-equivalence");
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut compared = 0;
+        for tree in 0..24 {
+            let root = d.join(format!("tree{tree}"));
+            let (protected, open) = (root.join("protected"), root.join("open"));
+            let mut dirs = vec![protected.clone(), open.clone()];
+            for dir in &dirs {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let mut files = Vec::new();
+            let mut closed = Vec::new();
+            for i in 0..(20 + next(60)) {
+                let parent = dirs[next(dirs.len() as u64) as usize].clone();
+                let path = parent.join(format!("e{i}-{}", "x".repeat(next(40) as usize)));
+                match next(10) {
+                    0..=1 => {
+                        std::fs::create_dir_all(&path).unwrap();
+                        dirs.push(path);
+                    }
+                    2 if !files.is_empty() => {
+                        let target: &PathBuf = &files[next(files.len() as u64) as usize];
+                        std::fs::hard_link(target, &path).unwrap();
+                    }
+                    3 => {
+                        let target = &dirs[next(dirs.len() as u64) as usize];
+                        std::os::unix::fs::symlink(target, &path).unwrap();
+                    }
+                    4 if tree % 3 == 0 => {
+                        std::fs::create_dir_all(&path).unwrap();
+                        std::fs::write(path.join("inside"), "x").unwrap();
+                        closed.push(path);
+                    }
+                    _ => {
+                        std::fs::write(&path, "x").unwrap();
+                        files.push(path);
+                    }
+                }
+            }
+            for dir in &closed {
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o0)).unwrap();
+            }
+            let mine = std::fs::metadata(&root).unwrap().uid();
+            for (caller, limit) in [(mine, 10_000), (mine.wrapping_add(1), 10_000), (mine, 17)] {
+                let targets = Targets {
+                    trees: vec![(protected.clone(), false), (root.join("missing"), true)],
+                    classes: vec![(open.clone(), true)],
+                    globs: vec![(root.clone(), format!("{}/**/e1*", root.display()), false)],
+                    caller: Some(caller),
+                    ..Targets::default()
+                };
+                let each = links_with(&targets, limit, &mut list_each);
+                let mut bulk = crate::macos::BulkLister::new();
+                let batched = links_with(&targets, limit, &mut |dir, dev| bulk.list(dir, dev));
+                assert_eq!(each, batched, "tree {tree}, caller {caller}, limit {limit}");
+                compared += 1;
+            }
+            for dir in &closed {
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        assert_eq!(compared, 72);
         let _ = std::fs::remove_dir_all(&d);
     }
 

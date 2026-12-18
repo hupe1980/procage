@@ -121,14 +121,16 @@ volume are refused, and Linux case-folding directories are untested.
 
 ## ⏱️ Performance
 
-Median overhead of a caged spawn over a plain one (`just bench`):
+Median overhead of a caged spawn over a plain one (`just bench`, 2026-12-18,
+host under load):
 
-| Host | procage, cached cage | Comparison |
-|---|---|---|
-| Apple M4 Pro, macOS 26.6.2 | 0.8 ms | `sandbox-exec -p`: 9.3 ms |
-| Linux 7.0 aarch64 (Docker) | T1 1.05 ms, T2 0.35 ms | |
+| Host | procage, cached cage | With a proxy | Comparison |
+|---|---|---|---|
+| Apple M4 Pro, macOS 27.2 | 1.2 ms | 1.6 ms | `sandbox-exec -p`: 11.1 ms |
+| Linux 7.0 aarch64 (Docker) | T1 1.0 ms, T2 0.32 ms | T1 1.1 ms | |
 
-On macOS a new policy costs 9.3 ms once, to compile its profile.
+On macOS a new policy costs one profile compile (about 11 ms), once; a
+proxied cage compiles nothing per spawn.
 Details: [benchmarks](https://hupe1980.github.io/procage/docs/testing/#benchmarks).
 
 ## 🎯 Threat model
