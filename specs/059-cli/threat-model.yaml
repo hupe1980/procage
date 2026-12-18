@@ -1,0 +1,1083 @@
+otmVersion: 0.2.0
+project:
+  id: 059-cli
+  name: A procage command to try, debug and script a policy, and a published JSON Schema
+threatspec:
+  actors:
+  - id: actor.caged-code
+    name: Arbitrary code in the command run under the cage and its descendants (an agent's commands, build scripts)
+    trust: untrusted
+  - id: actor.registry-attacker
+    name: Anyone who can publish a crate on crates.io or plant files a user may install
+    trust: untrusted
+  - id: actor.user
+    name: The developer or script that invokes procage and reads its output, report and exit status
+    trust: trusted
+  dispositions:
+  - disposition: not-applicable
+    reason: no authentication surface in the command; the one-time publishing token of the release is modelled as
+      threat.first-publish-token under dependency-compromise
+    technique: credential-theft
+  - disposition: not-applicable
+    reason: no authentication and no network boundary in the command itself; a look-alike crate is modelled as threat.crate-name-squat
+    technique: identity-spoofing
+  - disposition: not-applicable
+    reason: nothing is signed; receipts are unsigned records, as the library documents
+    technique: signature-domain-confusion
+  - disposition: no-threat-detected
+    reason: 'checked component.report-writer: the receipt carries a policy digest that identifies the effective
+      policy; the command presents it as the caller''s unsigned record, never as an attestation'
+    technique: integrity-check-mistaken-for-authentication
+  - disposition: not-applicable
+    reason: no data in transit; the command reads local files and writes local files
+    technique: data-tampering-in-transit
+  - disposition: no-threat-detected
+    reason: 'checked component.report-writer: a report cut short by a killed command is not valid JSON and readers
+      refuse it; the exit status carries the outcome independently'
+    technique: durability-failure
+  - disposition: no-threat-detected
+    reason: 'checked component.cli: the binary is built with one fixed feature set of the library (proxy on), which
+      the CI build and tests exercise; no user-selectable features'
+    technique: unsafe-build-configuration
+  - disposition: no-threat-detected
+    reason: 'checked component.run: the receipt is the library receipt, its digest names the effective policy including
+      command-line additions (threat.silent-weakening covers additions not shown)'
+    technique: missing-audit-trail
+  - disposition: no-threat-detected
+    reason: 'checked component.report-writer: reports and receipts are created with mode 0600; they hold no environment
+      value or argument; violation paths are paths the child itself chose; policy paths only when the library option
+      asks'
+    technique: sensitive-data-exposure
+  - disposition: not-applicable
+    reason: single user per invocation; the command holds no state between runs
+    technique: cross-tenant-leak
+  - disposition: not-applicable
+    reason: no external dependency at run time; the command talks to no service
+    technique: operational-degradation
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: prompt-injection-direct
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: prompt-injection-indirect
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: sensitive-information-disclosure
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: excessive-agency
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: model-supply-chain
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: training-data-poisoning
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: unbounded-consumption
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: misinformation
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: hidden-context-exposure
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: vector-embedding-weakness
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: improper-output-handling
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: model-extraction
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: goal-hijack
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: tool-misuse
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: identity-privilege-abuse
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: agentic-supply-chain
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: unexpected-code-execution
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: memory-context-poisoning
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: insecure-inter-agent-communication
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: cascading-failure
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: human-agent-trust-exploitation
+  - disposition: not-applicable
+    reason: the procage command calls no model and runs no agent; model-written code is the adversary inside the
+      caged child, modelled under STRIDE
+    technique: rogue-agent
+  exclusions:
+  - entity: Effective policy
+    reason: folded into asset.effective-policy
+  - entity: Run report
+    reason: folded into asset.user-files (where it is written) and asset.exit-outcome (what it tells a script)
+  - entity: Policy schema
+    reason: modelled as asset.schema
+  extends: null
+  generated: '2026-12-18T18:13:36Z'
+  profiles:
+  - stride
+  - llm
+  - agent
+  sources:
+  - path: spec.md
+    sections:
+      Assumptions: bc5b78570546fc0e
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-12-18: 9d62fcde46ea8be7
+      Context: 2d19e4494328c79a
+      'Feature Specification: A `procage` command — try, debug and script a policy without writing code; a published JSON Schema': cb51fc15edf30dde
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: 7e6090b1a9173646
+      Requirements › Key Entities: a2a7b8e9da9c9073
+      Success Criteria: e3b0c44298fc1c14
+      Success Criteria › Measurable Outcomes: a1b53f28b0065941
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: 0e71fe49781c670b
+      'User Scenarios & Testing › User Story 1 - Try a policy on a command (Priority: P1)': ab796efc8ac534d7
+      'User Scenarios & Testing › User Story 2 - Check a policy before using it (Priority: P1)': 15faea61a09f1f53
+      'User Scenarios & Testing › User Story 3 - Ask why, and what a change allows (Priority: P2)': f80eb0ff00f3d119
+      'User Scenarios & Testing › User Story 4 - An editor checks a policy as it is written (Priority: P2)': 3597ebaaaba54b73
+      'User Scenarios & Testing › User Story 5 - Cage a command from any language (Priority: P3)': 0be269a421add69f
+    sha256: de1f7f420fa5cdb865f81918a57f51aa405000e3990ddebae9eea0486593e663
+  surfaces:
+  - external-input
+  - persistent-store
+  - derived-output
+  - derived-state
+  - third-party-code
+  - authorization
+  - audit-relevant
+  version: '0.1'
+trustZones:
+- id: tz.cage
+  name: The caged command and its descendants
+  risk:
+    trustRating: 5
+- id: tz.cli
+  name: 'The procage process: the user''s own, unconfined process that builds the cage, spawns and reports'
+  risk:
+    trustRating: 90
+- id: tz.registry
+  name: crates.io and the release pipeline that publishes to it
+  risk:
+    trustRating: 60
+- id: tz.user
+  name: The user's files outside the cage, terminal and scripts
+  risk:
+    trustRating: 90
+assets:
+- id: asset.binary
+  name: The installed procage binary and its dependency graph
+  risk:
+    availability: 30
+    confidentiality: 30
+    integrity: 90
+  attributes:
+    type: tool
+    source: spec.md#FR-018
+    classification: internal
+- id: asset.effective-policy
+  name: 'The policy a run is actually caged by: what was asked, nothing weaker'
+  risk:
+    availability: 20
+    confidentiality: 10
+    integrity: 95
+  attributes:
+    type: capability
+    source: spec.md#FR-003
+    classification: internal
+- id: asset.exit-outcome
+  name: The exit status and the report a script branches on
+  risk:
+    availability: 20
+    confidentiality: 10
+    integrity: 75
+  attributes:
+    type: log
+    source: spec.md#Clarifications
+    classification: internal
+- id: asset.helper-claim
+  name: The published claim that the library needs no sandbox helper binary
+  risk:
+    availability: 0
+    confidentiality: 0
+    integrity: 60
+  attributes:
+    type: config
+    source: spec.md#Context
+    classification: public
+- id: asset.schema
+  name: The published JSON Schema of the policy format
+  risk:
+    availability: 20
+    confidentiality: 0
+    integrity: 50
+  attributes:
+    type: config
+    source: spec.md#FR-014
+    classification: public
+- id: asset.terminal-summary
+  name: The human summary the user reads after a run (enforcement state, violations, suggestions)
+  risk:
+    availability: 10
+    confidentiality: 10
+    integrity: 70
+  attributes:
+    type: log
+    source: spec.md#FR-005
+    classification: internal
+- id: asset.user-files
+  name: Files of the user the command writes or reads outside the cage (report, receipt, policy files)
+  risk:
+    availability: 30
+    confidentiality: 40
+    integrity: 85
+  attributes:
+    type: file
+    source: spec.md#FR-006
+    classification: internal
+components:
+- id: component.analysis
+  name: 'check, explain, diff, lower, preset: the library''s reader, lowering, fit, explain and diff'
+  type: application
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-008
+- id: component.cli
+  name: Argument parsing (std only, OS strings) and subcommand dispatch
+  type: application
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-001
+- id: component.library
+  name: The procage library the command links, which caged the child in the command's own process
+  type: library
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#Context
+- id: component.policy-reader
+  name: The library's policy reader (versioned, refuses unknown fields; accepts an ignored $schema key)
+  type: library
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-015
+- id: component.release
+  name: The release workflow that publishes procage-cli with the library
+  type: service
+  parent:
+    trustZone: tz.registry
+  attributes:
+    source: spec.md#FR-019
+- id: component.report-writer
+  name: Human summary on standard error, receipt and JSON report files
+  type: application
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-006
+- id: component.run
+  name: 'run: composes the effective policy, builds the cage (new or fit), spawns, forwards signals, collects violations
+    and the receipt'
+  type: application
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-002
+- id: component.schema
+  name: Hand-written JSON Schema files, their tests, and their publication on the site and by procage schema
+  type: library
+  parent:
+    trustZone: tz.cli
+  attributes:
+    source: spec.md#FR-014
+dataflows:
+- id: flow.args
+  name: The user passes arguments, policy files and the command
+  source: actor.user
+  destination: component.cli
+  assets:
+  - asset.effective-policy
+  attributes:
+    crosses:
+    - tz.user
+    - tz.cli
+- id: flow.install
+  name: The user installs procage-cli from crates.io
+  source: component.release
+  destination: actor.user
+  assets:
+  - asset.binary
+  attributes:
+    crosses:
+    - tz.registry
+    - tz.user
+- id: flow.policy-read
+  name: The command reads a policy file (possibly in a tree an earlier caged run could write)
+  source: tz.user
+  destination: component.policy-reader
+  assets:
+  - asset.user-files
+  - asset.effective-policy
+  attributes:
+    crosses:
+    - tz.user
+    - tz.cli
+- id: flow.schema
+  name: Editors and users fetch the schema from the site or from procage schema
+  source: component.schema
+  destination: actor.user
+  assets:
+  - asset.schema
+  attributes:
+    crosses:
+    - tz.cli
+    - tz.user
+- id: flow.spawn
+  name: The command cages and spawns the child through the library
+  source: component.run
+  destination: tz.cage
+  assets:
+  - asset.effective-policy
+  attributes:
+    crosses:
+    - tz.cli
+    - tz.cage
+- id: flow.summary
+  name: Summary to the terminal, report and receipt files, exit status to the script
+  source: component.report-writer
+  destination: actor.user
+  assets:
+  - asset.terminal-summary
+  - asset.exit-outcome
+  - asset.user-files
+  attributes:
+    crosses:
+    - tz.cli
+    - tz.user
+- id: flow.violations
+  name: Violations (child-chosen paths and process names) and the exit status return to the command
+  source: tz.cage
+  destination: component.run
+  assets:
+  - asset.terminal-summary
+  - asset.exit-outcome
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.cli
+threats:
+- id: threat.ambient-config
+  name: A configuration file or environment variable (planted by a caged run in a workspace or inherited from a
+    shell) silently changes the policy or options of a later run
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-15
+  risk:
+    impact: 75
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-016
+    assets:
+    - asset.effective-policy
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.cli
+    - flow.args
+    profile: stride
+    severity: medium
+    technique: privilege-escalation-via-config
+- id: threat.crate-name-squat
+  name: Someone publishes procage-cli or a look-alike first, and users who follow the install line get another binary
+  categories:
+  - Tampering
+  - Spoofing
+  cwes:
+  - CWE-1357
+  risk:
+    impact: 85
+    likelihood: 30
+  attributes:
+    source: spec.md#Assumptions
+    assets:
+    - asset.binary
+    status: open
+    actor: actor.registry-attacker
+    elements:
+    - flow.install
+    - component.release
+    profile: stride
+    severity: medium
+    technique: dependency-compromise
+- id: threat.exit-confusion
+  name: A script reads a refused cage or a signal death as the command's success, or a cage failure as the command's
+    own status
+  categories:
+  - Tampering
+  cwes:
+  - CWE-754
+  risk:
+    impact: 65
+    likelihood: 30
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.exit-outcome
+    status: open
+    actor: actor.user
+    elements:
+    - flow.summary
+    - component.run
+    profile: stride
+    severity: low
+    technique: output-integrity
+- id: threat.first-publish-token
+  name: The API token needed for the new crate's first publish is broad or left valid, and leaks from the release
+    pipeline
+  categories:
+  - Tampering
+  cwes:
+  - CWE-522
+  risk:
+    impact: 80
+    likelihood: 15
+  attributes:
+    source: spec.md#Assumptions
+    assets:
+    - asset.binary
+    status: open
+    actor: actor.registry-attacker
+    elements:
+    - component.release
+    profile: stride
+    severity: medium
+    technique: dependency-compromise
+- id: threat.helper-claim-erodes
+  name: The library or a binding starts relying on the binary (shelling out, looking it up), or docs present it
+    as required, so the no-helper claim becomes false
+  categories:
+  - Tampering
+  cwes:
+  - CWE-1059
+  risk:
+    impact: 55
+    likelihood: 20
+  attributes:
+    source: spec.md#Context
+    assets:
+    - asset.helper-claim
+    status: open
+    actor: actor.user
+    elements:
+    - component.library
+    - component.cli
+    profile: stride
+    severity: low
+    technique: output-integrity
+- id: threat.new-dependency
+  name: An argument-parsing or output crate added for convenience brings a compromised or vulnerable crate into
+    a binary that cages untrusted code
+  categories:
+  - Tampering
+  cwes:
+  - CWE-1357
+  risk:
+    impact: 75
+    likelihood: 20
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.binary
+    status: open
+    actor: actor.registry-attacker
+    elements:
+    - component.cli
+    - flow.install
+    profile: stride
+    severity: medium
+    technique: dependency-compromise
+- id: threat.oversized-input
+  name: A huge or endless policy document (a file or standard input) exhausts memory or hangs check and run
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-400
+  risk:
+    impact: 25
+    likelihood: 20
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.exit-outcome
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.policy-reader
+    - flow.policy-read
+    profile: stride
+    severity: low
+    technique: resource-exhaustion
+- id: threat.policy-self-widening
+  name: A caged run edits the policy file in a tree it may write, and the next procage run uses the widened policy
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-15
+  risk:
+    impact: 70
+    likelihood: 40
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.user-files
+    - asset.effective-policy
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.policy-read
+    profile: stride
+    severity: high
+    technique: privilege-escalation-via-config
+- id: threat.report-path-redirect
+  name: Caged code plants a symbolic link at the report or receipt path, so the unconfined command writes or truncates
+    another file of the user after the run
+  categories:
+  - Tampering
+  cwes:
+  - CWE-59
+  - CWE-441
+  risk:
+    impact: 80
+    likelihood: 50
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.user-files
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.report-writer
+    - flow.summary
+    profile: stride
+    severity: high
+    technique: data-tampering-at-rest
+- id: threat.run-outlives-interrupt
+  name: On Ctrl-C or termination the command exits while caged descendants keep running and no receipt is written
+  description: 'closest technique: a lifetime failure rather than exhaustion; the library''s lifetime guarantees
+    apply once the run is ended'
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-404
+  risk:
+    impact: 50
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-007
+    assets:
+    - asset.exit-outcome
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.run
+    profile: stride
+    severity: low
+    technique: resource-exhaustion
+- id: threat.schema-drift
+  name: The schema accepts a document the reader refuses, omits a field, or lacks a version the reader accepts,
+    and a tool or user treats the schema as the authority
+  categories:
+  - Tampering
+  cwes:
+  - CWE-1173
+  risk:
+    impact: 35
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-014
+    assets:
+    - asset.schema
+    - asset.effective-policy
+    status: open
+    actor: actor.user
+    elements:
+    - component.schema
+    - component.policy-reader
+    profile: stride
+    severity: medium
+    technique: stale-derived-state
+- id: threat.schema-key-loophole
+  name: 'Accepting a $schema key loosens the reader: another unknown key or a non-string value is accepted, or the
+    value changes how a policy is read'
+  categories:
+  - Tampering
+  cwes:
+  - CWE-20
+  risk:
+    impact: 60
+    likelihood: 15
+  attributes:
+    source: spec.md#FR-015
+    assets:
+    - asset.effective-policy
+    status: open
+    actor: actor.user
+    elements:
+    - component.policy-reader
+    profile: stride
+    severity: low
+    technique: injection
+- id: threat.silent-weakening
+  name: 'The command runs a weaker cage than asked: it applies a relaxation or approximation on its own, or a flag
+    adds rules the summary and the receipt do not show'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-1188
+  risk:
+    impact: 85
+    likelihood: 20
+  attributes:
+    source: spec.md#FR-004
+    assets:
+    - asset.effective-policy
+    status: open
+    actor: actor.user
+    constitution: I. Fail closed, never silently weaker
+    elements:
+    - component.run
+    - flow.args
+    profile: stride
+    severity: medium
+    technique: broken-access-control
+- id: threat.suggestion-bait
+  name: Caged code provokes denials (a shell start-up file, a hook directory) so that the printed suggestions lead
+    the user to widen the policy
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-451
+  risk:
+    impact: 60
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-005
+    assets:
+    - asset.effective-policy
+    - asset.terminal-summary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.violations
+    - component.report-writer
+    profile: stride
+    severity: medium
+    technique: privilege-escalation-via-config
+- id: threat.terminal-escape
+  name: Caged code chooses paths or process names with terminal control sequences that rewrite or hide lines of
+    the summary (a weakening suggestion, the enforcement state)
+  categories:
+  - Tampering
+  cwes:
+  - CWE-150
+  risk:
+    impact: 60
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-017
+    assets:
+    - asset.terminal-summary
+    status: open
+    actor: actor.caged-code
+    elements:
+    - flow.violations
+    - component.report-writer
+    profile: stride
+    severity: medium
+    technique: output-integrity
+mitigations:
+- id: mitigation.escape-child-text
+  name: Control characters in child-chosen text are escaped in human output; JSON output is escaped by the serializer
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.terminal-escape
+    status: required
+    kind: preventive
+    requirements:
+    - SR-003
+    touchpoints:
+    - component.report-writer
+- id: mitigation.exit-table
+  name: The exit code table (passthrough, 128+N, 125, 126, 127; 0/1/2) is fixed, tested per case, and the report
+    says whether the command started
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.exit-confusion
+    status: required
+    kind: preventive
+    requirements:
+    - SR-007
+    touchpoints:
+    - component.run
+    - component.analysis
+- id: mitigation.explicit-inputs
+  name: The command reads no configuration file and no environment variable that changes a policy or option
+  riskReduction: 95
+  attributes:
+    threats:
+    - threat.ambient-config
+    status: required
+    kind: preventive
+    requirements:
+    - SR-006
+    touchpoints:
+    - component.cli
+- id: mitigation.forward-and-end
+  name: SIGINT, SIGTERM and SIGHUP are passed to the command, then the run is ended through the library and the
+    files are written before exit
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.run-outlives-interrupt
+    status: required
+    kind: preventive
+    requirements:
+    - SR-008
+    touchpoints:
+    - component.run
+- id: mitigation.input-cap
+  name: Policy input is read up to 1 MiB and refused beyond
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.oversized-input
+    status: required
+    kind: preventive
+    requirements:
+    - SR-012
+    touchpoints:
+    - component.policy-reader
+- id: mitigation.named-consent-only
+  name: No relaxation or approximation without --relax or --accept; every rule a flag adds is listed in the summary,
+    the report and --dry-run, and is in the policy the receipt's digest names
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.silent-weakening
+    status: required
+    kind: preventive
+    requirements:
+    - SR-002
+    touchpoints:
+    - component.run
+- id: mitigation.no-library-dependency
+  name: No library or binding code path starts or looks up the binary; docs describe it as optional and keep the
+    no-helper claim
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.helper-claim-erodes
+    status: required
+    kind: preventive
+    requirements:
+    - SR-013
+    touchpoints:
+    - component.library
+- id: mitigation.report-open-first
+  name: Report and receipt files are created (mode 0600) before the command starts without following a link, kept
+    closed to the child, written after it ends; a path the policy lets the child write is refused
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.report-path-redirect
+    status: required
+    kind: preventive
+    requirements:
+    - SR-001
+    touchpoints:
+    - component.report-writer
+- id: mitigation.reserve-and-scope
+  name: The release workflow publishes procage-cli with the library; its first publish uses a token scoped to that
+    crate and revoked after Trusted Publishing is set; docs give the exact install line
+  riskReduction: 75
+  attributes:
+    threats:
+    - threat.crate-name-squat
+    - threat.first-publish-token
+    status: required
+    kind: preventive
+    requirements:
+    - SR-011
+    touchpoints:
+    - component.release
+- id: mitigation.schema-two-way-tests
+  name: Tests check the schema against the reader in both directions and per version; the command validates only
+    with the reader; the $schema key is a string, ignored, never emitted, and the only key added
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.schema-drift
+    - threat.schema-key-loophole
+    status: required
+    kind: preventive
+    requirements:
+    - SR-009
+    touchpoints:
+    - component.schema
+    - component.policy-reader
+- id: mitigation.std-only
+  name: No runtime dependency beyond the library and serde_json; the schema validator is a dev-dependency; the dependency
+    gate checks the graph
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.new-dependency
+    status: required
+    kind: preventive
+    requirements:
+    - SR-010
+    touchpoints:
+    - component.cli
+- id: mitigation.suggest-show-only
+  name: Suggestions are printed as the library phrases them, weakening ones marked, under a heading that names the
+    child as their source; nothing applies them
+  riskReduction: 60
+  attributes:
+    threats:
+    - threat.suggestion-bait
+    status: required
+    kind: preventive
+    requirements:
+    - SR-004
+    touchpoints:
+    - component.report-writer
+- id: mitigation.writable-policy-warning
+  name: run asks explain whether the child may write the policy file and warns in the summary and the report when
+    it may
+  riskReduction: 60
+  attributes:
+    threats:
+    - threat.policy-self-widening
+    status: required
+    kind: detective
+    requirements:
+    - SR-005
+    touchpoints:
+    - component.run
+requirements:
+- id: SR-001
+  statement: run MUST open the receipt and report files before the command starts, with mode 0600 and without following
+    a symbolic link, MUST keep them closed to the child, and MUST refuse (exit 125) a path the policy lets the child
+    write.
+  priority: P1
+  mitigations:
+  - mitigation.report-open-first
+  acceptance:
+  - given: a policy that lets the child write DIR
+    then: nothing runs and the exit status is 125
+    when: run is called with --report DIR/r.json
+  - given: an existing symbolic link at the report path pointing to another file
+    then: it is refused and the link target is unchanged
+    when: run is called
+  - given: a command that replaces the report path with a link during the run
+    then: the report is in the file opened at start and the link target is unchanged
+    when: the run ends
+  tasks: []
+- id: SR-002
+  statement: run MUST NOT apply a relaxation or accept an approximation that is not named with --relax or --accept,
+    and every rule added by --read, --write, --grant or --allow-host MUST appear in the summary, the report and
+    --dry-run output, and in the policy whose digest the receipt holds.
+  priority: P1
+  mitigations:
+  - mitigation.named-consent-only
+  acceptance:
+  - given: a policy with a gap on this host
+    then: nothing runs, exit 125, and the gap with its accepting argument is listed
+    when: run is called without --relax
+  - given: --write /tmp/x on a policy file
+    then: the printed policy holds the rule, the summary lists it, and the receipt digest equals the digest of the
+      printed policy
+    when: run --dry-run is called and then run
+  tasks: []
+- id: SR-003
+  statement: Human output MUST escape control characters in every child-chosen text (paths, process names, operations)
+    before writing it to the terminal.
+  priority: P1
+  mitigations:
+  - mitigation.escape-child-text
+  acceptance:
+  - given: a caged command that is denied a path containing ESC [2K and a carriage return
+    then: the bytes appear escaped and no line of the summary is overwritten
+    when: the summary is printed
+  tasks: []
+- id: SR-004
+  statement: run MUST print suggestions without applying them, mark each weakening suggestion, and MUST NOT write
+    any policy file.
+  priority: P2
+  mitigations:
+  - mitigation.suggest-show-only
+  acceptance:
+  - given: a run denied by a protect rule and by a missing grant
+    then: both suggestions appear, the protect one marked as weakening, and the policy file is byte-identical
+    when: the summary is printed
+  tasks: []
+- id: SR-005
+  statement: run MUST warn in the summary and set policy_writable_by_child in the report when the policy lets the
+    child write the policy file.
+  priority: P2
+  mitigations:
+  - mitigation.writable-policy-warning
+  acceptance:
+  - given: a policy file inside the workspace agent_workspace makes writable
+    then: the warning is printed and the report field is true
+    when: run is called
+  tasks: []
+- id: SR-006
+  statement: The command MUST NOT read any configuration file or environment variable that changes a policy or an
+    option.
+  priority: P1
+  mitigations:
+  - mitigation.explicit-inputs
+  acceptance:
+  - given: procage-like files in the working directory and home and environment variables named PROCAGE_*
+    then: the effective policy is identical to the one without them
+    when: run --dry-run is called
+  tasks: []
+- id: SR-007
+  statement: 'Exit codes MUST follow the published table: run passes the command''s status through, 128+N for signal
+    N, 125 when the command was not started under the cage, 126 and 127 for not executable and not found; check,
+    explain and diff return 0, 1 or 2; a refused cage MUST never exit 0.'
+  priority: P1
+  mitigations:
+  - mitigation.exit-table
+  acceptance:
+  - given: commands exiting 0, 1, 3, 125 and 255 and one killed by SIGTERM
+    then: procage exits 0, 1, 3, 125, 255 and 143, and the report's started field is true for all
+    when: each is run
+  - given: a gap, a missing program and a non-executable file
+    then: the exit statuses are 125, 127 and 126 and started is false
+    when: run is called
+  tasks: []
+- id: SR-008
+  statement: On SIGINT, SIGTERM or SIGHUP run MUST pass the signal to the command, end every process of the run,
+    write the receipt and report, and exit as specified.
+  priority: P2
+  mitigations:
+  - mitigation.forward-and-end
+  acceptance:
+  - given: a command that forks a descendant ignoring SIGINT
+    then: no process of the run remains, the receipt is written and the exit status is 130
+    when: run receives SIGINT
+  tasks: []
+- id: SR-009
+  statement: The schema MUST accept every policy the library writes and every version the reader accepts, every
+    invalid fixture MUST be refused by both, the command MUST validate only with the reader, and the reader MUST
+    accept only a string $schema key in addition to the format's fields, ignore its value and never emit it.
+  priority: P2
+  mitigations:
+  - mitigation.schema-two-way-tests
+  acceptance:
+  - given: every preset version, the fixtures and generated policies
+    then: all pass
+    when: they are validated against the schema
+  - given: invalid fixtures (unknown field, version 0 and 99, relative path)
+    then: both refuse them
+    when: they are validated and read
+  - given: a policy with $schema set to a number or with a second unknown key
+    then: it is refused; with a string $schema it is read and written back without it
+    when: it is read
+  tasks: []
+- id: SR-010
+  statement: The procage-cli crate MUST add no runtime dependency beyond the procage library and serde_json; the
+    schema validator MUST be a dev-dependency only.
+  priority: P1
+  mitigations:
+  - mitigation.std-only
+  acceptance:
+  - given: the published dependency graph of procage-cli
+    then: it lists only procage, its dependencies and serde_json
+    when: the dependency gate runs
+  tasks: []
+  method: ci
+- id: SR-011
+  statement: The release workflow MUST publish procage-cli together with the library; the first publish MUST use
+    a token scoped to that crate that is revoked once Trusted Publishing is configured; the docs MUST name the exact
+    install command.
+  priority: P1
+  mitigations:
+  - mitigation.reserve-and-scope
+  acceptance:
+  - given: the first release with the command
+    then: procage-cli exists on crates.io from this repository, the token is revoked, and later releases publish
+      it through Trusted Publishing
+    when: it is published
+  tasks: []
+  method: ci
+- id: SR-012
+  statement: The command MUST refuse a policy document larger than 1 MiB without reading further.
+  priority: P3
+  mitigations:
+  - mitigation.input-cap
+  acceptance:
+  - given: an endless stream on standard input
+    then: it fails with exit 2 after reading at most 1 MiB
+    when: check - is called
+  tasks: []
+- id: SR-013
+  statement: No code path of the library or the bindings MUST start, look up or require the procage binary, and
+    the README and the site MUST describe it as optional while keeping the no-helper-binary claim.
+  priority: P2
+  mitigations:
+  - mitigation.no-library-dependency
+  acceptance:
+  - given: the library and bindings sources
+    then: nothing is found, and the library's tests pass with the binary absent
+    when: they are searched for spawning or locating procage
+  tasks: []
+  method: review
+verification: []
+decisions: []
