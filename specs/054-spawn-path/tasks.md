@@ -64,3 +64,7 @@ for every enforcement claim, and every SR has acceptance scenarios.
 - T002, T003 before US1; US1 before US2 (the pool uses the slot table); T007 before T008.
 - US3, US4 (Linux) and US5 are independent of US1/US2 and of each other.
 - Phase 8 after all stories.
+
+## Phase 9: Convergence
+
+- [ ] T031 Measure SC-002 (cached ≤ 0.55 ms, link check ≤ 0.12 ms) and SC-003's proxied bound (≤ cached + 0.15 ms) with `just bench` on the idle reference Mac (load average below 1), 0.8.0 interleaved as the baseline; record host, build, date and load in research.md and the benchmark table; where a bound is missed on an idle host, record the gap and its cause (partial: measured only under load, research.md "Measured at implementation") — specs/054-spawn-path/research.md, site/content/docs/testing.md

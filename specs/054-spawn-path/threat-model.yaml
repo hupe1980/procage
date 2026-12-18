@@ -169,27 +169,27 @@ threatspec:
       Design › 5. Linux waits — `linux/supervisor.rs`, `linux/child.rs`, `unix.rs`: e5361ca69f963e4e
       Design › 6. Linux run ending — `linux/child.rs`, `linux/sys.rs`, `linux/probe.rs`: 90136446eb0a5b7b
       Design › 7. Bulk link check (macOS) — `audit.rs`, `macos/sys.rs`, `audit/bulk.rs` (new, safe): d3b5213c9fb522c4
-      Design › 8. Benchmarks, soak, docs: bfdeda5e034b03a6
+      Design › 8. Benchmarks, soak, docs: 6b90bd85772eb5cc
       'Implementation Plan: A fast and bounded spawn path': a6c993f6abc30cb7
       Project Structure: e3b0c44298fc1c14
       Project Structure › Documentation (this feature): 2965a2a0e9a2a408
       Project Structure › Source Code: 098e535ffbe4ce55
       Summary: 25840e6b2a337b85
       Technical Context: 27740585beb9c5cf
-    sha256: a591208d71ee82b319409a87e8825e2fd1bfe0264865f2ee40fa705329ce41c0
+    sha256: 46c792cc739dd05ee9185ced7d2dde6b5e6183ece4397f59282d373e6cb2ef3c
   - path: spec.md
     sections:
-      Assumptions: 6ca1cd6a45344ba4
+      Assumptions: 4250335a99dcdf94
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: 015363e8f84586fa
       Context: fca2a2d4805fa9cb
-      'Feature Specification: A fast and bounded spawn path': af59c94c95689985
+      'Feature Specification: A fast and bounded spawn path': 22a1fb74b31c255c
       Out of Scope: 20784040defe8555
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 64bbf580ce2a998f
+      Requirements › Functional Requirements: f802a729c5c5fd4c
       Requirements › Key Entities: 3a2e06c8a3d7a209
       Success Criteria: e3b0c44298fc1c14
-      Success Criteria › Measurable Outcomes: cc726138fb3adfae
+      Success Criteria › Measurable Outcomes: 1e9036ca07ddb5ca
       User Scenarios & Testing: e3b0c44298fc1c14
       User Scenarios & Testing › Edge Cases: 20a6841609037d3b
       'User Scenarios & Testing › User Story 1 - A long-running host stays bounded (Priority: P1)': cc41b437974c22e1
@@ -197,7 +197,7 @@ threatspec:
       'User Scenarios & Testing › User Story 3 - Ending a Linux run never signals a stranger (Priority: P1)': e61f6ac1bef36111
       'User Scenarios & Testing › User Story 4 - No polling on the spawn and end paths (Priority: P2)': 51acada685a25cec
       'User Scenarios & Testing › User Story 5 - A cheaper macOS link check that misses nothing (Priority: P2)': b0d2cedddbc6f2db
-    sha256: 76e104ce3fdc5eaedd9f1531134ef476655f4c1f19172ce8e7ab2772dc626419
+    sha256: 10a470d3efdb136a8995f2a311a6350eecb927de4d6d69254ff586d7b747a190
   surfaces:
   - authorization
   - external-input

@@ -182,8 +182,10 @@ marks its slot retired unless `free` consumed it (today retirement is
 ### 8. Benchmarks, soak, docs
 
 - `benches/spawn.rs`: a proxied case (macOS; Linux T1) under
-  `--features proxy` (the `bench` recipe passes it) and a run-end case
-  (spawn, `kill_all`, with violation reporting).
+  `--features proxy` (the `bench` recipe passes it) and a run-end case:
+  every case ends its run with `kill_all`, so the reporting case is
+  spawn, `kill_all`, with violation reporting; and the proxy's
+  first-connection latency.
 - Soak test (`tests/soak.rs`, macOS and Linux): 10,000 distinct-policy
   cage creations are not practical in a test (a compile each, ~10 ms), so
   the bound is tested on the cache structure with 10,000 keys and through

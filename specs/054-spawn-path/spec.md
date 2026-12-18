@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-18)
+**Status**: Implemented (2026-12-18); SC-002 and SC-003's proxied bound await a measurement on an idle reference host (T031)
 
 **Input**: procage is meant for long-running hosts that spawn many short commands (an MCP host, an agent harness, a build tool): one cage, thousands of runs. A review of the spawn path in 0.8.0 found that such a host pays for work that does not depend on the run, and in one case keeps memory it never gives back. A cached macOS spawn costs more than the published target; a proxied macOS spawn compiles its profile every time and grows the compile cache without bound; on Linux, ending a run and waiting for the violation record poll with sleeps, and ending a run signals descendants by a pid read from `/proc`, which another process may have taken meanwhile. This change makes the spawn path bounded in memory, free of polling, race-free where the kernel allows it, and measurably faster, without weakening any check.
 
@@ -346,13 +346,17 @@ directories, walk limit reached); the benchmark's cached case.
   check, the handoff snapshot, the service-socket search and the probes
   run as often as in 0.8.0.
 - **FR-011**: The spawn benchmark MUST gain a proxied case and a
-  run-end case (spawn, then `kill_all`, with violation reporting), and the
+  run-end case (spawn, then `kill_all`, with violation reporting; every
+  case now ends its run with `kill_all`, so the reporting row is that
+  case) and the proxy's first-connection latency, and the
   benchmark docs MUST state the new medians with host, build and date, and
   the revised macOS target.
 - **FR-012**: No new crate dependency; no new public API beyond the probe
   field of FR-008 and `procage_proxy::Run::close`, which tells the cage
   whether a run's accept loops ended before its listeners are reused
-  (added by the plan).
+  (added by the plan). The bulk-record parser is reachable as the hidden
+  module `procage::audit::bulk` for its fuzz target only; it is not part
+  of the documented API.
 
 ### Key Entities
 
@@ -414,18 +418,23 @@ directories, walk limit reached); the benchmark's cached case.
 - **SC-001**: After 10,000 distinct policies, the process-wide cache holds
   ≤ 32 compiled profiles; after 10,000 sequential proxied spawns of one
   cage, 0 spawns compiled and the process's compiled profiles did not
-  grow. Resident memory growth over the second loop: to be measured; the
-  target is no growth beyond noise (≤ 1 MiB).
+  grow. Resident memory growth over the second loop: no growth beyond
+  noise (≤ 1 MiB); measured +48 KiB over 10,000 spawns (research.md).
 - **SC-002**: macOS cached spawn ≤ 0.55 ms median overhead and the link
   check ≤ 0.12 ms of it, on the idle reference Mac (macOS 26 or 27).
-  Today: 0.80 ms and about 0.30 ms on 26.6.2.
+  Before: 0.80 ms and about 0.30 ms on 26.6.2. Not yet shown: measured
+  under load on 27.2 (load average about 9) the cached spawn was 1.21 ms
+  and the link check 0.34–0.40 ms, against 1.36 ms and 0.50 ms for 0.8.0
+  in the same session (research.md); the idle measurement is open.
 - **SC-003**: macOS proxied spawn ≤ cached + 0.15 ms median overhead
-  (today a compile, 9–12 ms); first proxied connection accepted within
-  1 ms median (today up to 10 ms).
+  (before, a compile, 9–12 ms); first proxied connection accepted within
+  1 ms median (before, up to 10 ms). Under load on 27.2: proxied cached
+  + 0.25–0.42 ms (bound not yet shown; idle measurement open), first
+  connection 0.09–0.17 ms (met).
 - **SC-004**: Linux T1 ≤ 1.05 ms and T2 ≤ 0.35 ms cached median overhead
   (no regression from the published numbers), and the reporting case
-  ≤ cached + 0.10 ms on both tiers; to be measured on the same hosts as
-  the published numbers.
+  ≤ cached + 0.10 ms on both tiers. Measured in Docker on the same Mac:
+  T1 1.02 ms, T2 0.32–0.35 ms, reporting + 0.09 and + 0.07 ms (met).
 - **SC-005**: 0 unrelated processes signalled in 10,000 run endings under
   forced pid reuse on T1 and T2 with process file descriptors.
 - **SC-006**: The bulk link check and the per-file walk agree on 100% of
@@ -447,8 +456,9 @@ directories, walk limit reached); the benchmark's cached case.
   seccomp profiles refuse them, hence the probe.
 - The tokio version procage supports awaits child exit without polling;
   the plan confirms it.
-- Bytecode size per compiled profile is to be measured; the bound is by
-  count, which with the measured size gives the memory bound in the docs.
+- Bytecode size per compiled profile was measured at 8–10 KiB for the v3
+  presets (research.md R1); the bound is by count (32, stated in the
+  changelog), which with that size holds about 320 KiB of bytecode.
 
 ## Out of Scope
 
