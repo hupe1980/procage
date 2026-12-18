@@ -105,8 +105,8 @@ without further questions:
   `violations`, `violation_receiver`, `receipt`, `audit`, `take_pty`,
   `dropped_env`, `tmpdir`, `detach`. `as_std()` gives `&std::process::Child`
   for what is not listed (read-only: nothing reachable through it can
-  end or reap the child behind the run's back). `kill_all` stays one
-  release as a deprecated alias of `kill`. `AsyncChild` has the same
+  end or reap the child behind the run's back). `kill_all` is removed (a
+  hard cut: no deprecated aliases). `AsyncChild` has the same
   methods, `async` where they wait.
 - Q: Is there a one-shot run? → A: Yes. `Cage::output(&mut Command)`
   pipes stdout and stderr, gives the child a null stdin, runs it to the
@@ -152,12 +152,10 @@ without further questions:
   policy fails to build a cage with an error that names the feature.
 - Q: How does the serialised format change? → A: Writers write
   `"version": 2` (the allowlist under `net`, the new `workdir`). Readers
-  accept version 1 and version 2. A version-1 document with a proxy
-  network is refused with an error that says the allowlist now belongs
-  in the policy and how to write it; every other version-1 document
-  reads as before (no workdir). The policy digest is taken over the
-  version-2 form, so a policy's digest changes once, in this release;
-  the changelog says so.
+  accept version 2 only (a hard cut, decided 2026-12-18: the project
+  keeps no compatibility before 1.0). A version-1 document is refused
+  with an error that names version 2 and points to the format reference.
+  The policy digest is taken over the version-2 form.
 - Q: How are errors split? → A: By phase, at the crate root, with the
   same variants on every OS (a variant that one OS never builds says so):
   `CageError` from `Cage::new`, `with_options`, `fit`, `explain*`;
@@ -197,8 +195,11 @@ without further questions:
 - Q: Which release? → A: One breaking minor release before 1.0 (0.10.0, after the additive
   0.9.0 that carries base V4, the trust-handoff list version 2 and the
   spawn-path work);
-  1.0 then freezes this surface. Deprecated aliases kept in it are
-  removed in 1.0.
+  1.0 then freezes this surface. A hard cut: no deprecated aliases, no
+  reader for the old format.
+- Q: Compatibility with 0.8? → A: None (decided 2026-12-18). The
+  changelog lists every change with its new form; there are no aliases
+  or shims.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -379,13 +380,14 @@ OS where the denial is reported.
 
 ---
 
-### User Story 7 - Upgrade in an afternoon (Priority: P2)
+### User Story 7 - Every change is listed with its new form (Priority: P2)
 
-A consumer of 0.8 upgrades to the breaking release by following one
-migration guide; Python and Node.js users upgrade in the same release.
+A consumer of 0.8 finds each removed or renamed item in the changelog
+with the form that replaces it; Python and Node.js change in the same
+release. There are no aliases (a hard cut).
 
-**Why this priority**: the release is breaking by design; its cost is
-the migration.
+**Why this priority**: the release is breaking by design; a complete
+list keeps its cost low without shims.
 
 **Independent Test**: every before/after pair of the guide compiles
 (after) as a doc test; the bindings' test suites pass on the new core.
@@ -408,7 +410,7 @@ the migration.
 - **`Cage::exec` with a `workdir`**: the helper changes to it before the
   exec when the command names no directory, as a spawn does.
 - **A caller's own proxy**: `Network::Loopback` with the port (macOS);
-  a gap on Linux as today. The migration guide shows it.
+  a gap on Linux as today. The changelog shows it.
 - **An empty allowlist**: cannot be built (`Allowlist::new` needs at
   least one entry), as today.
 - **Both proxy variables set by the caller on the command**: procage's
@@ -433,8 +435,8 @@ the migration.
 - **Violation kinds on Linux**: Landlock file denials are not reported
   (unchanged); reported syscalls map to `Connect`, `Signal`, `Exec` or
   `Other`.
-- **Deprecated aliases** (`kill_all`): present in this release, removed
-  in 1.0.
+- **Removed names** (`kill_all`, `procage::native`, `Grants`): no
+  aliases; the compiler names each, the changelog its replacement.
 
 ## Requirements *(mandatory)*
 
@@ -510,9 +512,9 @@ the migration.
   respawn; proxy fetch; tokio stream; MCP server over stdio) MUST build
   on every lane and run where the lane can; the README quick start MUST
   be one of them, verbatim.
-- **FR-019**: The release MUST ship a migration guide in the changelog
-  and the documentation with a before/after for every change above,
-  each "after" compiled as a doc test.
+- **FR-019**: The changelog MUST list every removed or renamed public
+  item with its replacement; the documentation shows only the new API,
+  every example compiled as a doc test.
 - **FR-020**: The Python and Node.js bindings MUST adapt in the same
   release: `workdir` from the policy, `kind` on violations, `hint` on
   errors, and the version-2 format; their other public calls stay.
@@ -602,15 +604,13 @@ the migration.
 - **SC-007**: A cached-cage `output` of `/usr/bin/true` costs no more
   than 0.2 ms over `spawn` + `wait` (median, 300 runs), and the spawn
   benchmarks do not regress by more than 5 %.
-- **SC-008**: Every before/after pair in the migration guide compiles;
-  porting the 0.8 portable test with the guide takes no change outside
-  it.
+- **SC-008**: Every removed or renamed public item of 0.8 (per
+  `cargo public-api` diff) appears in the changelog with its replacement.
 
 ## Assumptions
 
-- One breaking minor release (0.10.0) is acceptable before 1.0; consumers
-  get a migration guide and deprecated aliases where an alias is
-  unambiguous (`kill_all`).
+- One breaking minor release (0.10.0) before 1.0, as a hard cut: no
+  aliases, no old-format reader (decided 2026-12-18).
 - `Command::get_current_dir` (std, stable since 1.57) tells whether a
   command names a working directory.
 - Serving both proxy protocols per run costs one more loopback listener

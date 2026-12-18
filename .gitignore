@@ -48,3 +48,6 @@ __pycache__/
 
 # threatspec --dev install: local agent-skill copies (the .claude/ symlinks point here)
 /.specify/extensions/threatspec/.specify-dev/
+
+# Bug reports and feature requests for external projects, drafted locally (dropped once resolved).
+/FEEDBACK_*.md

@@ -34,9 +34,9 @@ impl TryFrom<std::path::PathBuf> for AbsPath { /* … */ }
 // Display: `{}` one line; `{:#}` one gap / error per line.
 ```
 
-Format: writes `"version": 2`; reads 1 and 2. Version 1 with
-`"net": {"proxy": …}` is refused:
-`policy version 1 names proxy ports; since version 2 the allowlist is in the policy: "net": {"proxy": ["crates.io", …]}`.
+Format: writes and reads `"version": 2` only (hard cut); a version-1
+document is refused with an error naming version 2 and the format
+reference.
 
 Presets: `agent_readonly`, `agent_workspace`, `build` (all versions) set
 `workdir = Some(root)`; their rules are unchanged.
@@ -84,7 +84,6 @@ impl Child {
     pub fn take_stdout(&mut self) -> Option<ChildStdout>;
     pub fn take_stderr(&mut self) -> Option<ChildStderr>;
     pub fn kill(&mut self) -> io::Result<()>;             // ends the whole run
-    #[deprecated] pub fn kill_all(&mut self) -> io::Result<()>;   // removed in 1.0
     pub fn output(self) -> Result<Output, SpawnError>;
     pub fn output_timeout(self, limit: Duration) -> Result<Output, SpawnError>;
     pub fn as_std(&self) -> &std::process::Child;
@@ -181,7 +180,7 @@ Python and Node.js: violations gain `kind` (`"read"`, `"write"`,
 `hint`; `Policy.workspace` reads the policy's `workdir`; policy JSON
 version 2 is written, versions 1 and 2 are read. Other calls unchanged.
 
-## Migration (excerpt; the full guide is in the changelog and the docs)
+## Changes (the changelog lists every one; no aliases)
 
 | 0.9 | 0.10 |
 |---|---|
