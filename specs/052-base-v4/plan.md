@@ -23,7 +23,7 @@ entries; CI also runs weekly. No new crate, no new mechanism.
 **Target Platform**: macOS 26.6 and 27.x (arm64), Linux ≥ 5.13
 **Project Type**: library (+ Python and Node.js bindings)
 **Performance Goals**: none new; three more profile lines (compile cost unchanged within noise); fewer log lines to parse per run
-**Constraints**: V1–V3 and presets v1–v3 byte-identical (pinned fixtures)
+**Constraints**: V4 leaves V1–V3 and presets v1–v3 byte-identical (pinned fixtures; only a hard-deny list version, which applies to every policy, changes them)
 **Scale/Scope**: policy crate (base, sbpl, lowering, presets), kernel facts, caged tests, two bindings, docs, CI
 
 ## Constitution Check

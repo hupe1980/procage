@@ -145,10 +145,10 @@ flowchart LR
 
 ### SR-001 (P1) — verified
 
-V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V1, V2, V3 and presets v1-v3 MUST stay byte-identical; on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
+V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
 
 - **Given** every reference policy on V4, **when** its profile is rendered, **then** removing V4's added no-report lines gives its V3 profile
-- **Given** the frozen fixtures, **when** the tests run, **then** V1-V3 and presets v1-v3 match unchanged
+- **Given** the frozen fixtures, **when** the tests run, **then** V1-V3 and presets v1-v3 match, their only differences from before V4 being hard-deny list versions
 - **Given** base V4 with violation reporting on a macOS lane, **when** the escape suite runs, **then** every canary is refused
 - Mitigations: `mitigation.strip-equals-v3`
 - Tasks: T007 ✓, T013 ✓, T015 ✓, T018 ✓

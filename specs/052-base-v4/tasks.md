@@ -33,7 +33,7 @@ for every enforcement claim, and every SR has acceptance scenarios.
 
 ## Phase 4: User Story 2 — V4 hides nothing that matters and allows nothing more (P1)
 
-**Goal**: V4 = V3 + three quiet lines; V1–V3 and presets v1–v3 unchanged; escape suite on V4.
+**Goal**: V4 = V3 + three quiet lines; V4 changes no V1–V3 rule and no preset v1–v3 line; escape suite on V4.
 **Independent test**: `cargo test -p procage-policy`; `just escape`.
 
 - [X] T013 [SR-001] [SR-004] [US2] `v4_is_v3_plus_quiet_denies` (every reference policy: the added lines are exactly the three pinned ones, before every allow; stripping them gives V3) and `v4_lowers_like_v2_on_linux`; `Exec::Never`/`Program` base test includes V4 — crates/procage-policy/tests/base.rs

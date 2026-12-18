@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-18)
+**Status**: Implemented (2026-12-18); the release gate (T023: the CI lanes and macOS 27.3) is open
 
 **Input**: Base V3 no longer keeps developer-tool records short on macOS 27.2. Measured on macOS 27.2.1 (26B131) with Xcode installed, the caged test that bounds V3's effect fails: V3 cuts the reports of the developer-tool set by about 52 % against V2, where it must cut at least 75 %. V3 is frozen, so the fix is a new base version, V4, measured on every supported macOS release, with a guard that catches the next point release early.
 
@@ -69,6 +69,13 @@ release.
 - Q: Change V3, or add V4? → A: Add V4. Bases are frozen once released: a
   change is a new version, never an edit. V1, V2 and V3 stay
   byte-identical, and presets v1–v3 with them.
+- Q: Does "byte-identical" cover the hard-deny tier? → A: No. The
+  hard-deny tier is not part of a base: its classes carry list versions of
+  their own that apply to every policy, presets of every version included
+  (the trust-handoff list version 2 of spec 053 regenerated the v1–v4
+  preset fixtures, its diff only new denies). V4 itself changes no V1–V3
+  rule and no preset v1–v3 line; presets v4 equal presets v3 apart from
+  the base whatever list version both carry.
 - Q: Quiet denies or allows? → A: Quiet denies only. Every command of the
   set succeeds under V3 on 27.2.1 with all of these refused, so no entry
   has the evidence an allow needs (a tool that fails without it). Allowing
@@ -174,7 +181,7 @@ any record.
 
 A security reviewer compares V4 with V3: the only difference is quiet deny
 rules, every one named exactly, none on a hard-deny or data-class target,
-none on user files. V1–V3 and presets v1–v3 are unchanged.
+none on user files. V4 changes no V1–V3 rule and no preset v1–v3 line.
 
 **Why this priority**: a base that loosened, or a quiet rule that hid an
 attack, would trade the record's value for silence.
@@ -268,8 +275,9 @@ the macOS version, the build and the ten largest remaining entries.
   directory MUST stay reported under V4.
 - **FR-005**: On Linux `Base::V4` MUST lower as V2 and V3; `explain` MUST
   name the construct `base-v4`, exact on both tiers.
-- **FR-006**: V1, V2 and V3 profiles and presets v1–v3 MUST stay
-  byte-identical. Presets MUST gain `v4` (each preset's v3 on Base V4),
+- **FR-006**: V4 MUST leave V1, V2 and V3 profiles and presets v1–v3
+  byte-identical (a hard-deny list version, which tightens every policy, is
+  not a base change). Presets MUST gain `v4` (each preset's v3 on Base V4),
   pinned as fixtures, and the Python and Node bindings MUST accept preset
   version 4 and base V4.
 - **FR-007**: A caged macOS test MUST run the developer-tool set under V2
@@ -308,10 +316,10 @@ the macOS version, the build and the ten largest remaining entries.
 <!-- threatspec:begin -->
 ### Security Requirements *(managed by ThreatSpec — edit threat-model.yaml)*
 
-- **SR-001** (P1): V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V1, V2, V3 and presets v1-v3 MUST stay byte-identical; on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
+- **SR-001** (P1): V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report rules MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite MUST pass on base V4 with reporting.
   - Mitigates: `threat.v4-loosens` via `mitigation.strip-equals-v3`
   - Given every reference policy on V4, when its profile is rendered, then removing V4's added no-report lines gives its V3 profile
-  - Given the frozen fixtures, when the tests run, then V1-V3 and presets v1-v3 match unchanged
+  - Given the frozen fixtures, when the tests run, then V1-V3 and presets v1-v3 match, their only differences from before V4 being hard-deny list versions
   - Given base V4 with violation reporting on a macOS lane, when the escape suite runs, then every canary is refused
 - **SR-002** (P2): Every V4 quiet entry MUST be named exactly (one information type, one bundle subpath, one service name or one literal) and MUST NOT be a target of a hard-deny rule or data class, or lie under a home directory, /Volumes or a temporary directory; com.apple.lsd.modifydb MUST stay reported.
   - Mitigates: `threat.quiet-hides-attack` via `mitigation.quiet-list-rules`
@@ -345,7 +353,8 @@ the macOS version, the build and the ten largest remaining entries.
 - **SC-002**: Every command of the set succeeds under V4 on every measured
   release.
 - **SC-003**: For every reference policy, V4 minus its added quiet rules
-  equals V3; the V1–V3 and presets v1–v3 fixtures pass unchanged.
+  equals V3; the V1–V3 and presets v1–v3 fixtures are not changed by V4
+  (only by hard-deny list versions).
 - **SC-004**: The escape suite passes on base V4 with reporting on both
   macOS CI lanes and on the local 27.2.1 and 27.3 hosts; `just ci` and the
   Linux lanes pass.

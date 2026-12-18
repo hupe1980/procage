@@ -179,26 +179,26 @@ threatspec:
       Project Structure › Documentation (this feature): e8fe68ef2c24c245
       Project Structure › Source Code (repository root): e7246e4af44c4784
       Summary: 4c1c1c6a22853cc2
-      Technical Context: 2c5958cf3c91ae12
-    sha256: 9bf90046eb9b22d27711591b990dee61024ddc450d1c73e96db0131e83ea367a
+      Technical Context: 81c8526443135456
+    sha256: e89faab7540d17bc2d39a5472c2650c7aa80e697db863c08308a6dfb8bdc8892
   - path: spec.md
     sections:
       Assumptions: 2d7fa17021d48358
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 4adb9432c6c544bf
+      Clarifications › Session 2026-12-18: 6eed9ef8ddcc3360
       Context: 6b9775851eedd943
-      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 68f223132bbc6718
+      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': f5d586f1f2fab7a1
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 473b27ad114f9d84
+      Requirements › Functional Requirements: 68614f85654abad8
       Requirements › Key Entities: b1ed4a2373866337
-      Success Criteria: c7f141e105f98329
+      Success Criteria: dad49da1bf35f38f
       User Scenarios & Testing: e3b0c44298fc1c14
       User Scenarios & Testing › Edge Cases: f715620d603b7fc4
       'User Scenarios & Testing › User Story 1 - Developer-tool records stay short on macOS 27.2 and later (Priority: P1)': 85d2a0ad15e99779
-      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': cb681170dde1c8a6
+      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': 3cf0b6c55b88637e
       'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': c1dcc63b71d5c9e7
       'User Scenarios & Testing › User Story 4 - A new macOS point release is caught before users notice (Priority: P2)': 3f7ddbcb3e05b5d9
-    sha256: 8b160aee44e6fd554d6fe26f36f9f2cf13a24b5ff8f71ddce542c87410b4d49c
+    sha256: 674f981a38cbd79e7ac1fd59f5ae37cca0dfc7b9bf45dda2614ae4141b80f2f5
   surfaces:
   - external-input
   - authorization
@@ -575,8 +575,9 @@ mitigations:
 requirements:
 - id: SR-001
   statement: 'V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report
-    rules MUST equal the V3 profile; V1, V2, V3 and presets v1-v3 MUST stay byte-identical; on Linux V4 MUST lower
-    as V2; the escape suite MUST pass on base V4 with reporting.'
+    rules MUST equal the V3 profile; V4 MUST leave the V1, V2 and V3 rules and presets v1-v3 byte-identical (a hard-deny
+    list version tightens every policy and is not a base change); on Linux V4 MUST lower as V2; the escape suite
+    MUST pass on base V4 with reporting.'
   priority: P1
   mitigations:
   - mitigation.strip-equals-v3
@@ -585,7 +586,7 @@ requirements:
     then: removing V4's added no-report lines gives its V3 profile
     when: its profile is rendered
   - given: the frozen fixtures
-    then: V1-V3 and presets v1-v3 match unchanged
+    then: V1-V3 and presets v1-v3 match, their only differences from before V4 being hard-deny list versions
     when: the tests run
   - given: base V4 with violation reporting on a macOS lane
     then: every canary is refused
