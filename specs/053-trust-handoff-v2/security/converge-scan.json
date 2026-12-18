@@ -1,6 +1,6 @@
 {
   "feature": "053-trust-handoff-v2",
-  "commit": "e81d0e9",
+  "commit": "bc93760",
   "worktree": {
     "state": "clean",
     "digest": null,
@@ -37,26 +37,26 @@
       "tasks": [
         {
           "id": "T003",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-008] [SR-014] macOS lowering: `deny file-write*` on the case-folded entry patterns of `git_entries()` replaces the `file-write-unlink` rule on `.git` \u2014 crates/procage-policy/src/lower/macos.rs"
         },
         {
           "id": "T005",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-005] [SR-014] [US1] Linux T1 walk: in a `.git`, cover `config`, `config.worktree`, `commondir`, `hooks` read-only; pin `modules`, `worktrees` and the directories below them outside a nested git directory's data; a directory with `HEAD` below them is a nested git directory (its control files read-only); unit test \u2014 crates/procage/src/linux/classes.rs"
         },
         {
           "id": "T007",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-008] [SR-012] [SR-014] [US1] macOS canaries `r39_*`: `sub/.git` as file, symbolic link, directory, rename and hard link into the name, `sub/.GIT`; rewriting an existing `.git` file; control files of `.git`, a submodule and a worktree; the container swap (rename aside, rename in); controls: commit and checkout in the repository, the submodule and the worktree, objects written; the waived class runs `git init`; after the attempts a host `git status` in each prepared directory never runs the `core.fsmonitor` canary \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T008",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-005] [SR-012] [SR-014] [US1] Linux canaries `r39_*`: T1 \u2014 writes to existing control files and the existing `.git` file fail, the container rename fails, objects are written; T2 \u2014 a write rule on the workspace is refused with the `trust-handoff` gap and works with the class waived \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -116,26 +116,26 @@
       "tasks": [
         {
           "id": "T003",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-008] [SR-014] macOS lowering: `deny file-write*` on the case-folded entry patterns of `git_entries()` replaces the `file-write-unlink` rule on `.git` \u2014 crates/procage-policy/src/lower/macos.rs"
         },
         {
           "id": "T005",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-005] [SR-014] [US1] Linux T1 walk: in a `.git`, cover `config`, `config.worktree`, `commondir`, `hooks` read-only; pin `modules`, `worktrees` and the directories below them outside a nested git directory's data; a directory with `HEAD` below them is a nested git directory (its control files read-only); unit test \u2014 crates/procage/src/linux/classes.rs"
         },
         {
           "id": "T007",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-008] [SR-012] [SR-014] [US1] macOS canaries `r39_*`: `sub/.git` as file, symbolic link, directory, rename and hard link into the name, `sub/.GIT`; rewriting an existing `.git` file; control files of `.git`, a submodule and a worktree; the container swap (rename aside, rename in); controls: commit and checkout in the repository, the submodule and the worktree, objects written; the waived class runs `git init`; after the attempts a host `git status` in each prepared directory never runs the `core.fsmonitor` canary \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T008",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-005] [SR-012] [SR-014] [US1] Linux canaries `r39_*`: T1 \u2014 writes to existing control files and the existing `.git` file fail, the container rename fails, objects are written; T2 \u2014 a write rule on the workspace is refused with the `trust-handoff` gap and works with the class waived \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -195,21 +195,21 @@
       "tasks": [
         {
           "id": "T002",
-          "done": false,
+          "done": true,
           "text": "[SR-003] [SR-004] Grow `HANDOFF_ANYWHERE` and `HANDOFF_HOME` to list version 2 (research R5 entries, each with a one-line source comment); add `HANDOFF_GIT_ENTRIES` and `HANDOFF_GIT_CONTROL`; replace `git_dir()` by `git_entries()`; `patterns(TrustHandoff)` adds the control subtrees; module docs name list version 2 \u2014 crates/procage-policy/src/presets.rs"
         },
         {
           "id": "T009",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-008] [SR-010] [SR-012] [US2] macOS canary `r07_list_v2_*`: every new name in a writable workspace and every new home path in a writable home is refused; case variants `.HUSKY/pre-commit`, `.Zed/settings.json`; controls `husky.md`, `zed-notes.txt`, `AGENTS.md`, `package.json`, `.venv/bin/python` written \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T010",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-010] [SR-012] [US2] Linux canary on T1: the same entries existing at spawn are read-only, controls written; T2 refuses a write rule on `~/.config` \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -260,26 +260,26 @@
       "tasks": [
         {
           "id": "T002",
-          "done": false,
+          "done": true,
           "text": "[SR-003] [SR-004] Grow `HANDOFF_ANYWHERE` and `HANDOFF_HOME` to list version 2 (research R5 entries, each with a one-line source comment); add `HANDOFF_GIT_ENTRIES` and `HANDOFF_GIT_CONTROL`; replace `git_dir()` by `git_entries()`; `patterns(TrustHandoff)` adds the control subtrees; module docs name list version 2 \u2014 crates/procage-policy/src/presets.rs"
         },
         {
           "id": "T009",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-008] [SR-010] [SR-012] [US2] macOS canary `r07_list_v2_*`: every new name in a writable workspace and every new home path in a writable home is refused; case variants `.HUSKY/pre-commit`, `.Zed/settings.json`; controls `husky.md`, `zed-notes.txt`, `AGENTS.md`, `package.json`, `.venv/bin/python` written \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T010",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-010] [SR-012] [US2] Linux canary on T1: the same entries existing at spawn are read-only, controls written; T2 refuses a write rule on `~/.config` \u2014 crates/procage/tests/escape_linux.rs"
         },
         {
           "id": "T014",
-          "done": false,
+          "done": true,
           "text": "[SR-004] [SR-011] [US4] hard-deny.md: list version 2 table (entry, tool, source, key), the operations that need the waiver (`git worktree add`), `HUSKY=0`, the submodule-ref caveat, T2 reach of `~/.config`; table test against the compiled lists \u2014 site/content/docs/hard-deny.md, crates/procage-policy/tests/presets.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -337,21 +337,21 @@
       "tasks": [
         {
           "id": "T005",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-005] [SR-014] [US1] Linux T1 walk: in a `.git`, cover `config`, `config.worktree`, `commondir`, `hooks` read-only; pin `modules`, `worktrees` and the directories below them outside a nested git directory's data; a directory with `HEAD` below them is a nested git directory (its control files read-only); unit test \u2014 crates/procage/src/linux/classes.rs"
         },
         {
           "id": "T006",
-          "done": false,
+          "done": true,
           "text": "[SR-005] [US1] Linux explain on T1 answers for the git-structure patterns under a writable tree; test \u2014 crates/procage-policy/src/explain/linux.rs, crates/procage-policy/tests/explain.rs"
         },
         {
           "id": "T008",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-005] [SR-012] [SR-014] [US1] Linux canaries `r39_*`: T1 \u2014 writes to existing control files and the existing `.git` file fail, the container rename fails, objects are written; T2 \u2014 a write rule on the workspace is refused with the `trust-handoff` gap and works with the class waived \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -412,16 +412,16 @@
       "tasks": [
         {
           "id": "T011",
-          "done": false,
+          "done": true,
           "text": "[SR-006] [SR-007] [US3] Audit layout check: `HEAD` file plus `objects` and `refs` directories or a `commondir` file marks a git directory; control files of every git directory and `.git` regular files recorded; `HandoffKind::Repository` doc updated; unit tests (layout, `objects` without `HEAD`, link not entered, newline name, limit) \u2014 crates/procage/src/audit.rs"
         },
         {
           "id": "T012",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-006] [SR-012] [US3] Caged audit tests: `vendor/x` created with git's layout is listed; a bare repository's changed `config` and new `hooks/post-checkout` are listed; on macOS and on Linux T1 and T2 \u2014 crates/procage/tests/audit.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -478,11 +478,11 @@
       "tasks": [
         {
           "id": "T011",
-          "done": false,
+          "done": true,
           "text": "[SR-006] [SR-007] [US3] Audit layout check: `HEAD` file plus `objects` and `refs` directories or a `commondir` file marks a git directory; control files of every git directory and `.git` regular files recorded; `HandoffKind::Repository` doc updated; unit tests (layout, `objects` without `HEAD`, link not entered, newline name, limit) \u2014 crates/procage/src/audit.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -529,21 +529,21 @@
       "tasks": [
         {
           "id": "T003",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-008] [SR-014] macOS lowering: `deny file-write*` on the case-folded entry patterns of `git_entries()` replaces the `file-write-unlink` rule on `.git` \u2014 crates/procage-policy/src/lower/macos.rs"
         },
         {
           "id": "T007",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-008] [SR-012] [SR-014] [US1] macOS canaries `r39_*`: `sub/.git` as file, symbolic link, directory, rename and hard link into the name, `sub/.GIT`; rewriting an existing `.git` file; control files of `.git`, a submodule and a worktree; the container swap (rename aside, rename in); controls: commit and checkout in the repository, the submodule and the worktree, objects written; the waived class runs `git init`; after the attempts a host `git status` in each prepared directory never runs the `core.fsmonitor` canary \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T009",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-008] [SR-010] [SR-012] [US2] macOS canary `r07_list_v2_*`: every new name in a writable workspace and every new home path in a writable home is refused; case variants `.HUSKY/pre-commit`, `.Zed/settings.json`; controls `husky.md`, `zed-notes.txt`, `AGENTS.md`, `package.json`, `.venv/bin/python` written \u2014 crates/procage/tests/escape_macos.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -580,11 +580,11 @@
       "tasks": [
         {
           "id": "T004",
-          "done": false,
+          "done": true,
           "text": "[SR-009] [SR-011] Policy tests: the waived policy differs from the unwaived one only by the class's denies; pinned list sizes and contents, Linux class paths, fixtures regenerated (diff only trust-handoff denies), profile limits for every preset \u2014 crates/procage-policy/tests/presets.rs, crates/procage-policy/tests/fixtures/presets"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -625,16 +625,16 @@
       "tasks": [
         {
           "id": "T009",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-008] [SR-010] [SR-012] [US2] macOS canary `r07_list_v2_*`: every new name in a writable workspace and every new home path in a writable home is refused; case variants `.HUSKY/pre-commit`, `.Zed/settings.json`; controls `husky.md`, `zed-notes.txt`, `AGENTS.md`, `package.json`, `.venv/bin/python` written \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T010",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-010] [SR-012] [US2] Linux canary on T1: the same entries existing at spawn are read-only, controls written; T2 refuses a write rule on `~/.config` \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -684,26 +684,26 @@
       "tasks": [
         {
           "id": "T004",
-          "done": false,
+          "done": true,
           "text": "[SR-009] [SR-011] Policy tests: the waived policy differs from the unwaived one only by the class's denies; pinned list sizes and contents, Linux class paths, fixtures regenerated (diff only trust-handoff denies), profile limits for every preset \u2014 crates/procage-policy/tests/presets.rs, crates/procage-policy/tests/fixtures/presets"
         },
         {
           "id": "T014",
-          "done": false,
+          "done": true,
           "text": "[SR-004] [SR-011] [US4] hard-deny.md: list version 2 table (entry, tool, source, key), the operations that need the waiver (`git worktree add`), `HUSKY=0`, the submodule-ref caveat, T2 reach of `~/.config`; table test against the compiled lists \u2014 site/content/docs/hard-deny.md, crates/procage-policy/tests/presets.rs"
         },
         {
           "id": "T016",
-          "done": false,
+          "done": true,
           "text": "[SR-011] [US4] CHANGELOG `## [Unreleased]` Security entry and migration note \u2014 CHANGELOG.md"
         },
         {
           "id": "T017",
-          "done": false,
+          "done": true,
           "text": "[SR-011] Performance: cached spawn benchmark and audit walk before and after; record in research.md \u2014 specs/053-trust-handoff-v2/research.md"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -758,36 +758,36 @@
       "tasks": [
         {
           "id": "T007",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-008] [SR-012] [SR-014] [US1] macOS canaries `r39_*`: `sub/.git` as file, symbolic link, directory, rename and hard link into the name, `sub/.GIT`; rewriting an existing `.git` file; control files of `.git`, a submodule and a worktree; the container swap (rename aside, rename in); controls: commit and checkout in the repository, the submodule and the worktree, objects written; the waived class runs `git init`; after the attempts a host `git status` in each prepared directory never runs the `core.fsmonitor` canary \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T008",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-005] [SR-012] [SR-014] [US1] Linux canaries `r39_*`: T1 \u2014 writes to existing control files and the existing `.git` file fail, the container rename fails, objects are written; T2 \u2014 a write rule on the workspace is refused with the `trust-handoff` gap and works with the class waived \u2014 crates/procage/tests/escape_linux.rs"
         },
         {
           "id": "T009",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-008] [SR-010] [SR-012] [US2] macOS canary `r07_list_v2_*`: every new name in a writable workspace and every new home path in a writable home is refused; case variants `.HUSKY/pre-commit`, `.Zed/settings.json`; controls `husky.md`, `zed-notes.txt`, `AGENTS.md`, `package.json`, `.venv/bin/python` written \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T010",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-003] [SR-004] [SR-010] [SR-012] [US2] Linux canary on T1: the same entries existing at spawn are read-only, controls written; T2 refuses a write rule on `~/.config` \u2014 crates/procage/tests/escape_linux.rs"
         },
         {
           "id": "T012",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-006] [SR-012] [US3] Caged audit tests: `vendor/x` created with git's layout is listed; a bare repository's changed `config` and new `hooks/post-checkout` are listed; on macOS and on Linux T1 and T2 \u2014 crates/procage/tests/audit.rs"
         },
         {
           "id": "T013",
-          "done": false,
+          "done": true,
           "text": "[SR-012] [SR-013] [US4] THREAT_MODEL.md: R-39 (redirected git metadata, mitigate) and R-40 (repository-shaped directories, detect) with canaries; R-07 names list version 2 and the harness responsibilities; `PUBLISHED` and the checks in tests/threat_model.rs \u2014 crates/procage/THREAT_MODEL.md, crates/procage/tests/threat_model.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -840,16 +840,16 @@
       "tasks": [
         {
           "id": "T013",
-          "done": false,
+          "done": true,
           "text": "[SR-012] [SR-013] [US4] THREAT_MODEL.md: R-39 (redirected git metadata, mitigate) and R-40 (repository-shaped directories, detect) with canaries; R-07 names list version 2 and the harness responsibilities; `PUBLISHED` and the checks in tests/threat_model.rs \u2014 crates/procage/THREAT_MODEL.md, crates/procage/tests/threat_model.rs"
         },
         {
           "id": "T015",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-013] [US4] audits.md, threat-model.md (site), README.md: git directories by layout, harness responsibilities (`safe.bareRepository=explicit`, `core.fsmonitor` off) \u2014 site/content/docs/audits.md, site/content/docs/threat-model.md, README.md"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [],
@@ -908,26 +908,26 @@
       "tasks": [
         {
           "id": "T003",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-008] [SR-014] macOS lowering: `deny file-write*` on the case-folded entry patterns of `git_entries()` replaces the `file-write-unlink` rule on `.git` \u2014 crates/procage-policy/src/lower/macos.rs"
         },
         {
           "id": "T005",
-          "done": false,
+          "done": true,
           "text": "[SR-001] [SR-002] [SR-005] [SR-014] [US1] Linux T1 walk: in a `.git`, cover `config`, `config.worktree`, `commondir`, `hooks` read-only; pin `modules`, `worktrees` and the directories below them outside a nested git directory's data; a directory with `HEAD` below them is a nested git directory (its control files read-only); unit test \u2014 crates/procage/src/linux/classes.rs"
         },
         {
           "id": "T007",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-008] [SR-012] [SR-014] [US1] macOS canaries `r39_*`: `sub/.git` as file, symbolic link, directory, rename and hard link into the name, `sub/.GIT`; rewriting an existing `.git` file; control files of `.git`, a submodule and a worktree; the container swap (rename aside, rename in); controls: commit and checkout in the repository, the submodule and the worktree, objects written; the waived class runs `git init`; after the attempts a host `git status` in each prepared directory never runs the `core.fsmonitor` canary \u2014 crates/procage/tests/escape_macos.rs"
         },
         {
           "id": "T008",
-          "done": false,
+          "done": true,
           "text": "[P] [SR-001] [SR-002] [SR-005] [SR-012] [SR-014] [US1] Linux canaries `r39_*`: T1 \u2014 writes to existing control files and the existing `.git` file fail, the container rename fails, objects are written; T2 \u2014 a write rule on the workspace is refused with the `trust-handoff` gap and works with the class waived \u2014 crates/procage/tests/escape_linux.rs"
         }
       ],
-      "all_tasks_done": false,
+      "all_tasks_done": true,
       "existing_verification": [],
       "evidence": {
         "test_files": [
@@ -987,18 +987,102 @@
   "decisions": [],
   "check_findings": [
     {
-      "check": "C9",
+      "check": "C6",
       "severity": "medium",
-      "location": "spec.md",
-      "summary": "spec.md changed since the model was generated: User Scenarios & Testing \u203a User Story 1 - Git metadata cannot be redirected (Priority: P1)",
-      "recommendation": "Only wording sections changed: if the edit adds no entity, flow, surface, or trust boundary, run `threatspec.sh rehash --feature-dir specs/053-trust-handoff-v2`; otherwise re-run the model command"
+      "location": "threat-model.yaml#SR-001",
+      "summary": "Requirement 'SR-001' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
     },
     {
       "check": "C6",
-      "severity": "low",
-      "location": "threat-model.yaml#requirements",
-      "summary": "14 requirements have no verification entry yet (implementation not started): SR-001, SR-002, SR-003, SR-004, SR-005, SR-006, SR-007, SR-008, SR-009, SR-010, SR-011, SR-012, SR-013, SR-014",
-      "recommendation": "Expected before implementation; run the converge command afterwards"
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-002",
+      "summary": "Requirement 'SR-002' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-003",
+      "summary": "Requirement 'SR-003' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-004",
+      "summary": "Requirement 'SR-004' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-005",
+      "summary": "Requirement 'SR-005' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-006",
+      "summary": "Requirement 'SR-006' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-007",
+      "summary": "Requirement 'SR-007' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-008",
+      "summary": "Requirement 'SR-008' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-009",
+      "summary": "Requirement 'SR-009' has no verification entry (all tasks are done but nothing verifies it)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-010",
+      "summary": "Requirement 'SR-010' has no verification entry (all tasks are done but nothing verifies it)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-011",
+      "summary": "Requirement 'SR-011' has no verification entry (all tasks are done but nothing verifies it)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-012",
+      "summary": "Requirement 'SR-012' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-013",
+      "summary": "Requirement 'SR-013' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
+    },
+    {
+      "check": "C6",
+      "severity": "medium",
+      "location": "threat-model.yaml#SR-014",
+      "summary": "Requirement 'SR-014' has no verification entry (all tasks are done but nothing verifies it; HIGH once converge has run)",
+      "recommendation": "Run the converge command after implementation or record evidence"
     }
   ],
   "metrics": {
@@ -1021,8 +1105,7 @@
     "requirements_verified": 0,
     "decisions": 0,
     "findings": {
-      "medium": 1,
-      "low": 1
+      "medium": 14
     }
   },
   "notes": [],

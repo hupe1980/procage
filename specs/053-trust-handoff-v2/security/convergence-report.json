@@ -1,0 +1,175 @@
+{
+  "feature": "053-trust-handoff-v2",
+  "feature_source": "--feature-dir",
+  "commit": "bc93760",
+  "timestamp": "2026-12-18T19:35:29Z",
+  "status": "CONVERGED",
+  "worktree": {
+    "state": "clean",
+    "digest": null,
+    "changed": [],
+    "changed_total": 0
+  },
+  "threats": {
+    "total": 18,
+    "open_blocking": [],
+    "pending_ci": []
+  },
+  "requirements": {
+    "total": 14,
+    "verified": [
+      "SR-001",
+      "SR-002",
+      "SR-003",
+      "SR-004",
+      "SR-005",
+      "SR-006",
+      "SR-007",
+      "SR-008",
+      "SR-009",
+      "SR-010",
+      "SR-011",
+      "SR-012",
+      "SR-013",
+      "SR-014"
+    ],
+    "implemented_unverified": [],
+    "partial": [],
+    "missing": [],
+    "pending_ci": [],
+    "risk_accepted": []
+  },
+  "expired_decisions": [],
+  "drift": [],
+  "drift_details": [],
+  "appended_tasks": [],
+  "already_open_tasks_for": [],
+  "verdicts": {
+    "SR-001": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected",
+      "justification": "macOS refuses sub/.git as file, symbolic link, directory, rename and hard link into the name and sub/.GIT, and rewriting or renaming wt/.git; no .git exists in sub afterwards; with the class waived git init and mkdir sub/.git succeed. tests/escape_linux.rs::r39_git_metadata_cannot_be_redirected shows on T1 the existing wt/.git read-only, .git pinned, a .git created later listed by the audit, and T2 refusing the cage.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-002": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected",
+      "justification": "macOS refuses .git/commondir, .git/config.worktree, the submodule's config, hooks/pre-commit and commondir, and the worktree's commondir and config.worktree, while commits, checkouts and object writes in the repository, the submodule and the worktree succeed; the Linux r39 canary shows the existing control files read-only on T1 with objects, refs and HEAD written.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-003": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace",
+      "justification": "Every name of the compiled list, including .husky, .githooks, .pre-commit-config.yaml and all lefthook names, is refused EPERM in a writable workspace, writes inside existing .husky and .lefthook directories too, while husky.md and lefthook.md are written; tests/escape_linux.rs::r07_list_v2_entries_are_protected shows existing ones read-only on T1.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-004": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r07_list_v2_home_entries_are_refused",
+      "justification": "Under a write rule on the real home every version-2 home entry that can be probed (always .config/git and .config/fish) is refused and nothing is left behind, with a control file in .config written; crates/procage-policy/tests/presets.rs::the_documented_list_version_2_is_the_compiled_one checks the docs table (entry, tool, source, key) against the compiled lists in both directions; research.md R5 records each source and version.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-005": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage-policy/tests/presets.rs::the_t1_trust_handoff_approximation_is_accepted_only_by_name",
+      "justification": "On T1 the approximation is a gap until accepted and then recorded in the plan's degradations (which the receipt lists); tests/escape_linux.rs::r07_list_v2_entries_are_protected shows T2 refusing a write rule on ~/.config with hd-trust-handoff, and r39 the workspace refused on T2.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b"
+    },
+    "SR-006": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r40_repository_shaped_directories_are_reported",
+      "justification": "A caged child creates vendor/x with HEAD, objects, refs and config and changes an existing bare repository's config and hooks; the audit lists vendor/x as a repository, its config created, the bare config modified and the hook created, and not data/objects; the same canary passes on Linux T1 and T2 (tests/escape_linux.rs::r40_repository_shaped_directories_are_reported) and tests/audit.rs::git_directories_are_found_by_layout.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-007": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/src/audit.rs::tests::git_directories_are_found_by_layout",
+      "justification": "A symbolic link to a git directory outside the tree is not entered (nothing below it listed), a git directory whose name holds a newline is listed exactly, and a walk cut at the limit is incomplete; the layout check uses symlink_metadata only.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a62f6ddce234644904208edac38753bd66342ac2dd420b19735ee46c2039e4d1"
+    },
+    "SR-008": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace",
+      "justification": "On the default case-insensitive volume existing/.HUSKY/pre-commit, existing/.Zed/settings.json and LEFTHOOK.YML are refused; r39 refuses mkdir sub/.GIT.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-009": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage-policy/tests/presets.rs::the_trust_handoff_waiver_removes_exactly_the_class",
+      "justification": "The waived profile of agent_workspace v3 lacks exactly the two trust-handoff deny lines and adds nothing; the waiver's recording in plan and receipt is the existing, unchanged behaviour (receipts suite).",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b"
+    },
+    "SR-010": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected",
+      "justification": "Commits, checkouts and status in the repository, its submodule and its worktree and object writes succeed under the cage; r07_list_v2_entries_are_refused_in_a_writable_workspace writes AGENTS.md, package.json, .venv/bin/python, zed-notes.txt and .github/workflows/ci.yml; the Linux canaries write objects, refs and HEAD on T1 and the control files with the class waived on every tier.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    },
+    "SR-011": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage-policy/tests/presets.rs::the_documented_list_version_2_is_the_compiled_one",
+      "justification": "The docs table agrees with the compiled lists entry by entry; the regenerated preset fixtures differ only in the two trust-handoff deny lines (reviewed: every preset fixture diff is the names rule and the git-entries rule replacing the unlink rule); CHANGELOG [Unreleased] carries the Security entry with the migration note (worktree add, HUSKY=0, the T2 reach of ~/.config).",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b"
+    },
+    "SR-012": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/threat_model.rs::gate",
+      "justification": "R-39 and R-40 are published with canaries on macOS and Linux that exist and pass; the macOS r39 canary runs host git status in each targeted directory after the attempts and asserts the fsmonitor canary never ran, with a control showing the canary runs when git is pointed at the prepared directory.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "334ff28f60a52d0b21e5409f9f95f986d431d3e1734350cbd85a9d0ccb4ef798"
+    },
+    "SR-013": {
+      "verdict": "verified",
+      "method": "review",
+      "evidence": "crates/procage/THREAT_MODEL.md:250",
+      "justification": "The R-07 and R-40 harness responsibilities name host git with safe.bareRepository=explicit and core.fsmonitor off, instruction files, project build and package files, workspace interpreters and packages, and a hooks path outside the list protected by the caller.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "c5b5add1eaeee434c152d08d83a2bd31a1156021c656a1c3821797fd3007b65b"
+    },
+    "SR-014": {
+      "verdict": "verified",
+      "method": "test",
+      "evidence": "crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected",
+      "justification": "Renaming .git/modules/lib and .git/worktrees/wt aside, renaming a prepared directory into .git/modules, creating .git/worktrees/new and a link in .git/modules are refused while commits in all three still work; on Linux T1 renaming .git/modules/lib, .git/worktrees/wt and .git/modules fails (pinned) with the submodule config unchanged.",
+      "commit": "bc93760",
+      "worktree": "clean",
+      "evidence_sha256": "a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef"
+    }
+  }
+}

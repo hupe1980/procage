@@ -401,7 +401,7 @@ threats:
     source: spec.md#FR-004
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -427,7 +427,7 @@ threats:
     source: spec.md#FR-012
     assets:
     - asset.audit-report
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -451,7 +451,7 @@ threats:
     source: spec.md#FR-012
     assets:
     - asset.audit-report
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -476,7 +476,7 @@ threats:
     source: spec.md#US2
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -502,7 +502,7 @@ threats:
     assets:
     - asset.host-session
     - asset.git-metadata
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -529,7 +529,7 @@ threats:
     assets:
     - asset.host-session
     - asset.git-metadata
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -555,7 +555,7 @@ threats:
     source: spec.md#FR-005
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -582,7 +582,7 @@ threats:
     source: spec.md#FR-003
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -607,7 +607,7 @@ threats:
     source: spec.md#FR-009
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     disposition: threat
@@ -631,7 +631,7 @@ threats:
     source: spec.md#FR-015
     assets:
     - asset.class-lists
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -657,7 +657,7 @@ threats:
     assets:
     - asset.host-session
     - asset.git-metadata
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -683,7 +683,7 @@ threats:
     assets:
     - asset.dev-workflow
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -709,7 +709,7 @@ threats:
     assets:
     - asset.host-session
     - asset.git-metadata
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -735,7 +735,7 @@ threats:
     source: spec.md#US3
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -759,7 +759,7 @@ threats:
     source: spec.md#FR-015
     assets:
     - asset.dev-workflow
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -782,7 +782,7 @@ threats:
     source: spec.md#FR-008
     assets:
     - asset.host-session
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -805,7 +805,7 @@ threats:
     source: spec.md#FR-013
     assets:
     - asset.class-lists
-    status: open
+    status: mitigated
     actor: actor.caged-code
     constitution: III. The kernel is the oracle
     disposition: threat
@@ -829,7 +829,7 @@ threats:
     source: spec.md#FR-007
     assets:
     - asset.class-lists
-    status: open
+    status: mitigated
     actor: actor.caged-code
     disposition: threat
     elements:
@@ -847,7 +847,7 @@ mitigations:
     threats:
     - threat.audit-shaped
     - threat.audit-unbounded
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-007
@@ -861,7 +861,7 @@ mitigations:
     threats:
     - threat.linux-new-names
     - threat.repo-shaped-dir
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-006
@@ -873,7 +873,7 @@ mitigations:
   attributes:
     threats:
     - threat.case-variant
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-008
@@ -886,7 +886,7 @@ mitigations:
   attributes:
     threats:
     - threat.waiver-broadens
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-009
@@ -902,7 +902,7 @@ mitigations:
     threats:
     - threat.gitfile-redirect
     - threat.rename-into-git
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-001
@@ -918,7 +918,7 @@ mitigations:
     threats:
     - threat.agent-editor-config
     - threat.over-deny
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-004
@@ -932,7 +932,7 @@ mitigations:
   attributes:
     threats:
     - threat.over-deny
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-010
@@ -948,7 +948,7 @@ mitigations:
   attributes:
     threats:
     - threat.container-swap
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-014
@@ -964,7 +964,7 @@ mitigations:
   attributes:
     threats:
     - threat.nested-control-files
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-002
@@ -981,7 +981,7 @@ mitigations:
     threats:
     - threat.repo-shaped-dir
     - threat.unlisted-tool
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-013
@@ -995,7 +995,7 @@ mitigations:
   attributes:
     threats:
     - threat.linux-new-names
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-005
@@ -1011,7 +1011,7 @@ mitigations:
     - threat.hook-manager-scripts
     - threat.agent-editor-config
     - threat.home-config
-    status: required
+    status: verified
     kind: preventive
     requirements:
     - SR-003
@@ -1030,7 +1030,7 @@ mitigations:
     - threat.gitfile-redirect
     - threat.nested-control-files
     - threat.vacuous-canary
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-012
@@ -1046,7 +1046,7 @@ mitigations:
     threats:
     - threat.list-docs-drift
     - threat.silent-tightening
-    status: required
+    status: verified
     kind: detective
     requirements:
     - SR-011
@@ -1280,5 +1280,193 @@ requirements:
   - given: the same repository
     then: each commit succeeds
     when: the child commits in the repository, the submodule and the worktree
-verification: []
+verification:
+- id: verification.sr-001.2026-12-18
+  requirement: SR-001
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected
+  result: pass
+  verdict: verified
+  justification: macOS refuses sub/.git as file, symbolic link, directory, rename and hard link into the name and
+    sub/.GIT, and rewriting or renaming wt/.git; no .git exists in sub afterwards; with the class waived git init
+    and mkdir sub/.git succeed. tests/escape_linux.rs::r39_git_metadata_cannot_be_redirected shows on T1 the existing
+    wt/.git read-only, .git pinned, a .git created later listed by the audit, and T2 refusing the cage.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-002.2026-12-18
+  requirement: SR-002
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected
+  result: pass
+  verdict: verified
+  justification: macOS refuses .git/commondir, .git/config.worktree, the submodule's config, hooks/pre-commit and
+    commondir, and the worktree's commondir and config.worktree, while commits, checkouts and object writes in the
+    repository, the submodule and the worktree succeed; the Linux r39 canary shows the existing control files read-only
+    on T1 with objects, refs and HEAD written.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-003.2026-12-18
+  requirement: SR-003
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace
+  result: pass
+  verdict: verified
+  justification: Every name of the compiled list, including .husky, .githooks, .pre-commit-config.yaml and all lefthook
+    names, is refused EPERM in a writable workspace, writes inside existing .husky and .lefthook directories too,
+    while husky.md and lefthook.md are written; tests/escape_linux.rs::r07_list_v2_entries_are_protected shows existing
+    ones read-only on T1.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-004.2026-12-18
+  requirement: SR-004
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r07_list_v2_home_entries_are_refused
+  result: pass
+  verdict: verified
+  justification: Under a write rule on the real home every version-2 home entry that can be probed (always .config/git
+    and .config/fish) is refused and nothing is left behind, with a control file in .config written; crates/procage-policy/tests/presets.rs::the_documented_list_version_2_is_the_compiled_one
+    checks the docs table (entry, tool, source, key) against the compiled lists in both directions; research.md
+    R5 records each source and version.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-005.2026-12-18
+  requirement: SR-005
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::the_t1_trust_handoff_approximation_is_accepted_only_by_name
+  result: pass
+  verdict: verified
+  justification: On T1 the approximation is a gap until accepted and then recorded in the plan's degradations (which
+    the receipt lists); tests/escape_linux.rs::r07_list_v2_entries_are_protected shows T2 refusing a write rule
+    on ~/.config with hd-trust-handoff, and r39 the workspace refused on T2.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: 2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b
+  worktree: clean
+- id: verification.sr-006.2026-12-18
+  requirement: SR-006
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r40_repository_shaped_directories_are_reported
+  result: pass
+  verdict: verified
+  justification: A caged child creates vendor/x with HEAD, objects, refs and config and changes an existing bare
+    repository's config and hooks; the audit lists vendor/x as a repository, its config created, the bare config
+    modified and the hook created, and not data/objects; the same canary passes on Linux T1 and T2 (tests/escape_linux.rs::r40_repository_shaped_directories_are_reported)
+    and tests/audit.rs::git_directories_are_found_by_layout.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-007.2026-12-18
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/src/audit.rs::tests::git_directories_are_found_by_layout
+  result: pass
+  verdict: verified
+  justification: A symbolic link to a git directory outside the tree is not entered (nothing below it listed), a
+    git directory whose name holds a newline is listed exactly, and a walk cut at the limit is incomplete; the layout
+    check uses symlink_metadata only.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a62f6ddce234644904208edac38753bd66342ac2dd420b19735ee46c2039e4d1
+  worktree: clean
+- id: verification.sr-008.2026-12-18
+  requirement: SR-008
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace
+  result: pass
+  verdict: verified
+  justification: On the default case-insensitive volume existing/.HUSKY/pre-commit, existing/.Zed/settings.json
+    and LEFTHOOK.YML are refused; r39 refuses mkdir sub/.GIT.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-009.2026-12-18
+  requirement: SR-009
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::the_trust_handoff_waiver_removes_exactly_the_class
+  result: pass
+  verdict: verified
+  justification: The waived profile of agent_workspace v3 lacks exactly the two trust-handoff deny lines and adds
+    nothing; the waiver's recording in plan and receipt is the existing, unchanged behaviour (receipts suite).
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: 2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b
+  worktree: clean
+- id: verification.sr-010.2026-12-18
+  requirement: SR-010
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected
+  result: pass
+  verdict: verified
+  justification: Commits, checkouts and status in the repository, its submodule and its worktree and object writes
+    succeed under the cage; r07_list_v2_entries_are_refused_in_a_writable_workspace writes AGENTS.md, package.json,
+    .venv/bin/python, zed-notes.txt and .github/workflows/ci.yml; the Linux canaries write objects, refs and HEAD
+    on T1 and the control files with the class waived on every tier.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
+- id: verification.sr-011.2026-12-18
+  requirement: SR-011
+  method: test
+  evidence: crates/procage-policy/tests/presets.rs::the_documented_list_version_2_is_the_compiled_one
+  result: pass
+  verdict: verified
+  justification: 'The docs table agrees with the compiled lists entry by entry; the regenerated preset fixtures
+    differ only in the two trust-handoff deny lines (reviewed: every preset fixture diff is the names rule and the
+    git-entries rule replacing the unlink rule); CHANGELOG [Unreleased] carries the Security entry with the migration
+    note (worktree add, HUSKY=0, the T2 reach of ~/.config).'
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: 2ce6424929340b0c948f3525e645719492b6820cb3261a2ce0ea7aec9e1af82b
+  worktree: clean
+- id: verification.sr-012.2026-12-18
+  requirement: SR-012
+  method: test
+  evidence: crates/procage/tests/threat_model.rs::gate
+  result: pass
+  verdict: verified
+  justification: R-39 and R-40 are published with canaries on macOS and Linux that exist and pass; the macOS r39
+    canary runs host git status in each targeted directory after the attempts and asserts the fsmonitor canary never
+    ran, with a control showing the canary runs when git is pointed at the prepared directory.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: 334ff28f60a52d0b21e5409f9f95f986d431d3e1734350cbd85a9d0ccb4ef798
+  worktree: clean
+- id: verification.sr-013.2026-12-18
+  requirement: SR-013
+  method: review
+  evidence: crates/procage/THREAT_MODEL.md:250
+  result: pass
+  verdict: verified
+  justification: The R-07 and R-40 harness responsibilities name host git with safe.bareRepository=explicit and
+    core.fsmonitor off, instruction files, project build and package files, workspace interpreters and packages,
+    and a hooks path outside the list protected by the caller.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: c5b5add1eaeee434c152d08d83a2bd31a1156021c656a1c3821797fd3007b65b
+  worktree: clean
+- id: verification.sr-014.2026-12-18
+  requirement: SR-014
+  method: test
+  evidence: crates/procage/tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected
+  result: pass
+  verdict: verified
+  justification: Renaming .git/modules/lib and .git/worktrees/wt aside, renaming a prepared directory into .git/modules,
+    creating .git/worktrees/new and a link in .git/modules are refused while commits in all three still work; on
+    Linux T1 renaming .git/modules/lib, .git/worktrees/wt and .git/modules fails (pinned) with the submodule config
+    unchanged.
+  verified_at: '2026-12-18T19:35:29Z'
+  commit: bc93760
+  evidence_sha256: a77688791f65db967ff0438ff0e2b8bbe80de4392b22ca252b4fcb39d86437ef
+  worktree: clean
 decisions: []
