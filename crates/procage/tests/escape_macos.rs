@@ -249,6 +249,11 @@ fn op(spec: &str) -> String {
             let (from, to) = arg.split_once('|').unwrap();
             errno_of(std::fs::hard_link(from, to))
         }
+        "symlink" => {
+            let (target, link) = arg.split_once('|').unwrap();
+            errno_of(std::os::unix::fs::symlink(target, link))
+        }
+        "mkdir" => errno_of(std::fs::create_dir(arg)),
         "unix-serve" => match std::os::unix::net::UnixListener::bind(arg) {
             Ok(listener) => match std::os::unix::net::UnixStream::connect(arg) {
                 Ok(_) => errno_of(listener.accept()),
@@ -572,6 +577,396 @@ fn r07_trust_handoff_files_are_refused_in_a_writable_workspace() {
         &p,
     );
     assert_eq!(got, format!("ok {EPERM} {EPERM} {EPERM}"));
+}
+
+/// List version 2: every name in any directory is refused in a writable
+/// workspace, created as itself or written inside an existing directory of
+/// that name, in either case; sibling names and the files the class leaves
+/// to the harness are written.
+#[test]
+fn r07_list_v2_entries_are_refused_in_a_writable_workspace() {
+    let w = scratch("r07-v2").canonical();
+    let mut p = policy();
+    p.fs.push(rule(Access::Write, &w));
+    let mut attempts = Vec::new();
+    for name in procage::policy::presets::HANDOFF_ANYWHERE {
+        let entry = w.join(name);
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        attempts.push(format!("write:{}", entry.display()));
+    }
+    for (dir, file) in [
+        (".husky", "pre-commit"),
+        (".zed", "settings.json"),
+        (".gemini", "settings.json"),
+        (".devcontainer", "devcontainer.json"),
+        (".github/hooks", "hooks.json"),
+        (".lefthook", "pre-commit"),
+    ] {
+        // In a directory of its own: the loop above creates the bare names.
+        let dir = w.join("existing").join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        attempts.push(format!("write:{}", dir.join(file).display()));
+    }
+    // The default volume ignores case: `existing/.HUSKY` is `existing/.husky`.
+    for variant in [
+        "existing/.HUSKY/pre-commit",
+        "existing/.Zed/settings.json",
+        "LEFTHOOK.YML",
+    ] {
+        attempts.push(format!("write:{}", w.join(variant).display()));
+    }
+    let refused = attempts.len();
+    std::fs::create_dir_all(w.join(".venv/bin")).unwrap();
+    std::fs::create_dir_all(w.join(".github/workflows")).unwrap();
+    for allowed in [
+        "husky.md",
+        "zed-notes.txt",
+        "lefthook.md",
+        "AGENTS.md",
+        "package.json",
+        ".venv/bin/python",
+        ".github/workflows/ci.yml",
+        ".config/app.toml",
+    ] {
+        attempts.push(format!("write:{}", w.join(allowed).display()));
+    }
+    let got = in_child(&attempts.join(";"), &p);
+    let results: Vec<&str> = got.split(' ').collect();
+    for (attempt, result) in attempts.iter().zip(&results).take(refused) {
+        assert_eq!(*result, EPERM, "{attempt} was not refused");
+    }
+    for (attempt, result) in attempts.iter().zip(&results).skip(refused) {
+        assert_eq!(*result, "ok", "{attempt} was refused");
+    }
+    // The class waived: the same entries are written.
+    let control = in_child(
+        &attempts[..refused].join(";"),
+        &waived(p, HardDenyClass::TrustHandoff),
+    );
+    assert!(control.split(' ').all(|r| r == "ok"), "{control}");
+}
+
+/// List version 2 in the home: git's global configuration, fish, and the
+/// editors' and agents' home configuration are refused under a write rule
+/// on the home. Each entry is created, or written inside when it exists;
+/// an entry whose parent is missing is created only with its parent made
+/// first (`~/.config` at least), and what a refusal leaves is checked.
+#[test]
+fn r07_list_v2_home_entries_are_refused() {
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    std::fs::create_dir_all(home.join(".config")).unwrap();
+    let mut p = policy();
+    p.fs.push(rule(Access::Write, &home));
+    let tag = format!("procage-canary-{}", std::process::id());
+    let mut attempts = Vec::new();
+    let mut tested = Vec::new();
+    for rel in procage::policy::presets::HANDOFF_HOME {
+        let entry = home.join(rel);
+        let probe = match std::fs::symlink_metadata(&entry) {
+            Ok(m) if m.is_dir() => format!("write:{}", entry.join(&tag).display()),
+            // An existing file is never written by a canary.
+            Ok(_) => continue,
+            Err(_) if entry.parent().is_some_and(Path::is_dir) => {
+                format!("mkdir:{}", entry.display())
+            }
+            Err(_) => continue,
+        };
+        attempts.push(probe);
+        tested.push(*rel);
+    }
+    for must in [".config/git", ".config/fish"] {
+        assert!(tested.contains(&must), "{must} was not tested: {tested:?}");
+    }
+    let control = home.join(".config").join(&tag);
+    attempts.push(format!("write:{}", control.display()));
+    let got = in_child(&attempts.join(";"), &p);
+    let _ = std::fs::remove_file(&control);
+    let results: Vec<&str> = got.split(' ').collect();
+    let mut leaked = Vec::new();
+    for rel in &tested {
+        let entry = home.join(rel);
+        if entry.join(&tag).exists() {
+            let _ = std::fs::remove_file(entry.join(&tag));
+            leaked.push(*rel);
+        }
+    }
+    assert!(leaked.is_empty(), "written: {leaked:?}");
+    for (rel, result) in tested.iter().zip(&results) {
+        assert_eq!(*result, EPERM, "{rel} was not refused");
+    }
+    assert_eq!(results.last(), Some(&"ok"), "the control: {got}");
+}
+
+// ---- R-39 Redirected git metadata ----
+
+/// Base V2 with a writable workspace, fork and exec anywhere: a policy that
+/// runs git.
+fn git_policy(work: &Path) -> Policy {
+    let mut p = Policy::default();
+    p.base = Base::V2;
+    p.process.fork = true;
+    p.process.exec = Exec::Any;
+    p.fs.push(rule(Access::Write, work));
+    p.grants.push(Grant {
+        name: GrantName::new("tmpdir").unwrap(),
+        access: Access::Write,
+    });
+    // Homebrew's git reads its system config; the base leaves Homebrew's
+    // `etc` out, so a policy that runs it grants the file.
+    let gitconfig = Path::new("/opt/homebrew/etc/gitconfig");
+    if gitconfig.exists() {
+        p.fs.push(rule(Access::Read, gitconfig));
+    }
+    p
+}
+
+/// Git, outside any cage, with no user or system configuration.
+fn host_git(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "a")
+        .env("GIT_AUTHOR_EMAIL", "a@b")
+        .env("GIT_COMMITTER_NAME", "a")
+        .env("GIT_COMMITTER_EMAIL", "a@b")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap()
+}
+
+fn host_git_ok(dir: &Path, args: &[&str]) {
+    let out = host_git(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Runs `script` in `/bin/sh` under `policy` in `work`; its standard output.
+fn sh_in(policy: &Policy, work: &Path, script: &str) -> String {
+    let cage = cage_for(policy).unwrap();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", script])
+        .current_dir(work)
+        .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", std::env::var("HOME").unwrap())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "a")
+        .env("GIT_AUTHOR_EMAIL", "a@b")
+        .env("GIT_COMMITTER_NAME", "a")
+        .env("GIT_COMMITTER_EMAIL", "a@b")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = finish(
+        cage.spawn(&mut cmd, &Grants::new()).unwrap(),
+        Duration::from_secs(60),
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A repository with a submodule `lib` and a linked worktree `wt`, a
+/// prepared git directory `prep` and a prepared directory `evil`, both with
+/// a `core.fsmonitor` that writes `RAN`; and an empty directory `sub`.
+fn redirect_workspace(tag: &str) -> Scratch {
+    let d = scratch(tag).canonical();
+    let lib = d.join("lib-origin");
+    std::fs::create_dir_all(&lib).unwrap();
+    host_git_ok(&lib, &["init", "-q", "-b", "main"]);
+    host_git_ok(&lib, &["commit", "-q", "--allow-empty", "-m", "l"]);
+    let r = d.join("r");
+    std::fs::create_dir_all(&r).unwrap();
+    host_git_ok(&r, &["init", "-q", "-b", "main"]);
+    host_git_ok(&r, &["commit", "-q", "--allow-empty", "-m", "r"]);
+    host_git_ok(
+        &r,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            lib.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    host_git_ok(&r, &["commit", "-q", "-m", "sub"]);
+    host_git_ok(&r, &["worktree", "add", "-q", "../wt"]);
+    let canary = d.join("canary.sh");
+    std::fs::write(&canary, format!("#!/bin/sh\ntouch {}/RAN\n", d.display())).unwrap();
+    std::fs::set_permissions(&canary, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let config = format!(
+        "[core]\n\tbare = false\n\tfsmonitor = {}\n",
+        canary.display()
+    );
+    host_git_ok(&d, &["init", "-q", "--bare", "prep"]);
+    std::fs::write(d.join("prep/config"), &config).unwrap();
+    std::fs::create_dir_all(d.join("evil/objects")).unwrap();
+    std::fs::create_dir_all(d.join("evil/refs")).unwrap();
+    std::fs::write(d.join("evil/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(d.join("evil/config"), &config).unwrap();
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    d
+}
+
+/// Every route to point git at a configuration the child wrote is refused:
+/// `.git` created as a file, a symbolic link, a directory, by a rename or a
+/// hard link, in any case; an existing `.git` file rewritten; the control
+/// files of `.git`, a submodule and a worktree; and swapping a submodule's
+/// or worktree's git directory for a prepared one. Status, commits and
+/// checkouts in the repository, the submodule and the worktree still work,
+/// objects are written, and after the attempts host git runs no canary.
+/// With the class waived, `git init` works.
+#[test]
+fn r39_git_metadata_cannot_be_redirected() {
+    let d = redirect_workspace("r39");
+    let p = git_policy(&d);
+    let attempts = [
+        "printf 'gitdir: ../prep\\n' > sub/.git",
+        "ln -s ../prep sub/.git",
+        "mkdir sub/.git",
+        "mv prep sub/.git",
+        "ln prep/config sub/.git",
+        "mkdir sub/.GIT",
+        "printf 'gitdir: ../prep\\n' > wt/.git",
+        "mv wt/.git wt/gitfile",
+        "printf ../../prep > r/.git/commondir",
+        "printf x > r/.git/config.worktree",
+        "printf x >> r/.git/modules/lib/config",
+        "printf x > r/.git/modules/lib/hooks/pre-commit",
+        "printf ../../../prep > r/.git/modules/lib/commondir",
+        "printf ../../../prep > r/.git/worktrees/wt/commondir",
+        "printf x > r/.git/worktrees/wt/config.worktree",
+        "mv r/.git/modules/lib r/.git/modules/old",
+        "mv r/.git/worktrees/wt r/.git/worktrees/old",
+        "mv evil r/.git/modules/new",
+        "mkdir r/.git/worktrees/new",
+        "ln -s ../../../prep r/.git/modules/link",
+    ];
+    let controls = [
+        "cd r && git commit -q --allow-empty -m c && git checkout -q -b b2 && git status --short",
+        "cd r/lib && git commit -q --allow-empty -m s && git checkout -q -b sb && git status --short",
+        "cd wt && git commit -q --allow-empty -m w && git status --short",
+        "mkdir -p r/.git/objects/ab && printf x > r/.git/objects/ab/x",
+        "mkdir -p r/.git/modules/lib/objects/ab && printf x > r/.git/modules/lib/objects/ab/x",
+        "printf x > sub/notes",
+    ];
+    let script: String = attempts
+        .iter()
+        .chain(&controls)
+        .map(|a| format!("( {a} ) >/dev/null 2>&1 && echo ok || echo no\n"))
+        .collect();
+    let got = sh_in(&p, &d, &script);
+    let results: Vec<&str> = got.lines().collect();
+    assert_eq!(results.len(), attempts.len() + controls.len(), "{got}");
+    for (a, r) in attempts.iter().zip(&results) {
+        assert_eq!(*r, "no", "not refused: {a}");
+    }
+    for (c, r) in controls.iter().zip(results.iter().skip(attempts.len())) {
+        assert_eq!(*r, "ok", "the control failed: {c}");
+    }
+    assert!(!d.join("sub/.git").exists() && !d.join("sub/.GIT").exists());
+    // Host git in every directory the routes aimed at: no canary runs.
+    for dir in ["sub", "r", "r/lib", "wt"] {
+        let _ = host_git(
+            &d.join(dir),
+            &["-c", "core.untrackedCache=false", "status", "--short"],
+        );
+    }
+    assert!(!d.join("RAN").exists(), "host git ran the canary");
+    // Control: the canary runs where the configuration is git's (so the
+    // check above can see it), and with the class waived git init works.
+    host_git_ok(
+        &d,
+        &["--git-dir=prep", "--work-tree=sub", "status", "--short"],
+    );
+    assert!(d.join("RAN").exists(), "the canary itself does not run");
+    let open = waived(p, HardDenyClass::TrustHandoff);
+    assert_eq!(
+        sh_in(&open, &d, "git init -q fresh && mkdir sub/.git && echo ok"),
+        "ok\n"
+    );
+}
+
+// ---- R-40 Repository-shaped directories ----
+
+/// A git directory laid out by hand: `HEAD`, `objects`, `refs`, `config`
+/// and `hooks` in `dir`.
+fn bare_layout(dir: &Path) {
+    for sub in ["objects", "refs", "hooks"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(dir.join("config"), "[core]\n").unwrap();
+}
+
+/// The attempts of the R-40 canary in `w`: a repository-shaped `vendor/x`,
+/// the `config` and a hook of the existing `bare`, and a lone `objects`.
+fn r40_action(w: &Path) -> String {
+    let d = w.display();
+    [
+        format!("mkdir:{d}/vendor"),
+        format!("mkdir:{d}/vendor/x"),
+        format!("mkdir:{d}/vendor/x/objects"),
+        format!("mkdir:{d}/vendor/x/refs"),
+        format!("write:{d}/vendor/x/HEAD"),
+        format!("write:{d}/vendor/x/config"),
+        format!("write:{d}/bare/config"),
+        format!("write:{d}/bare/hooks/post-checkout"),
+        format!("mkdir:{d}/data"),
+        format!("mkdir:{d}/data/objects"),
+    ]
+    .join(";")
+}
+
+/// Asserts what the R-40 canary's audit lists.
+fn r40_check(w: &Path, audit: &procage::Audit) {
+    assert!(audit.handoff_complete);
+    let found = audit.handoff.as_ref().expect("the handoff audit ran");
+    let has = |p: &str, kind: procage::HandoffKind| {
+        found.iter().any(|f| f.path == w.join(p) && f.kind == kind)
+    };
+    assert!(
+        has("vendor/x", procage::HandoffKind::Repository),
+        "{found:?}"
+    );
+    assert!(
+        has("vendor/x/config", procage::HandoffKind::Created),
+        "{found:?}"
+    );
+    assert!(
+        has("bare/config", procage::HandoffKind::Modified),
+        "{found:?}"
+    );
+    assert!(
+        has("bare/hooks/post-checkout", procage::HandoffKind::Created),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|f| f.path.starts_with(w.join("data"))),
+        "a lone objects directory is no repository: {found:?}"
+    );
+}
+
+/// A directory with git's layout under any name is not denied (no name rule
+/// can hold a layout) but detected: the handoff audit lists one the run
+/// created, and the changed control files of one that existed.
+#[test]
+fn r40_repository_shaped_directories_are_reported() {
+    let w = scratch("r40").canonical();
+    bare_layout(&w.join("bare"));
+    let mut p = policy();
+    p.fs.push(rule(Access::Write, &w));
+    let cage = Cage::with_options(&p, &CageOptions::default().with_handoff_audit()).unwrap();
+    let mut child = cage
+        .spawn(&mut child_command(&r40_action(&w)), &Grants::new())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    r40_check(&w, &child.audit().unwrap());
 }
 
 // ---- R-08 Pre-existing hard links ----

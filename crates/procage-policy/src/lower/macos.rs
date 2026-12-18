@@ -183,13 +183,19 @@ fn hard_deny(class: HardDenyClass, policy: &Policy) -> Vec<Rule> {
             vec![Filter::IoctlCommand(0x8001_7472)],
         )],
         HardDenyClass::Secrets => vec![deny(&["file-read*", "file-write*"], folded(class))],
+        // The names and their subtrees, then the git entries themselves: no
+        // `.git` in any form, and no swapping a git directory that holds
+        // control files (a rename carries the names inside it unchecked).
         HardDenyClass::TrustHandoff => vec![
-            deny(&["file-write*"], folded(class)),
+            deny(&["file-write*"], grouped(folded(class))),
             deny(
-                &["file-write-unlink"],
-                vec![Filter::Regex(
-                    crate::presets::git_dir().to_sbpl_regex_folded(),
-                )],
+                &["file-write*"],
+                grouped(
+                    crate::presets::git_entries()
+                        .iter()
+                        .map(|g| Filter::Regex(g.to_sbpl_regex_folded()))
+                        .collect(),
+                ),
             ),
         ],
         HardDenyClass::Persistence => vec![deny(&["file-write*"], folded(class))],
@@ -200,6 +206,76 @@ fn hard_deny(class: HardDenyClass, policy: &Policy) -> Vec<Rule> {
         | HardDenyClass::Namespaces
         | HardDenyClass::SocketFamilies => vec![],
     }
+}
+
+/// The longest regular expression [`grouped`] builds: libsandbox refuses a
+/// string over 1,024 bytes (measured on macOS 27.2.1).
+const GROUP_MAX: usize = 960;
+
+/// `filters` with consecutive glob regular expressions joined into
+/// alternations of at most [`GROUP_MAX`] bytes. Expressions that start
+/// with "any directories" (`/(.*/)?`) or end with "and below" (`(/.*)?`)
+/// keep those parts once: `^/(.*/)?a(/.*)?$` and `^/(.*/)?b(/.*)?$` become
+/// `^/(.*/)?(a|b)(/.*)?$`. The same paths match (a glob's literal text has
+/// every regex character escaped, so no part holds a bare `|`); libsandbox
+/// compiles a few alternations much faster than many expressions.
+fn grouped(filters: Vec<Filter>) -> Vec<Filter> {
+    const ANY_DIRS: &str = "/(.*/)?";
+    const BELOW: &str = "(/.*)?";
+    struct Group {
+        prefix: &'static str,
+        suffix: &'static str,
+        parts: Vec<String>,
+        len: usize,
+    }
+    let flush = |group: &mut Option<Group>, out: &mut Vec<Filter>| {
+        if let Some(g) = group.take() {
+            let body = if g.parts.len() == 1 {
+                g.parts.concat()
+            } else {
+                format!("({})", g.parts.join("|"))
+            };
+            out.push(Filter::Regex(format!("^{}{body}{}$", g.prefix, g.suffix)));
+        }
+    };
+    let mut out = Vec::new();
+    let mut group: Option<Group> = None;
+    for filter in filters {
+        let Some(body) = (match &filter {
+            Filter::Regex(r) => r.strip_prefix('^').and_then(|r| r.strip_suffix('$')),
+            _ => None,
+        }) else {
+            flush(&mut group, &mut out);
+            out.push(filter);
+            continue;
+        };
+        let (prefix, rest) = match body.strip_prefix(ANY_DIRS) {
+            Some(rest) => (ANY_DIRS, rest),
+            None => ("", body),
+        };
+        let (suffix, part) = match rest.strip_suffix(BELOW) {
+            Some(part) => (BELOW, part),
+            None => ("", rest),
+        };
+        let fits = group.as_ref().is_some_and(|g| {
+            g.prefix == prefix && g.suffix == suffix && g.len + part.len() < GROUP_MAX
+        });
+        if !fits {
+            flush(&mut group, &mut out);
+            group = Some(Group {
+                prefix,
+                suffix,
+                parts: Vec::new(),
+                len: prefix.len() + suffix.len() + 4,
+            });
+        }
+        if let Some(g) = group.as_mut() {
+            g.len += part.len() + 1;
+            g.parts.push(part.to_string());
+        }
+    }
+    flush(&mut group, &mut out);
+    out
 }
 
 /// The case-folded pattern filters of a data-driven class.

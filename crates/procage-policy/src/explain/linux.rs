@@ -132,7 +132,18 @@ impl Model {
                     }
                 }
             });
-        home || system || anywhere
+        // The git structure the T1 walk covers: control files of submodule
+        // and worktree git directories under a writable tree.
+        let git = self.t1()
+            && class.pin_git
+            && self.writable(context).any(|w| subpath(path, w))
+            && crate::presets::HANDOFF_GIT_CONTROL.iter().any(|p| {
+                let glob = crate::glob::Glob::new(&alloc::format!("/**/{p}/**"));
+                glob.ok()
+                    .and_then(|g| super::regex::Regex::new(&g.to_sbpl_regex()))
+                    .is_some_and(|r| r.is_match(path))
+            });
+        home || system || anywhere || git
     }
 
     /// The policy rule a mount or sibling list comes from.

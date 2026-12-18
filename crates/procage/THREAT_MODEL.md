@@ -219,7 +219,7 @@ why the numbering has gaps.
 | R-04 | Ancestor rename | Renaming a parent directory moves protected files out from under path-based rules. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r04_a_protected_ancestor_cannot_be_renamed, tests/escape_linux.rs::r04_a_protected_file_stays_protected_when_an_ancestor_is_renamed, tests/escape_linux.rs::r04_files_move_between_writable_directories_and_gain_no_right | — |
 | R-05 | Writes through read-only descriptors | Some file-control operations modify a file through a descriptor that was opened read-only. | macOS | mitigate | mitigated | tests/escape_macos.rs::r05_modifying_fcntl_commands_are_refused | — |
 | R-06 | Work handed to unsandboxed services | Launch Services, Apple events, the pasteboard or XPC services act on the child's behalf outside the sandbox. | macOS | mitigate | mitigated | tests/escape_macos.rs::r06_service_handoff_lookups_are_refused | — |
-| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, shell startup files, tool config, programs on the search path. procage denies writes to the known locations; with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and repositories the run created or changed, for the harness to review. | macOS, Linux | harness | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace | — |
+| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, hook managers' scripts, shell startup files, agent, editor and dev-container configuration that starts programs, programs on the search path. procage denies writes to the known locations (`trust-handoff` list version 2); with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and git directories the run created or changed, for the harness to review. | macOS, Linux | harness | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_list_v2_home_entries_are_refused, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace, tests/escape_linux.rs::r07_list_v2_entries_are_protected | — |
 | R-08 | Pre-existing hard links | A hard link created before the run gives a protected file a second name that a literal-path deny does not cover. Before every spawn procage examines the protected and hidden targets and the credential files of the classes, and refuses the spawn (by default) when one has a name outside them or a literal target has become a symbolic link; report mode lists them instead. A subtree the caller exempts by name (a store never rewritten in place, such as `.git/objects`) is not examined for protected files; hidden files are examined everywhere. No second name for a protected or hidden file can be made during the run. Large application data and privacy-guarded folders in the homes (browser profiles, Mail, Messages, Safari, Cookies) are not examined. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_macos.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_macos.rs::r08_no_hard_link_can_be_made_during_the_run, tests/escape_linux.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_linux.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_linux.rs::r08_no_hard_link_can_be_made_during_the_run | — |
 | R-09 | Local daemons | Loopback ports or Unix-domain sockets reach privileged local daemons, such as a container engine's socket. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r09_other_ports_and_daemon_sockets_are_unreachable, tests/escape_macos.rs::r09_unix_sockets_reach_only_their_paths, tests/escape_linux.rs::r09_daemons_are_unreachable_without_network_access, tests/escape_linux.rs::r09_unix_sockets_reach_only_their_paths | — |
 | R-10 | Shared temporary directory | Runs that share the per-user temporary directory can read or change each other's files. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r10_runs_do_not_share_temporary_files, tests/escape_linux.rs::r10_runs_do_not_share_temporary_files | — |
@@ -242,21 +242,49 @@ why the numbering has gaps.
 | R-36 | Direct egress around the proxy | A proxy-only child skips the proxy: a direct TCP or UDP connection, IPv6, TCP Fast Open or MPTCP (which Landlock port rules do not see), a raw socket, its own DNS query, another loopback port, or a listener of another run. On macOS the profile allows outbound connections to the run's own proxy ports only; on Linux tier T1 the child runs in a network namespace whose only endpoints are its proxy listeners, with Landlock as a second layer; tier T2 refuses proxy-only cages. With no proxy running, nothing is reachable. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r36_a_proxy_only_child_has_no_other_route, tests/escape_linux.rs::r36_a_proxy_only_child_has_no_other_route | — |
 | R-37 | Case variants of an allow | Seatbelt matches every path filter case- and normalization-insensitively, on every volume. On a case-sensitive volume an allow for `work` would also allow `WORK` and `Work`, which are other files. procage refuses an allow rule, an allowed Unix socket, a Seatbelt-layer allow or a grant there with `SpawnError::CaseSensitive`, as the longest existing prefix of its path reports through `pathconf(_PC_CASE_SENSITIVE)`; a deny there also covers the case variants. On the default (case-insensitive) volume a rule in any case or Unicode form enforces on the file. | macOS | mitigate | mitigated | tests/escape_macos.rs::r37_an_allow_on_a_case_sensitive_volume_is_refused | — |
 | R-38 | Execution beyond the program | Under `Exec::Never` or `Exec::Program` the child executes another program: base code, a file loaded through the ELF interpreter (`ld.so <file>`), or under `Never` the program again. The base executes nothing, each spawn allows only its program (Linux: bound to the resolved file) and scripts are refused. On Linux the run's seccomp supervisor passes only the exec that starts the program (`Never`). Accepted by name: Linux `Program` and supervisor-less `Never` (the interpreter stays executable). Documented: on macOS `Never` lets the program execute itself again. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r38_only_the_program_executes, tests/escape_macos.rs::r38_never_on_macos_lets_the_program_execute_itself_only, tests/escape_linux.rs::r38_only_the_program_executes, tests/escape_linux.rs::r38_never_refuses_every_exec_after_the_first, tests/escape_linux.rs::r38_the_program_holds_no_supervisor_descriptor | — |
+| R-39 | Redirected git metadata | Host git follows a `.git` file or link to a git directory of any name, reads `commondir` in any git directory, and loads the `config` and `hooks` of submodule and worktree git directories under `.git/modules` and `.git/worktrees`; a name rule on `.git/config` holds none of them, and a rename carries the names inside a directory unchecked. No entry named `.git` can be created in any form (file, link, directory, rename or hard link into the name) or rewritten, the control files (`commondir`, `config.worktree`, and `config`, `commondir`, `hooks` of nested git directories) are denied, and `.git/modules`, `.git/worktrees` and the git directories below them cannot be created, renamed or removed. Objects, refs, the index, logs and `HEAD` stay writable. | macOS, Linux | mitigate | partial | tests/escape_macos.rs::r39_git_metadata_cannot_be_redirected, tests/escape_linux.rs::r39_git_metadata_cannot_be_redirected | — |
+| R-40 | Repository-shaped directories | Git treats a directory with its layout (`HEAD`, `objects`, `refs`) as a repository whatever its name; a host tool that runs git inside one the child prepared loads its `config`. No name rule can deny a layout, so procage detects it: the handoff audit lists every git directory the run created (by name or by layout) and every control file (`config`, `config.worktree`, `commondir`, `hooks`) of one that the run created or changed. | macOS, Linux | detect | detected | tests/escape_macos.rs::r40_repository_shaped_directories_are_reported, tests/escape_linux.rs::r40_repository_shaped_directories_are_reported | — |
 
 ### Harness responsibilities
 
 - **R-07** On macOS, procage denies writes to the known
-  trust-handoff locations in every policy, last and waivable only by name:
-  version-control hooks and config, shell startup files, common tool
-  configuration, editor and agent directories, user program directories and
-  launch agents. On Linux, tier T1 makes the paths of these locations that
+  trust-handoff locations in every policy, last and waivable only by name
+  (list version 2): version-control hooks and config, hook managers'
+  scripts and configuration (husky, lefthook, pre-commit, `.githooks`),
+  shell startup files, common tool configuration, agent, editor and
+  dev-container configuration that starts programs, user program
+  directories. On Linux, tier T1 makes the paths of these locations that
   exist at spawn read-only, and tier T2 refuses a policy whose rules reach
-  them unless the class is waived. The calling harness must
-  still treat everything the sandbox wrote as untrusted before an
-  unsandboxed program uses it. This covers project-specific build scripts,
-  generated code, and any location outside these lists.
+  them unless the class is waived. The calling harness must still treat
+  everything the sandbox wrote as untrusted before an unsandboxed program
+  uses it. That covers, by decision, what no file rule can tell from
+  ordinary work: instruction files (`AGENTS.md`, `CLAUDE.md` and their
+  kin, which are text a model reads: prompt injection); project build,
+  test and package-manager files (`package.json` scripts, `Makefile`,
+  `build.rs`), whose running is running the project; workspace
+  interpreters and packages (`.venv/bin/python`, `.pth` files,
+  `node_modules/.bin`), which the cage writes on purpose; a hooks path
+  that names a directory outside the lists (protect it in the policy);
+  generated code; and any location outside these lists. A harness that
+  runs git on the host itself, for the child (even an allowlisted
+  "read-only" command such as `git show --output=<path>`), acts outside
+  procage.
+- **R-40** The handoff audit reports git directories; acting on them is the
+  harness's. Run host git on caged output with
+  `safe.bareRepository=explicit` (git then refuses to treat a directory
+  as a bare repository unless told) and `core.fsmonitor` off, and do not
+  run git inside a directory the audit listed.
 
 ### Open variants
+
+- **R-39** On Linux tier T1 only what exists at spawn is covered (the
+  class's spawn-snapshot approximation, accepted by name): a `.git`, a
+  control file or a nested git directory created during the run is not
+  denied, and a `.git` symbolic link cannot be covered by a mount, which
+  follows it. The handoff audit lists each of them (R-40). A submodule git
+  directory whose name holds a slash (`.git/modules/a/b`) can be swapped
+  below `a` on macOS; the audit lists its changed `config`. On tier T2 a
+  write rule that reaches the class is refused.
 
 - **R-26** procage installs no helper program of its own; the class applies
   only to one it would install.

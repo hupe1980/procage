@@ -85,9 +85,9 @@
 //!   "operation not permitted", which git treats as fatal): set
 //!   `GIT_CONFIG_GLOBAL` to a file the policy lets it read (or
 //!   `/dev/null`), or point `HOME` somewhere readable;
-//! - `git init` and `git clone` write hooks and config, which the
-//!   trust-handoff class refuses: create repositories outside the cage, or
-//!   waive the class for that run;
+//! - `git init`, `git clone` and `git worktree add` write git's control
+//!   files, which the trust-handoff class refuses: create repositories and
+//!   worktrees outside the cage, or waive the class for that run;
 //! - accept the Xcode license once outside the cage (`xcodebuild -license`);
 //! - Unix socket addresses hold at most 104 bytes, so keep socket paths
 //!   short.

@@ -6,6 +6,37 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- The `trust-handoff` class is at list version 2, in every policy and
+  preset (no new preset version; R-07, R-39, R-40). Git followed a `.git`
+  file, a `.git` link, `commondir` or a submodule's or worktree's git
+  directory to a configuration the child wrote, and hook managers and
+  agent, editor and dev-container tools started programs from project
+  files the child could write. Now denied: creating `.git` in any form
+  (file, link, directory, rename or hard link into the name) and
+  rewriting one; `.git/commondir`, `.git/config.worktree`, and `config`,
+  `config.worktree`, `commondir` and `hooks` of the git directories under
+  `.git/modules` and `.git/worktrees`, which can no longer be created,
+  renamed or removed; `.husky`, `.githooks`, `.pre-commit-config.yaml`,
+  lefthook's configuration files and script directories; `.gemini`,
+  `.opencode`, `opencode.json(c)`, `.zed`, `.continue`, `.aider.conf.yml`,
+  `.kiro`, `.roo`, `.amazonq`, `.windsurf`, `.devin`, `.github/hooks`,
+  `.github/copilot`, `.devcontainer`, `.devcontainer.json`, `.bash_login`,
+  `.zlogin`; in every home `.config/git`, `.config/fish`, `.config/zed`,
+  `.config/husky`, and the program-starting files of
+  `.config/opencode`, `.config/devin`, `.codeium/windsurf` and `.copilot`
+  (configuration, hooks, MCP servers, plugins; not their caches). New
+  policies compile into grouped regexes (about 1–2 ms more per new
+  policy; cached spawns unchanged). On Linux tier T1 the git structure that exists at spawn is
+  pinned and its control files read-only. The hard-deny page lists every
+  entry with its source. **Migration**: `git worktree add` (and `worktree
+  remove`, `prune`) now needs the class waived, like `git init` and
+  `clone`: create worktrees outside the cage before the run. `npm install`
+  in a husky project succeeds without installing hooks; `HUSKY=0` silences
+  it. On tier T2 a write rule on `~/.config` reaches the class. A
+  submodule branch named `config` or `hooks` cannot be updated in a cage.
+
 ### Added
 
 - `Base::V4` (JSON `"v4"`): V3, with the benign probes developer tools
@@ -23,6 +54,13 @@ All notable changes to procage are listed here. The format follows
 - `linux::Probe::pidfd_errno`.
 - Benchmarks: a proxied case and the proxy's first-connection latency;
   every case now ends its run with `kill_all`.
+- The handoff audit finds git directories by layout, whatever their name
+  (a `HEAD` file beside `objects` and `refs`, or beside `commondir`), and
+  lists the ones a run created, the changed `config`, `config.worktree`,
+  `commondir` and hooks of every git directory, and changed `.git` files
+  (R-40).
+- `presets::{HANDOFF_GIT_ENTRIES, HANDOFF_GIT_CONTROL, GIT_CONTROL_NAMES,
+  git_entries}`.
 
 ### Changed
 
@@ -44,6 +82,7 @@ All notable changes to procage are listed here. The format follows
 - macOS: the link check (R-08) reads each directory's entries with their
   link counts in batches (`getattrlistbulk`); it finds exactly what the
   entry-by-entry walk finds, and still runs in full before every spawn.
+- `presets::git_dir` is replaced by `presets::git_entries`.
 
 ### Fixed
 

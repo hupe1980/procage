@@ -4,8 +4,11 @@
 //! classes in force that exist at spawn are covered by mounts: secrets are
 //! hidden, trust-handoff and persistence paths become read-only, and every
 //! `.git` directory under a writable tree is pinned (a mountpoint cannot be
-//! renamed or removed). On tier T2 nothing can be masked, so a grant whose
-//! path reaches a class path is refused.
+//! renamed or removed), with its `modules` and `worktrees` directories and
+//! the git directories below them; the control files of each git directory
+//! (`config`, `config.worktree`, `commondir`, `hooks`) become read-only. On
+//! tier T2 nothing can be masked, so a grant whose path reaches a class
+//! path is refused.
 //!
 //! The lowering knows homes as `/home/*` and `/root`. Homes elsewhere (the
 //! caller's `$HOME`, or homes added through the cage options) are checked
@@ -221,6 +224,25 @@ pub(crate) fn t1_covers(
     Ok(out)
 }
 
+/// Where the walk is, relative to git's structure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// An ordinary directory.
+    Tree,
+    /// A git directory: `.git`, or one below `modules` or `worktrees`.
+    Git,
+    /// `modules` or `worktrees` of a git directory, or a directory below
+    /// `modules` on the way to a submodule's git directory.
+    Holder,
+    /// Any other directory inside a git directory (refs, logs, …).
+    Data,
+}
+
+/// Whether `dir` holds a regular file `HEAD` (not following links).
+fn has_head(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join("HEAD")).is_ok_and(|m| m.is_file())
+}
+
 fn walk(
     root: &Path,
     names: &[(&str, Cover)],
@@ -233,9 +255,8 @@ fn walk(
         root: root.to_path_buf(),
         limit,
     };
-    // (directory, inside a `.git` directory)
-    let mut stack = vec![(root.to_path_buf(), false)];
-    while let Some((dir, in_git)) = stack.pop() {
+    let mut stack = vec![(root.to_path_buf(), Place::Tree)];
+    while let Some((dir, place)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -259,17 +280,54 @@ fn walk(
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if pin_git && name == ".git" {
-                if kind.is_dir() {
-                    out.push((path.clone(), Cover::Pin));
-                } else if kind.is_file() {
-                    // A `gitdir:` file points git elsewhere; keep it.
-                    out.push((path.clone(), Cover::ReadOnly));
+            let next = if !pin_git {
+                Some(Place::Tree)
+            } else {
+                match place {
+                    Place::Tree if name == ".git" => {
+                        if kind.is_dir() {
+                            out.push((path.clone(), Cover::Pin));
+                        } else if kind.is_file() {
+                            // A `gitdir:` file points git elsewhere; keep it.
+                            out.push((path.clone(), Cover::ReadOnly));
+                        }
+                        Some(Place::Git)
+                    }
+                    Place::Tree => Some(Place::Tree),
+                    Place::Git => {
+                        if procage_policy::presets::GIT_CONTROL_NAMES.contains(&name)
+                            && (kind.is_file() || kind.is_dir())
+                        {
+                            out.push((path.clone(), Cover::ReadOnly));
+                        }
+                        match name {
+                            // Object stores can be huge and hold nothing a
+                            // tool runs.
+                            "objects" => None,
+                            "modules" | "worktrees" if kind.is_dir() => {
+                                out.push((path.clone(), Cover::Pin));
+                                Some(Place::Holder)
+                            }
+                            _ => Some(Place::Data),
+                        }
+                    }
+                    // A git directory, or the way to one (a submodule name
+                    // with a slash): neither may be swapped.
+                    Place::Holder if kind.is_dir() => {
+                        out.push((path.clone(), Cover::Pin));
+                        Some(if has_head(&path) {
+                            Place::Git
+                        } else {
+                            Place::Holder
+                        })
+                    }
+                    Place::Holder | Place::Data => Some(Place::Data),
                 }
-            }
-            // Object stores can be huge and hold nothing a tool runs.
-            if kind.is_dir() && !(in_git && name == "objects") {
-                stack.push((path, in_git || name == ".git"));
+            };
+            if kind.is_dir()
+                && let Some(next) = next
+            {
+                stack.push((path, next));
             }
         }
     }
@@ -297,6 +355,21 @@ mod tests {
         let ws = scratch("ws");
         std::fs::create_dir_all(ws.join(".git/hooks")).unwrap();
         std::fs::create_dir_all(ws.join(".git/objects/aa")).unwrap();
+        std::fs::write(ws.join(".git/commondir"), "").unwrap();
+        std::fs::create_dir_all(ws.join(".git/modules/lib/hooks")).unwrap();
+        std::fs::create_dir_all(ws.join(".git/modules/lib/refs/heads")).unwrap();
+        std::fs::write(ws.join(".git/modules/lib/HEAD"), "").unwrap();
+        std::fs::write(ws.join(".git/modules/lib/config"), "").unwrap();
+        std::fs::write(ws.join(".git/modules/lib/refs/heads/config"), "").unwrap();
+        std::fs::create_dir_all(ws.join(".git/modules/a/b")).unwrap();
+        std::fs::write(ws.join(".git/modules/a/b/HEAD"), "").unwrap();
+        std::fs::write(ws.join(".git/modules/a/b/commondir"), "").unwrap();
+        std::fs::create_dir_all(ws.join(".git/worktrees/wt")).unwrap();
+        std::fs::write(ws.join(".git/worktrees/wt/HEAD"), "").unwrap();
+        std::fs::write(ws.join(".git/worktrees/wt/commondir"), "").unwrap();
+        std::fs::create_dir_all(ws.join("wt")).unwrap();
+        std::fs::write(ws.join("wt/.git"), "gitdir: ../.git/worktrees/wt").unwrap();
+        std::fs::create_dir_all(ws.join(".husky")).unwrap();
         std::fs::create_dir_all(ws.join("sub/.vscode")).unwrap();
         std::fs::write(ws.join("sub/.bashrc"), "").unwrap();
         std::fs::write(ws.join("src.rs"), "").unwrap();
@@ -322,6 +395,19 @@ mod tests {
             (ws.join(".git/hooks"), Cover::ReadOnly),
             (ws.join("sub/.vscode"), Cover::ReadOnly),
             (ws.join("sub/.bashrc"), Cover::ReadOnly),
+            (ws.join(".git/commondir"), Cover::ReadOnly),
+            (ws.join(".git/modules"), Cover::Pin),
+            (ws.join(".git/modules/lib"), Cover::Pin),
+            (ws.join(".git/modules/lib/config"), Cover::ReadOnly),
+            (ws.join(".git/modules/lib/hooks"), Cover::ReadOnly),
+            (ws.join(".git/modules/a"), Cover::Pin),
+            (ws.join(".git/modules/a/b"), Cover::Pin),
+            (ws.join(".git/modules/a/b/commondir"), Cover::ReadOnly),
+            (ws.join(".git/worktrees"), Cover::Pin),
+            (ws.join(".git/worktrees/wt"), Cover::Pin),
+            (ws.join(".git/worktrees/wt/commondir"), Cover::ReadOnly),
+            (ws.join("wt/.git"), Cover::ReadOnly),
+            (ws.join(".husky"), Cover::ReadOnly),
         ] {
             assert!(
                 covers.contains(&(path.clone(), cover)),
@@ -329,6 +415,13 @@ mod tests {
             );
         }
         assert!(!covers.iter().any(|(p, _)| p.ends_with("src.rs")));
+        // A branch named like a control file is data, not a control file.
+        assert!(
+            !covers
+                .iter()
+                .any(|(p, _)| p.ends_with("refs/heads/config") || p.ends_with("refs/heads")),
+            "{covers:?}"
+        );
         assert!(matches!(
             t1_covers(&classes, &[], std::slice::from_ref(&ws), 3),
             Err(SpawnError::Walk { limit: 3, .. })

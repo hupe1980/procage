@@ -96,6 +96,45 @@ fn what_a_run_left_behind_is_listed_once() {
     assert!(odd.to_string().contains("a\\nb"), "{odd}");
 }
 
+/// A directory with git's layout is a git directory whatever its name: one
+/// the run created is listed, and so are the changed control files of one
+/// that existed; a directory named `objects` alone is nothing (R-40).
+#[test]
+fn git_directories_are_found_by_layout() {
+    let ws = workspace("layout");
+    for dir in ["bare/objects", "bare/refs", "bare/hooks"] {
+        std::fs::create_dir_all(ws.join(dir)).unwrap();
+    }
+    std::fs::write(ws.join("bare/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(ws.join("bare/config"), "[core]\n").unwrap();
+    let options = CageOptions::default().with_handoff_audit();
+    let cage = Cage::with_options(&policy(&ws), &options).unwrap();
+    let script = "mkdir -p vendor/x/objects vendor/x/refs data/objects && \
+        echo 'ref: refs/heads/main' > vendor/x/HEAD && echo '[core]' > vendor/x/config && \
+        echo '[core]' >> bare/config && echo x > bare/hooks/post-checkout";
+    let mut child = cage.spawn(&mut sh(&ws, script), &Grants::new()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let audit = child.audit().unwrap();
+    assert!(audit.handoff_complete);
+    let found = audit.handoff.expect("the handoff audit ran");
+    let has = |p: &str, kind: &HandoffKind| {
+        found
+            .iter()
+            .any(|f| f.path == ws.join(p) && &f.kind == kind)
+    };
+    assert!(has("vendor/x", &HandoffKind::Repository), "{found:?}");
+    assert!(has("vendor/x/config", &HandoffKind::Created), "{found:?}");
+    assert!(has("bare/config", &HandoffKind::Modified), "{found:?}");
+    assert!(
+        has("bare/hooks/post-checkout", &HandoffKind::Created),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|f| f.path.starts_with(ws.join("data"))),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn a_quiet_run_is_complete_and_empty() {
     let ws = workspace("quiet");

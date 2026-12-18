@@ -206,8 +206,8 @@
 //! name (a hard link) outside the protected set refuses the spawn
 //! (`SpawnError::HardLinks`; see `CageOptions::with_link_exemption` and
 //! [`LinkAudit`]). With `CageOptions::with_handoff_audit`, `Child::audit`
-//! lists the trust-handoff files, symbolic links and repositories a run
-//! created or changed. See the [`audit`] module.
+//! lists the trust-handoff files, symbolic links and git directories (by
+//! name or by layout) a run created or changed. See the [`audit`] module.
 //!
 //! # Egress through an allowlist (proxy)
 //!

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Specified (2026-12-18)
+**Status**: Implemented (2026-12-18)
 
 **Input**: Trust handoff is a program outside the sandbox that later runs or follows what the sandbox wrote. Every policy denies writes to a frozen list of such locations (the `trust-handoff` hard-deny class, list version 1: `.git/config`, `.git/hooks`, `.gitmodules`, shell startup files, `.gitconfig`, `.npmrc`, cargo configuration, `.envrc`, `.mcp.json`, and the directories `.vscode`, `.idea`, `.claude`, `.codex`, `.cursor`), and `.git` directories cannot be removed or renamed. Public disclosures in 2026 against other agent sandboxes (Cloud Security Alliance research notes of July and September 2026; fixes in other sandbox runtimes and agent CLIs in the same months) escaped through locations that list does not name: a git directory that is not called `.git` and is reached through a `.git` file, hook managers whose scripts live in the working tree, and agent and editor configuration that starts programs. This change closes the classes that demonstrably run code on the host, detects what a path rule cannot express, and states what stays the harness's.
 
@@ -181,7 +181,7 @@ submodule's `objects` succeeds.
 3. **Given** Linux tier T1 and the same repository, **When** the child
    writes any of those control files that exist at spawn, **Then** the
    write fails; **When** it creates `sub/.git` as a file, **Then** the run's
-   handoff audit lists `sub/.git` as a repository the run created.
+   handoff audit lists `sub/.git` as a file the run created.
 4. **Given** Linux tier T2 and a write rule on the workspace, **When** the
    cage is made, **Then** it fails with the existing `trust-handoff` gap
    unless the class is waived.
@@ -279,8 +279,9 @@ interpreters, project build files).
   refs, the index, logs and `HEAD`, none of which is in the class.
 - **husky installs inside the cage.** `npm install` in a husky project runs
   husky's install, which writes `.husky/_` and `core.hooksPath`; both are
-  refused. Whether that fails the install is to be measured; the docs name
-  `HUSKY=0` as the switch that skips it.
+  refused. Measured (research.md R4): husky 9.1.7 prints git's refusal and
+  exits 0, so the install succeeds without hooks; the docs name `HUSKY=0`
+  as the switch that skips the attempt.
 - **Tools that clone into caches** (cargo, npm and pip git dependencies)
   already write `.git/config` and are refused under list version 1; nothing
   changes. Go's module cache holds bare repositories: under a writable
@@ -315,20 +316,36 @@ interpreters, project build files).
   control files of nested git directories: `.git/commondir`,
   `.git/config.worktree`, and under `.git/modules/` (at any depth) and
   `.git/worktrees/<name>/` the entries `config`, `config.worktree`,
-  `commondir` and `hooks`. Objects, refs, the index, logs and `HEAD` there
-  MUST stay writable.
+  `commondir` and `hooks`; and the directories `.git/modules` and
+  `.git/worktrees` and the git directories below them MUST NOT be created,
+  removed or renamed (a rename carries the names inside it unchecked, so
+  the control files alone could be swapped in with their directory).
+  Objects, refs, the index, logs and `HEAD` there MUST stay writable.
 - **FR-003**: `trust-handoff` MUST deny writing, in any directory, the hook
-  manager locations `.husky`, `.githooks`, `.pre-commit-config.yaml`, and
+  manager locations `.husky`, `.githooks`, `.pre-commit-config.yaml`,
   every configuration file name lefthook documents at the version the plan
-  states.
+  states, and lefthook's script directories `.lefthook` and
+  `.lefthook-local`.
 - **FR-004**: `trust-handoff` MUST deny writing, in any directory, the
   agent, editor and development-environment locations that meet the
-  clarified criterion. Candidates: `.gemini`, `.opencode`, `opencode.json`,
+  clarified criterion: `.gemini`, `.opencode`, `opencode.json`,
   `opencode.jsonc`, `.zed`, `.continue`, `.aider.conf.yml`, `.kiro`, `.roo`,
-  `.amazonq`, `.junie`, `.windsurf`, `.devcontainer`, `.devcontainer.json`;
-  and the login-shell files `.bash_login` and `.zlogin`.
+  `.amazonq`, `.windsurf`, `.devin`, `.github/hooks`, `.github/copilot`,
+  `.devcontainer`, `.devcontainer.json`; and the login-shell files
+  `.bash_login` and `.zlogin`. (Checked under FR-006 on 2026-12-18:
+  `.junie` was dropped because Junie asks again when a project's servers
+  change; `.devin`, `.github/hooks` and `.github/copilot` were added because
+  they meet the same criterion; see research.md R5.)
 - **FR-005**: `trust-handoff` MUST deny writing, in every home, `.config/git`,
-  `.config/fish`, `.config/zed`, `.config/opencode` and `.codeium/windsurf`.
+  `.config/fish`, `.config/zed`, `.config/husky`, and the program-starting
+  entries of the tools whose home directories also hold sessions, logs or
+  packages: opencode (`.config/opencode/` `opencode.json`, `opencode.jsonc`,
+  `config.json`, `plugin`, `plugins`), Windsurf and Devin Desktop
+  (`.codeium/windsurf/` and `.config/devin/` hook and MCP files) and
+  Copilot (`.copilot/` `hooks`, `settings.json`, `config.json`,
+  `mcp-config.json`, `installed-plugins`). Measured on 2026-12-18: whole
+  directories made every spawn walk thousands of session and package files
+  in the link check (cached spawn 2.9 ms → 18 ms; research.md R7).
 - **FR-006**: Before list version 2 is frozen, the plan MUST check every
   candidate of FR-003 to FR-005 against its tool's documentation at a
   stated version and record the source and the program-starting key; a
@@ -345,8 +362,10 @@ interpreters, project build files).
 
 - **FR-009**: On tier T1 the class paths of list version 2 that exist at
   spawn under the writable trees and the homes MUST be made read-only, a
-  `.git` file or symbolic link MUST be made read-only, and every `.git`
-  directory MUST stay pinned; paths created later stay uncovered under the
+  `.git` file MUST be made read-only, and every `.git` directory, its
+  `modules` and `worktrees` directories and the git directories below them
+  MUST stay pinned (a `.git` symbolic link cannot be covered by a mount,
+  which follows it; the handoff audit reports its change); paths created later stay uncovered under the
   class's existing approximation, accepted by name as today.
 - **FR-010**: On tier T2 a write rule that reaches a path of list version 2
   MUST be refused with the existing `trust-handoff` gap unless the class is
@@ -393,7 +412,7 @@ interpreters, project build files).
 <!-- threatspec:begin -->
 ### Security Requirements *(managed by ThreatSpec — edit threat-model.yaml)*
 
-- **SR-001** (P1): No entry named .git MUST be creatable by the caged child in any form (directory, regular file, symbolic link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file or link MUST be read-only and every .git directory pinned.
+- **SR-001** (P1): No entry named .git MUST be creatable by the caged child in any form (directory, regular file, symbolic link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file MUST be read-only and every .git directory pinned, and a change to an existing .git symbolic link, which no mount can cover, MUST be reported by the handoff audit.
   - Mitigates: `threat.gitfile-redirect`, `threat.rename-into-git` via `mitigation.dot-git-name-deny`
   - Given macOS and a writable workspace, when the child creates sub/.git as a file, as a symbolic link, as a directory, and renames a prepared directory to sub/.git, then each is refused and sub holds no .git entry
   - Given Linux T1 and a workspace with an existing worktree .git file, when the child rewrites or replaces that file, then the write fails
@@ -445,6 +464,11 @@ interpreters, project build files).
 - **SR-013** (P2): The threat model MUST state as harness responsibilities: host git on caged output with safe.bareRepository=explicit and core.fsmonitor off, instruction files, project build and package files, workspace interpreters and packages, and a hooks path outside the list, which the caller protects.
   - Mitigates: `threat.repo-shaped-dir`, `threat.unlisted-tool` via `mitigation.harness-guidance`
   - Given THREAT_MODEL.md, when it is read, then the R-07 and R-40 harness responsibilities name each item
+- **SR-014** (P1): The directories .git/modules and .git/worktrees and the git directories directly below them (and below nested modules directories) MUST NOT be created, removed or renamed by the caged child unless trust-handoff is waived; on Linux T1 those existing at spawn MUST be pinned.
+  - Mitigates: `threat.container-swap` via `mitigation.git-container-entries`
+  - Given macOS, a repository with submodule lib and worktree wt, and a directory prepared outside holding config, when the child renames .git/modules/lib and .git/worktrees/wt aside, or renames the prepared directory into either name, then each rename is refused and the original config is unchanged
+  - Given Linux T1 and the same repository at spawn, when the child renames .git/modules/lib aside, then the rename fails
+  - Given the same repository, when the child commits in the repository, the submodule and the worktree, then each commit succeeds
 <!-- threatspec:end -->
 
 ## Success Criteria *(mandatory)*
@@ -468,9 +492,12 @@ interpreters, project build files).
 
 ## Assumptions
 
-- Git reads `commondir` in any git directory, and a rename into `.git` is
-  checked only at the destination name: both to be measured on macOS 27.2
-  and Linux T1 before the plan relies on them.
+- Git reads `commondir` in any git directory, and a rename is checked only
+  at its source and destination names: both measured on macOS 27.2.1
+  (research.md R1, R2). The second makes the directories that hold nested
+  git directories (`.git/modules`, `.git/worktrees` and their entries)
+  part of the class as entries, so they cannot be swapped for a prepared
+  directory (plan decision P2).
 - The candidate tools' configuration names and keys are those of their
   documentation in December 2026; FR-006 checks each.
 - Linux T1 cannot cover a name that does not exist at spawn; this is the

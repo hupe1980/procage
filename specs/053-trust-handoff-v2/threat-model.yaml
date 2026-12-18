@@ -151,34 +151,44 @@ threatspec:
   - entity: Repository-shaped directory
     reason: folded into asset.git-metadata; its detection is component.handoff-audit
   extends: null
-  generated: '2026-12-18T18:16:27Z'
+  generated: '2026-12-18T18:34:54Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Constitution Check: 74b9dadae5652c61
+      Decisions (implementation): 7763a84658667e6e
+      'Implementation Plan: Trust-handoff lists version 2': 0271ec471a06e7ca
+      Project Structure: 749e17e01a0b2c78
+      Summary: 866724a8519880c2
+      Technical Context: 7123d62bbaa4cae2
+      Verification: e8b4bed5faecdb0e
+    sha256: ebebc2cb3edfc167469785fb607355819413550b2905c248bf6a8c652e2e2830
   - path: spec.md
     sections:
-      Assumptions: d443d0d6807ee1f0
+      Assumptions: e8cf3b888eee2b18
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: 8c0da6c5d74da77a
       Context: 110e2b0789a26cba
       ? 'Feature Specification: Trust-handoff lists version 2 — redirected git metadata, hook managers and code-running
         tool configuration'
-      : '1725138311387785'
+      : bc9b7143f928278f
       Out of Scope: 5b58dccff034fd34
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 27297f838c017e0b
+      Requirements › Functional Requirements: 5043dc454e770699
       Requirements › Key Entities: 665779df22a73cfa
       Success Criteria: e3b0c44298fc1c14
       Success Criteria › Measurable Outcomes: d292bc26f073049e
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: 7b98ffcafd161391
-      'User Scenarios & Testing › User Story 1 - Git metadata cannot be redirected (Priority: P1)': 7b0b25f158611c1c
+      User Scenarios & Testing › Edge Cases: c720926af609131e
+      'User Scenarios & Testing › User Story 1 - Git metadata cannot be redirected (Priority: P1)': f6223f09c48d4d70
       'User Scenarios & Testing › User Story 2 - Hook managers and code-running tool configuration are refused (Priority: P1)': b70a8180819567ea
       'User Scenarios & Testing › User Story 3 - The audit shows repository-shaped directories (Priority: P2)': 7d90b2ce713ac712
       'User Scenarios & Testing › User Story 4 - The docs say what is denied and what is the harness''s (Priority: P2)': 261f31a8e7b8f205
-    sha256: 05926f040cd932fbdb61861b20690d7e8e43c01665460a5914a1d80f680cbac1
+    sha256: e87ee18be1a9f87777ca2886c496a39c0f474a530c18d0a9cf212a23000d7342
   surfaces:
   - external-input
   - authorization
@@ -471,6 +481,34 @@ threats:
     disposition: threat
     elements:
     - component.macos-profile
+    profile: stride
+    severity: high
+    technique: broken-access-control
+- id: threat.container-swap
+  name: Caged code renames a submodule or worktree git directory under .git/modules or .git/worktrees aside and
+    renames a directory prepared elsewhere, holding config or hooks, into its place, so the name rules on the control
+    files never see the carried files
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-284
+  risk:
+    impact: 95
+    impactComment: host git loads the carried config and runs its program
+    likelihood: 55
+    likelihoodComment: two renames; measured to succeed against name rules alone (research.md R2)
+  attributes:
+    source: research.md#R2
+    assets:
+    - asset.host-session
+    - asset.git-metadata
+    status: open
+    actor: actor.caged-code
+    disposition: threat
+    elements:
+    - flow.child-write
+    - component.macos-profile
+    - component.linux-t1
     profile: stride
     severity: high
     technique: broken-access-control
@@ -814,7 +852,7 @@ mitigations:
     requirements:
     - SR-007
     touchpoints:
-    - component.handoff-audit
+    - crates/procage/src/audit.rs
 - id: mitigation.audit-layout
   name: The handoff audit recognises git directories by layout whatever their name and lists created repositories,
     created or changed .git files and links, and created or changed control files
@@ -828,7 +866,7 @@ mitigations:
     requirements:
     - SR-006
     touchpoints:
-    - component.handoff-audit
+    - crates/procage/src/audit.rs
 - id: mitigation.case-folded
   name: Every new entry is case-folded on macOS like the version 1 entries
   riskReduction: 90
@@ -840,7 +878,7 @@ mitigations:
     requirements:
     - SR-008
     touchpoints:
-    - component.macos-profile
+    - crates/procage-policy/src/lower/macos.rs
 - id: mitigation.class-scoped-waiver
   name: trust-handoff stays waivable only by its name; the waiver removes exactly the class and is recorded in the
     plan and receipt
@@ -853,8 +891,8 @@ mitigations:
     requirements:
     - SR-009
     touchpoints:
-    - component.macos-profile
-    - component.linux-t1
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage/src/linux/classes.rs
 - id: mitigation.dot-git-name-deny
   name: No entry named .git can be created in any form (directory, file, link, rename or link into the name), beside
     the existing ban on removing or renaming one; on Linux T1 an existing .git file or link is read-only and .git
@@ -869,9 +907,9 @@ mitigations:
     requirements:
     - SR-001
     touchpoints:
-    - component.lists
-    - component.macos-profile
-    - component.linux-t1
+    - crates/procage-policy/src/presets.rs
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage/src/linux/classes.rs
 - id: mitigation.entry-criterion
   name: Each candidate is checked against its tool's documentation at a stated version (automatic load, program-starting
     key, no re-prompt on change) and recorded with its source; failures are dropped before the list is frozen
@@ -885,8 +923,8 @@ mitigations:
     requirements:
     - SR-004
     touchpoints:
-    - component.lists
-    - component.docs
+    - specs/053-trust-handoff-v2/research.md
+    - site/content/docs/hard-deny.md
 - id: mitigation.exact-entries
   name: Entries match only their names; a table of legitimate writes (objects, refs, index, HEAD, instruction files,
     package.json, virtual environments, sibling names) is asserted writable on every lane
@@ -899,8 +937,25 @@ mitigations:
     requirements:
     - SR-010
     touchpoints:
-    - component.lists
-    - component.macos-profile
+    - crates/procage-policy/src/presets.rs
+    - crates/procage/tests/escape_macos.rs
+    - crates/procage/tests/escape_linux.rs
+- id: mitigation.git-container-entries
+  name: The directories .git/modules and .git/worktrees and the git directories below them are denied as entries
+    (no create, rename or removal) on macOS and pinned on Linux T1; the audit reports changed control files of one
+    created later
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.container-swap
+    status: required
+    kind: preventive
+    requirements:
+    - SR-014
+    touchpoints:
+    - crates/procage-policy/src/presets.rs
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage/src/linux/classes.rs
 - id: mitigation.git-control-files
   name: commondir and config.worktree in every .git, and config, config.worktree, commondir and hooks of every git
     directory under .git/modules and .git/worktrees, are write-denied; objects, refs, index, logs and HEAD stay
@@ -914,9 +969,9 @@ mitigations:
     requirements:
     - SR-002
     touchpoints:
-    - component.lists
-    - component.macos-profile
-    - component.linux-t1
+    - crates/procage-policy/src/presets.rs
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage/src/linux/classes.rs
 - id: mitigation.harness-guidance
   name: 'The threat model states the harness responsibilities: host git with safe.bareRepository=explicit and core.fsmonitor
     off on caged output, instruction files, project build files, workspace interpreters, hook paths outside the
@@ -931,7 +986,8 @@ mitigations:
     requirements:
     - SR-013
     touchpoints:
-    - component.docs
+    - crates/procage/THREAT_MODEL.md
+    - site/content/docs/threat-model.md
 - id: mitigation.linux-tiers
   name: T1 makes existing list-version-2 paths read-only and keeps the class's spawn-snapshot approximation accepted
     only by name and recorded; T2 refuses a write rule reaching the class unless waived
@@ -944,8 +1000,8 @@ mitigations:
     requirements:
     - SR-005
     touchpoints:
-    - component.linux-t1
-    - component.linux-t2
+    - crates/procage/src/linux/classes.rs
+    - crates/procage-policy/src/explain/linux.rs
 - id: mitigation.list-v2-entries
   name: List version 2 adds the hook-manager, agent, editor, dev-container, login-shell and home entries to trust-handoff
     in every policy
@@ -961,10 +1017,9 @@ mitigations:
     - SR-003
     - SR-004
     touchpoints:
-    - component.lists
-    - component.macos-profile
-    - component.linux-t1
-    - component.linux-t2
+    - crates/procage-policy/src/presets.rs
+    - crates/procage-policy/src/lower/macos.rs
+    - crates/procage/src/linux/classes.rs
 - id: mitigation.paired-canaries
   name: One caged canary per route on macOS, Linux T1 and T2, each paired with a control that succeeds where allowed,
     failing (never skipping) when setup is missing; on macOS a host git status with a core.fsmonitor canary proves
@@ -980,7 +1035,9 @@ mitigations:
     requirements:
     - SR-012
     touchpoints:
-    - component.docs
+    - crates/procage/tests/escape_macos.rs
+    - crates/procage/tests/escape_linux.rs
+    - crates/procage/tests/threat_model.rs
 - id: mitigation.reviewed-docs
   name: The changelog carries a Security entry and a migration note; a table test compares the docs with the compiled
     lists; regenerated preset fixtures differ only by new denies
@@ -994,13 +1051,15 @@ mitigations:
     requirements:
     - SR-011
     touchpoints:
-    - component.docs
-    - component.lists
+    - CHANGELOG.md
+    - site/content/docs/hard-deny.md
+    - crates/procage-policy/tests/presets.rs
 requirements:
 - id: SR-001
   statement: No entry named .git MUST be creatable by the caged child in any form (directory, regular file, symbolic
-    link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file or link
-    MUST be read-only and every .git directory pinned.
+    link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file MUST be
+    read-only and every .git directory pinned, and a change to an existing .git symbolic link, which no mount can
+    cover, MUST be reported by the handoff audit.
   priority: P1
   mitigations:
   - mitigation.dot-git-name-deny
@@ -1203,5 +1262,23 @@ requirements:
     when: it is read
   tasks: []
   method: review
+- id: SR-014
+  statement: The directories .git/modules and .git/worktrees and the git directories directly below them (and below
+    nested modules directories) MUST NOT be created, removed or renamed by the caged child unless trust-handoff
+    is waived; on Linux T1 those existing at spawn MUST be pinned.
+  priority: P1
+  mitigations:
+  - mitigation.git-container-entries
+  acceptance:
+  - given: macOS, a repository with submodule lib and worktree wt, and a directory prepared outside holding config
+    then: each rename is refused and the original config is unchanged
+    when: the child renames .git/modules/lib and .git/worktrees/wt aside, or renames the prepared directory into
+      either name
+  - given: Linux T1 and the same repository at spawn
+    then: the rename fails
+    when: the child renames .git/modules/lib aside
+  - given: the same repository
+    then: each commit succeeds
+    when: the child commits in the repository, the submodule and the worktree
 verification: []
 decisions: []

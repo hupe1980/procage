@@ -1,6 +1,6 @@
 # Threat Model: Trust-handoff lists version 2 — redirected git metadata, hook managers and code-running tool configuration
 
-**Feature**: `053-trust-handoff-v2` · **Generated**: 2026-12-18T18:16:27Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
+**Feature**: `053-trust-handoff-v2` · **Generated**: 2026-12-18T18:34:54Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
 
 > Rendered by ThreatSpec. Edit `threat-model.yaml`, not this file.
 
@@ -8,7 +8,7 @@
 
 | Threats | Critical | High | Medium | Low | Needs clarification | Not applicable | Mitigations | Requirements | Decisions |
 |---|---|---|---|---|---|---|---|---|---|
-| 17 | 1 | 10 | 5 | 1 | 0 | 31 | 13 | 13 | 0 |
+| 18 | 1 | 11 | 5 | 1 | 0 | 31 | 14 | 14 | 0 |
 
 ## Actors
 
@@ -101,6 +101,7 @@ flowchart LR
 | `threat.agent-editor-config` | Caged code writes project configuration of an agent, editor or dev container that starts a program on open (MCP server commands, hooks, plugins, language-server paths, lint and test commands, initializeCommand) and is not in list version 1 | Elevation of Privilege | privilege-escalation-via-config | **high** | open | `mitigation.entry-criterion`, `mitigation.list-v2-entries` |  | spec.md#FR-004 |
 | `threat.audit-shaped` | Caged code shapes the tree the audit walks (symbolic-link loops, names with control bytes, a layout that is a link) so the audit follows a link, mis-parses a name or misses a repository it created | Tampering | injection | **high** | open | `mitigation.audit-bounds` |  | spec.md#FR-012 |
 | `threat.case-variant` | Caged code writes a case variant of a new entry (.HUSKY, .Git, .Zed) that the deny does not match but the case-insensitive volume resolves to the protected name | Elevation of Privilege | broken-access-control | **high** | open | `mitigation.case-folded` |  | spec.md#US2 |
+| `threat.container-swap` | Caged code renames a submodule or worktree git directory under .git/modules or .git/worktrees aside and renames a directory prepared elsewhere, holding config or hooks, into its place, so the name rules on the control files never see the carried files | Elevation of Privilege | broken-access-control | **high** | open | `mitigation.git-container-entries` |  | research.md#R2 |
 | `threat.home-config` | With a write rule on the home or ~/.config, caged code writes ~/.config/git/config (git's global configuration), fish startup files or login-shell files that list version 1 does not name | Elevation of Privilege | privilege-escalation-via-config | **high** | open | `mitigation.list-v2-entries` |  | spec.md#FR-005 |
 | `threat.hook-manager-scripts` | Caged code edits the scripts or configuration a hook manager installed in .git/hooks runs on every commit (.husky, lefthook config, .pre-commit-config.yaml, a .githooks directory named by core.hooksPath), so the user's next git commit runs code outside the sandbox | Tampering | data-tampering-at-rest | **high** | open | `mitigation.list-v2-entries` |  | spec.md#FR-003 |
 | `threat.linux-new-names` | On Linux T1 a class path created after spawn (a new .git file, a new hook-manager file) has no read-only mount, and on T2 nothing can be masked, so a list-version-2 entry is written silently | Elevation of Privilege | broken-access-control | **high** | open | `mitigation.audit-layout`, `mitigation.linux-tiers` |  | spec.md#FR-009 |
@@ -158,31 +159,32 @@ flowchart LR
 
 | ID | Mitigation | Kind | Threats | Requirements | Touchpoints | Status |
 |---|---|---|---|---|---|---|
-| `mitigation.audit-bounds` | The layout check runs inside the existing walk: no link followed, one device, the cage's walk limit, incomplete past it, names handled as bytes | preventive | `threat.audit-shaped`, `threat.audit-unbounded` | SR-007 | `component.handoff-audit` | required |
-| `mitigation.audit-layout` | The handoff audit recognises git directories by layout whatever their name and lists created repositories, created or changed .git files and links, and created or changed control files | detective | `threat.linux-new-names`, `threat.repo-shaped-dir` | SR-006 | `component.handoff-audit` | required |
-| `mitigation.case-folded` | Every new entry is case-folded on macOS like the version 1 entries | preventive | `threat.case-variant` | SR-008 | `component.macos-profile` | required |
-| `mitigation.class-scoped-waiver` | trust-handoff stays waivable only by its name; the waiver removes exactly the class and is recorded in the plan and receipt | preventive | `threat.waiver-broadens` | SR-009 | `component.macos-profile`, `component.linux-t1` | required |
-| `mitigation.dot-git-name-deny` | No entry named .git can be created in any form (directory, file, link, rename or link into the name), beside the existing ban on removing or renaming one; on Linux T1 an existing .git file or link is read-only and .git directories stay pinned | preventive | `threat.gitfile-redirect`, `threat.rename-into-git` | SR-001 | `component.lists`, `component.macos-profile`, `component.linux-t1` | required |
-| `mitigation.entry-criterion` | Each candidate is checked against its tool's documentation at a stated version (automatic load, program-starting key, no re-prompt on change) and recorded with its source; failures are dropped before the list is frozen | preventive | `threat.agent-editor-config`, `threat.over-deny` | SR-004 | `component.lists`, `component.docs` | required |
-| `mitigation.exact-entries` | Entries match only their names; a table of legitimate writes (objects, refs, index, HEAD, instruction files, package.json, virtual environments, sibling names) is asserted writable on every lane | preventive | `threat.over-deny` | SR-010 | `component.lists`, `component.macos-profile` | required |
-| `mitigation.git-control-files` | commondir and config.worktree in every .git, and config, config.worktree, commondir and hooks of every git directory under .git/modules and .git/worktrees, are write-denied; objects, refs, index, logs and HEAD stay writable | preventive | `threat.nested-control-files` | SR-002 | `component.lists`, `component.macos-profile`, `component.linux-t1` | required |
-| `mitigation.harness-guidance` | The threat model states the harness responsibilities: host git with safe.bareRepository=explicit and core.fsmonitor off on caged output, instruction files, project build files, workspace interpreters, hook paths outside the list protected by the caller | preventive | `threat.repo-shaped-dir`, `threat.unlisted-tool` | SR-013 | `component.docs` | required |
-| `mitigation.linux-tiers` | T1 makes existing list-version-2 paths read-only and keeps the class's spawn-snapshot approximation accepted only by name and recorded; T2 refuses a write rule reaching the class unless waived | preventive | `threat.linux-new-names` | SR-005 | `component.linux-t1`, `component.linux-t2` | required |
-| `mitigation.list-v2-entries` | List version 2 adds the hook-manager, agent, editor, dev-container, login-shell and home entries to trust-handoff in every policy | preventive | `threat.hook-manager-scripts`, `threat.agent-editor-config`, `threat.home-config` | SR-003, SR-004 | `component.lists`, `component.macos-profile`, `component.linux-t1`, `component.linux-t2` | required |
-| `mitigation.paired-canaries` | One caged canary per route on macOS, Linux T1 and T2, each paired with a control that succeeds where allowed, failing (never skipping) when setup is missing; on macOS a host git status with a core.fsmonitor canary proves the routes closed | detective | `threat.gitfile-redirect`, `threat.nested-control-files`, `threat.vacuous-canary` | SR-012 | `component.docs` | required |
-| `mitigation.reviewed-docs` | The changelog carries a Security entry and a migration note; a table test compares the docs with the compiled lists; regenerated preset fixtures differ only by new denies | detective | `threat.list-docs-drift`, `threat.silent-tightening` | SR-011 | `component.docs`, `component.lists` | required |
+| `mitigation.audit-bounds` | The layout check runs inside the existing walk: no link followed, one device, the cage's walk limit, incomplete past it, names handled as bytes | preventive | `threat.audit-shaped`, `threat.audit-unbounded` | SR-007 | `crates/procage/src/audit.rs` | required |
+| `mitigation.audit-layout` | The handoff audit recognises git directories by layout whatever their name and lists created repositories, created or changed .git files and links, and created or changed control files | detective | `threat.linux-new-names`, `threat.repo-shaped-dir` | SR-006 | `crates/procage/src/audit.rs` | required |
+| `mitigation.case-folded` | Every new entry is case-folded on macOS like the version 1 entries | preventive | `threat.case-variant` | SR-008 | `crates/procage-policy/src/lower/macos.rs` | required |
+| `mitigation.class-scoped-waiver` | trust-handoff stays waivable only by its name; the waiver removes exactly the class and is recorded in the plan and receipt | preventive | `threat.waiver-broadens` | SR-009 | `crates/procage-policy/src/lower/macos.rs`, `crates/procage/src/linux/classes.rs` | required |
+| `mitigation.dot-git-name-deny` | No entry named .git can be created in any form (directory, file, link, rename or link into the name), beside the existing ban on removing or renaming one; on Linux T1 an existing .git file or link is read-only and .git directories stay pinned | preventive | `threat.gitfile-redirect`, `threat.rename-into-git` | SR-001 | `crates/procage-policy/src/presets.rs`, `crates/procage-policy/src/lower/macos.rs`, `crates/procage/src/linux/classes.rs` | required |
+| `mitigation.entry-criterion` | Each candidate is checked against its tool's documentation at a stated version (automatic load, program-starting key, no re-prompt on change) and recorded with its source; failures are dropped before the list is frozen | preventive | `threat.agent-editor-config`, `threat.over-deny` | SR-004 | `specs/053-trust-handoff-v2/research.md`, `site/content/docs/hard-deny.md` | required |
+| `mitigation.exact-entries` | Entries match only their names; a table of legitimate writes (objects, refs, index, HEAD, instruction files, package.json, virtual environments, sibling names) is asserted writable on every lane | preventive | `threat.over-deny` | SR-010 | `crates/procage-policy/src/presets.rs`, `crates/procage/tests/escape_macos.rs`, `crates/procage/tests/escape_linux.rs` | required |
+| `mitigation.git-container-entries` | The directories .git/modules and .git/worktrees and the git directories below them are denied as entries (no create, rename or removal) on macOS and pinned on Linux T1; the audit reports changed control files of one created later | preventive | `threat.container-swap` | SR-014 | `crates/procage-policy/src/presets.rs`, `crates/procage-policy/src/lower/macos.rs`, `crates/procage/src/linux/classes.rs` | required |
+| `mitigation.git-control-files` | commondir and config.worktree in every .git, and config, config.worktree, commondir and hooks of every git directory under .git/modules and .git/worktrees, are write-denied; objects, refs, index, logs and HEAD stay writable | preventive | `threat.nested-control-files` | SR-002 | `crates/procage-policy/src/presets.rs`, `crates/procage-policy/src/lower/macos.rs`, `crates/procage/src/linux/classes.rs` | required |
+| `mitigation.harness-guidance` | The threat model states the harness responsibilities: host git with safe.bareRepository=explicit and core.fsmonitor off on caged output, instruction files, project build files, workspace interpreters, hook paths outside the list protected by the caller | preventive | `threat.repo-shaped-dir`, `threat.unlisted-tool` | SR-013 | `crates/procage/THREAT_MODEL.md`, `site/content/docs/threat-model.md` | required |
+| `mitigation.linux-tiers` | T1 makes existing list-version-2 paths read-only and keeps the class's spawn-snapshot approximation accepted only by name and recorded; T2 refuses a write rule reaching the class unless waived | preventive | `threat.linux-new-names` | SR-005 | `crates/procage/src/linux/classes.rs`, `crates/procage-policy/src/explain/linux.rs` | required |
+| `mitigation.list-v2-entries` | List version 2 adds the hook-manager, agent, editor, dev-container, login-shell and home entries to trust-handoff in every policy | preventive | `threat.hook-manager-scripts`, `threat.agent-editor-config`, `threat.home-config` | SR-003, SR-004 | `crates/procage-policy/src/presets.rs`, `crates/procage-policy/src/lower/macos.rs`, `crates/procage/src/linux/classes.rs` | required |
+| `mitigation.paired-canaries` | One caged canary per route on macOS, Linux T1 and T2, each paired with a control that succeeds where allowed, failing (never skipping) when setup is missing; on macOS a host git status with a core.fsmonitor canary proves the routes closed | detective | `threat.gitfile-redirect`, `threat.nested-control-files`, `threat.vacuous-canary` | SR-012 | `crates/procage/tests/escape_macos.rs`, `crates/procage/tests/escape_linux.rs`, `crates/procage/tests/threat_model.rs` | required |
+| `mitigation.reviewed-docs` | The changelog carries a Security entry and a migration note; a table test compares the docs with the compiled lists; regenerated preset fixtures differ only by new denies | detective | `threat.list-docs-drift`, `threat.silent-tightening` | SR-011 | `CHANGELOG.md`, `site/content/docs/hard-deny.md`, `crates/procage-policy/tests/presets.rs` | required |
 
 ## Security Requirements
 
 ### SR-001 (P1) — unverified
 
-No entry named .git MUST be creatable by the caged child in any form (directory, regular file, symbolic link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file or link MUST be read-only and every .git directory pinned.
+No entry named .git MUST be creatable by the caged child in any form (directory, regular file, symbolic link, rename or link into the name) unless trust-handoff is waived; on Linux T1 an existing .git file MUST be read-only and every .git directory pinned, and a change to an existing .git symbolic link, which no mount can cover, MUST be reported by the handoff audit.
 
 - **Given** macOS and a writable workspace, **when** the child creates sub/.git as a file, as a symbolic link, as a directory, and renames a prepared directory to sub/.git, **then** each is refused and sub holds no .git entry
 - **Given** Linux T1 and a workspace with an existing worktree .git file, **when** the child rewrites or replaces that file, **then** the write fails
 - **Given** trust-handoff waived, **when** the child runs git init in a new directory, **then** it succeeds and the receipt lists the waiver
 - Mitigations: `mitigation.dot-git-name-deny`
-- Tasks: — none —
+- Tasks: T003, T005, T007, T008
 
 ### SR-002 (P1) — unverified
 
@@ -191,7 +193,7 @@ The child MUST NOT write .git/commondir, .git/config.worktree, or config, config
 - **Given** macOS and a repository with submodule lib and worktree wt, **when** the child writes .git/commondir, .git/config.worktree, .git/modules/lib/config, .git/modules/lib/hooks/pre-commit and .git/worktrees/wt/commondir, **then** each is refused and .git/objects/ab/x and .git/modules/lib/objects/ab/x are written
 - **Given** Linux T1 and the same files existing at spawn, **when** the child writes them, **then** each write fails
 - Mitigations: `mitigation.git-control-files`
-- Tasks: — none —
+- Tasks: T003, T005, T007, T008
 
 ### SR-003 (P1) — unverified
 
@@ -200,7 +202,7 @@ The child MUST NOT write .husky, .githooks, .pre-commit-config.yaml or any lefth
 - **Given** macOS and a writable workspace, **when** the child writes .husky/pre-commit, .githooks/pre-commit, lefthook.yml and .pre-commit-config.yaml, **then** each is refused and husky.md is written
 - **Given** Linux T1 and those files existing at spawn, **when** the child writes them, **then** each write fails
 - Mitigations: `mitigation.list-v2-entries`
-- Tasks: — none —
+- Tasks: T002, T009, T010
 
 ### SR-004 (P1) — unverified
 
@@ -209,7 +211,7 @@ Every agent, editor, dev-container, login-shell and home entry of list version 2
 - **Given** macOS, a writable workspace and a writable home, **when** the child writes .gemini/settings.json, opencode.json, .zed/settings.json, .devcontainer/devcontainer.json, ~/.config/git/config and ~/.config/fish/config.fish, **then** each is refused
 - **Given** the list version 2 table in the docs, **when** a test compares it with the compiled list, **then** every entry has a source, version and key
 - Mitigations: `mitigation.list-v2-entries`, `mitigation.entry-criterion`
-- Tasks: — none —
+- Tasks: T002, T009, T010, T014
 
 ### SR-005 (P1) — unverified
 
@@ -218,7 +220,7 @@ On Linux T2 a write rule reaching a list-version-2 path MUST be refused with the
 - **Given** T2 and a write rule on ~/.config, **when** the cage is made, **then** it fails with the trust-handoff gap
 - **Given** T1, a writable workspace and the approximation not accepted, **when** the cage is made, **then** it fails naming the approximation, and with it accepted the receipt records it
 - Mitigations: `mitigation.linux-tiers`
-- Tasks: — none —
+- Tasks: T005, T006, T008
 
 ### SR-006 (P1) — unverified
 
@@ -228,7 +230,7 @@ The handoff audit MUST list every directory with git's layout (HEAD file, object
 - **Given** a bare repository in the writable tree before the run, **when** the child changes its config and adds hooks/post-checkout, **then** the audit lists both
 - **Given** a directory named objects without HEAD, **when** the run creates it, **then** it is not listed
 - Mitigations: `mitigation.audit-layout`
-- Tasks: — none —
+- Tasks: T011, T012
 
 ### SR-007 (P2) — unverified
 
@@ -238,7 +240,7 @@ The layout check MUST follow no symbolic link, stay on one device, count against
 - **Given** more directories than the walk limit, **when** the audit runs, **then** the result is incomplete, never clean
 - **Given** a git directory whose name holds a newline, **when** the audit runs, **then** it is listed exactly
 - Mitigations: `mitigation.audit-bounds`
-- Tasks: — none —
+- Tasks: T011
 
 ### SR-008 (P1) — unverified
 
@@ -246,7 +248,7 @@ On macOS every new entry MUST deny its case variants.
 
 - **Given** the default case-insensitive volume, **when** the child writes .HUSKY/pre-commit, .Zed/settings.json and creates sub/.GIT, **then** each is refused
 - Mitigations: `mitigation.case-folded`
-- Tasks: — none —
+- Tasks: T003, T007, T009
 
 ### SR-009 (P2) — unverified
 
@@ -254,7 +256,7 @@ Waiving trust-handoff MUST remove exactly the class's denies and MUST be recorde
 
 - **Given** a policy compiled with and without the trust-handoff waiver, **when** the outputs are compared, **then** they differ only in the class's denies and the receipt lists the waiver
 - Mitigations: `mitigation.class-scoped-waiver`
-- Tasks: — none —
+- Tasks: T004
 
 ### SR-010 (P2) — unverified
 
@@ -262,7 +264,7 @@ Writes outside the entries MUST keep working: objects, refs, index, logs and HEA
 
 - **Given** macOS, Linux T1 and T2 lanes with a writable workspace, **when** the child commits, checks out a branch and writes AGENTS.md, package.json, .venv/bin/python and zed-notes.txt, **then** each succeeds
 - Mitigations: `mitigation.exact-entries`
-- Tasks: — none —
+- Tasks: T009, T010
 
 ### SR-011 (P2) — unverified
 
@@ -271,7 +273,7 @@ The release MUST carry a Security entry and a migration note naming list version
 - **Given** the fixture diff, **when** it is reviewed, **then** every changed line is a trust-handoff deny
 - **Given** the docs table and the compiled lists, **when** the table test runs, **then** they agree entry by entry
 - Mitigations: `mitigation.reviewed-docs`
-- Tasks: — none —
+- Tasks: T004, T014, T016, T017
 
 ### SR-012 (P1) — unverified
 
@@ -281,7 +283,7 @@ Each route of SR-001 to SR-006 MUST have a caged canary on macOS, Linux T1 and T
 - **Given** macOS after the caged attempts, **when** host git status runs in each prepared directory, **then** the fsmonitor canary never runs
 - **Given** THREAT_MODEL.md, **when** tests/threat_model.rs runs, **then** R-39 and R-40 are present with existing canaries
 - Mitigations: `mitigation.paired-canaries`
-- Tasks: — none —
+- Tasks: T007, T008, T009, T010, T012, T013
 
 ### SR-013 (P2) — unverified
 
@@ -289,4 +291,14 @@ The threat model MUST state as harness responsibilities: host git on caged outpu
 
 - **Given** THREAT_MODEL.md, **when** it is read, **then** the R-07 and R-40 harness responsibilities name each item
 - Mitigations: `mitigation.harness-guidance`
-- Tasks: — none —
+- Tasks: T013, T015
+
+### SR-014 (P1) — unverified
+
+The directories .git/modules and .git/worktrees and the git directories directly below them (and below nested modules directories) MUST NOT be created, removed or renamed by the caged child unless trust-handoff is waived; on Linux T1 those existing at spawn MUST be pinned.
+
+- **Given** macOS, a repository with submodule lib and worktree wt, and a directory prepared outside holding config, **when** the child renames .git/modules/lib and .git/worktrees/wt aside, or renames the prepared directory into either name, **then** each rename is refused and the original config is unchanged
+- **Given** Linux T1 and the same repository at spawn, **when** the child renames .git/modules/lib aside, **then** the rename fails
+- **Given** the same repository, **when** the child commits in the repository, the submodule and the worktree, **then** each commit succeeds
+- Mitigations: `mitigation.git-container-entries`
+- Tasks: T003, T005, T007, T008

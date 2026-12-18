@@ -52,6 +52,38 @@ fn measure(iterations: usize, mut run: impl FnMut()) -> Stats {
     }
 }
 
+/// Files in the handoff audit's tree.
+const TREE_FILES: usize = 2000;
+
+/// A tree for the handoff audit: source directories, a repository with its
+/// objects, and a bare repository; [`TREE_FILES`] files in all.
+fn audit_tree() -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("procage-bench-tree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let add = |dir: &std::path::Path, count: usize| {
+        std::fs::create_dir_all(dir).expect("bench tree");
+        for i in 0..count {
+            std::fs::write(dir.join(format!("f{i}")), "x").expect("bench tree");
+        }
+        count
+    };
+    let mut files = 0;
+    for repo in ["app/.git", "vendor/lib.git"] {
+        let git = root.join(repo);
+        files += add(&git.join("objects/ab"), 200);
+        files += add(&git.join("refs/heads"), 5);
+        files += add(&git.join("hooks"), 5);
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main").expect("bench tree");
+        std::fs::write(git.join("config"), "[core]").expect("bench tree");
+        files += 2;
+    }
+    let left = TREE_FILES - files;
+    for d in 0..10 {
+        add(&root.join(format!("app/src/m{d}")), left / 10);
+    }
+    std::fs::canonicalize(root).expect("bench tree")
+}
+
 fn spawn_in(cage: &Cage) {
     let mut child = cage.spawn(&mut command(), &Grants::new()).expect("spawn");
     child.wait().expect("wait");
@@ -128,6 +160,7 @@ fn main() {
     };
     #[cfg(target_os = "macos")]
     let tiers: Vec<()> = vec![()];
+    let tree = audit_tree();
     for tier in tiers {
         #[cfg(target_os = "linux")]
         let (label, options) = (format!(" ({tier})"), CageOptions::default().with_tier(tier));
@@ -204,7 +237,33 @@ fn main() {
                 ));
             }
         }
+        // The handoff audit walks the writable tree before and after each
+        // run. The class is waived because tier T2 refuses a writable tree
+        // otherwise; the walk is the same.
+        let mut audited = policy.clone();
+        audited.fs.push(procage::policy::FsRule::new(
+            procage::policy::Access::Write,
+            procage::policy::FsTarget::Subpath(
+                procage::policy::AbsPath::new(tree.to_str().unwrap()).unwrap(),
+            ),
+        ));
+        audited
+            .waive
+            .insert(procage::policy::HardDenyClass::TrustHandoff);
+        let audited = Cage::with_options(&audited, &options.clone().with_handoff_audit())
+            .expect("cage with the handoff audit");
+        rows.push((
+            format!("procage, handoff audit, {TREE_FILES} files{label}"),
+            measure(n / 3, || {
+                let mut child = audited
+                    .spawn(&mut command(), &Grants::new())
+                    .expect("spawn");
+                child.wait().expect("wait");
+                assert!(child.audit().expect("audit").handoff_complete);
+            }),
+        ));
     }
+    let _ = std::fs::remove_dir_all(&tree);
     #[cfg(target_os = "macos")]
     {
         let cage = Cage::new(&policy).expect("cage");

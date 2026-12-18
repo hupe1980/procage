@@ -136,6 +136,25 @@ fn every_rule_kind_on_macos() {
         a.remedy.unwrap().changes,
         [Change::Waive(HardDenyClass::TrustHandoff)]
     );
+    // List version 2 (names joined into alternations) and the git entries.
+    for path in [
+        "/work/.HUSKY/pre-commit",
+        "/work/sub/lefthook.yml",
+        "/work/.git/modules/lib/config",
+        "/work/sub/.git",
+        "/Users/me/.config/git/config",
+    ] {
+        let a = ask(&ex, Op::Write, path, &ctx);
+        assert_eq!(
+            a.by,
+            Decider::HardDeny(HardDenyClass::TrustHandoff),
+            "{path}"
+        );
+    }
+    for path in ["/work/husky.md", "/work/.git/modules/lib/objects/ab/x"] {
+        let a = ask(&ex, Op::Write, path, &ctx);
+        assert_eq!(a.decision, Decision::Allowed, "{path}");
+    }
     let a = ask(&ex, Op::Read, "/Users/me/.ssh/id_ed25519", &ctx);
     assert_eq!(a.by, Decider::HardDeny(HardDenyClass::Secrets));
     let a = ask(&ex, Op::Write, "/Users/me/.SSH/config", &ctx);
@@ -196,6 +215,22 @@ fn every_rule_kind_on_linux() {
         if t == T1 {
             assert_eq!(a.by, Decider::HardDeny(HardDenyClass::TrustHandoff));
             assert!(a.caveat.is_some());
+            // List version 2: hook managers, and the control files of a
+            // submodule's git directory.
+            for path in [
+                "/work/.husky/pre-commit",
+                "/work/.git/modules/lib/config",
+                "/work/.git/worktrees/wt/commondir",
+            ] {
+                let a = ask(&ex, Op::Write, path, &ctx);
+                assert_eq!(
+                    a.by,
+                    Decider::HardDeny(HardDenyClass::TrustHandoff),
+                    "{path}"
+                );
+            }
+            let a = ask(&ex, Op::Write, "/work/.git/modules/lib/objects/ab/x", &ctx);
+            assert_eq!(a.decision, Decision::Allowed);
             let a = ask(&ex, Op::Write, "/work/ro/x", &ctx);
             assert!(matches!(&a.by, Decider::Rule(r) if r.access == Access::Protect));
             let a = ask(&ex, Op::Read, "/work/secret/k", &ctx);

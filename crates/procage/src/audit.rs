@@ -23,9 +23,14 @@
 //! outside the sandbox later running or following what the child wrote (R-07).
 //! Where a path rule cannot hold (a file that did not exist at spawn on Linux,
 //! a symbolic link the host follows), detection can: with the handoff audit,
-//! procage notes the trust-handoff files, symbolic links and repository
-//! directories of the writable trees before the run and lists, after it, what
-//! was created or changed. The harness decides what to do with them.
+//! procage notes the trust-handoff files, symbolic links and git directories
+//! of the writable trees before the run and lists, after it, what was
+//! created or changed. A git directory is found by name (`.git`) or by
+//! layout (a `HEAD` file beside `objects` and `refs` directories, or beside
+//! a `commondir` file), whatever its name (R-40); its control files
+//! (`config`, `config.worktree`, `commondir`, the entries of `hooks`) and a
+//! `.git` file are watched like trust-handoff files. The harness decides
+//! what to do with them.
 //!
 //! Both walks stay on the device they start on, never follow a symbolic link
 //! and stop at the cage's walk limit; a result past the limit, or with an
@@ -95,7 +100,11 @@ pub enum HandoffKind {
         /// The link's target.
         target: PathBuf,
     },
-    /// A repository metadata directory (`.git`) created by the run.
+    /// A git directory created by the run: a `.git` directory, or any
+    /// directory with git's layout (a `HEAD` file beside `objects` and
+    /// `refs` directories, or beside a `commondir` file), whatever its
+    /// name. Host git run inside it, or pointed at it by a `.git` file,
+    /// loads its `config` and runs its `hooks`.
     Repository,
 }
 
@@ -662,25 +671,36 @@ fn walk_skipping(
 /// The handoff-relevant state of the writable trees at one moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Snapshot {
-    files: BTreeMap<PathBuf, (u64, u64, i64, i64, i64, i64)>,
+    files: BTreeMap<PathBuf, Stamp>,
     links: BTreeMap<PathBuf, PathBuf>,
     repositories: BTreeSet<PathBuf>,
     complete: bool,
     visited: usize,
 }
 
+/// The names of `anywhere` split into components, ready for
+/// [`handoff_path`].
+struct HandoffNames<'a>(Vec<Vec<&'a std::ffi::OsStr>>);
+
+impl<'a> HandoffNames<'a> {
+    fn new(anywhere: &'a [String]) -> HandoffNames<'a> {
+        HandoffNames(
+            anywhere
+                .iter()
+                .map(|n| n.split('/').map(std::ffi::OsStr::new).collect())
+                .collect(),
+        )
+    }
+}
+
 /// Whether `path` is a trust-handoff path: it is, or lies inside, an entry
-/// of `anywhere` (names in any directory, such as `.git/hooks`) or of
-/// `home` (absolute).
-fn handoff_path(path: &Path, anywhere: &[String], home: &[PathBuf]) -> bool {
+/// of `names` (names in any directory, such as `.git/hooks`) or of `home`
+/// (absolute).
+fn handoff_path(path: &Path, names: &HandoffNames<'_>, home: &[PathBuf]) -> bool {
     let components: Vec<&std::ffi::OsStr> = path.iter().collect();
-    anywhere.iter().any(|name| {
-        let want: Vec<&str> = name.split('/').collect();
-        components.windows(want.len()).any(|w| {
-            w.iter()
-                .zip(&want)
-                .all(|(got, want)| *got == std::ffi::OsStr::new(want))
-        })
+    (0..components.len()).any(|i| {
+        let rest = &components[i..];
+        names.0.iter().any(|want| rest.starts_with(want))
     }) || home.iter().any(|h| path.starts_with(h))
 }
 
@@ -693,6 +713,7 @@ impl Snapshot {
         home: &[PathBuf],
         limit: usize,
     ) -> Snapshot {
+        let names = HandoffNames::new(anywhere);
         let mut s = Snapshot {
             complete: true,
             ..Snapshot::default()
@@ -710,28 +731,91 @@ impl Snapshot {
                     }
                     return;
                 }
-                if t.is_dir() && path.file_name().is_some_and(|n| n == ".git") {
+                let name = path.file_name();
+                if t.is_dir() && name.is_some_and(|n| n == ".git") {
                     s.repositories.insert(path.to_path_buf());
                 }
-                if handoff_path(path, anywhere, home) {
-                    s.files.insert(
-                        path.to_path_buf(),
-                        (
-                            m.ino(),
-                            m.size(),
-                            m.ctime(),
-                            m.ctime_nsec(),
-                            m.mtime(),
-                            m.mtime_nsec(),
-                        ),
-                    );
+                if t.is_file()
+                    && name.is_some_and(|n| n == "HEAD")
+                    && let Some(dir) = path.parent()
+                    && git_layout(dir)
+                {
+                    s.repositories.insert(dir.to_path_buf());
+                }
+                // A `.git` file (`gitdir: …`) points git elsewhere.
+                if handoff_path(path, &names, home)
+                    || (t.is_file() && name.is_some_and(|n| n == ".git"))
+                {
+                    s.files.insert(path.to_path_buf(), stamp(m));
                 }
             });
+        }
+        // The control files of every git directory, whatever its name.
+        for dir in &s.repositories {
+            r.complete &= control_files(dir, &mut s.files);
         }
         s.complete = r.complete;
         s.visited = r.visited;
         s
     }
+}
+
+/// Records the control files of git directory `dir` (`config`,
+/// `config.worktree`, `commondir`, the entries of `hooks`) in `files`,
+/// without following links; `false` when one could not be examined.
+fn control_files(dir: &Path, files: &mut BTreeMap<PathBuf, Stamp>) -> bool {
+    let mut complete = true;
+    let mut note = |path: PathBuf| match std::fs::symlink_metadata(&path) {
+        // Links were recorded by the walk.
+        Ok(m) if !m.file_type().is_symlink() => {
+            files.insert(path, stamp(&m));
+            true
+        }
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    for name in ["config", "config.worktree", "commondir"] {
+        complete &= note(dir.join(name));
+    }
+    let hooks = dir.join("hooks");
+    if std::fs::symlink_metadata(&hooks).is_ok_and(|m| m.is_dir()) {
+        match std::fs::read_dir(&hooks) {
+            Ok(entries) => {
+                for entry in entries {
+                    complete &= entry.is_ok_and(|e| note(e.path()));
+                }
+            }
+            Err(_) => complete = false,
+        }
+    }
+    complete
+}
+
+/// Inode, size, change and modification times.
+type Stamp = (u64, u64, i64, i64, i64, i64);
+
+/// The change evidence of a file: inode, size, change and modification
+/// times.
+fn stamp(m: &std::fs::Metadata) -> Stamp {
+    (
+        m.ino(),
+        m.size(),
+        m.ctime(),
+        m.ctime_nsec(),
+        m.mtime(),
+        m.mtime_nsec(),
+    )
+}
+
+/// Whether `dir` (holding a `HEAD` file) has git's layout: `objects` and
+/// `refs` directories, or a `commondir` file (a linked git directory).
+/// Never follows a link.
+fn git_layout(dir: &Path) -> bool {
+    let is = |name: &str, dir_kind: bool| {
+        std::fs::symlink_metadata(dir.join(name))
+            .is_ok_and(|m| if dir_kind { m.is_dir() } else { m.is_file() })
+    };
+    (is("objects", true) && is("refs", true)) || is("commondir", false)
 }
 
 /// What changed from `before` to `after`, and whether both were complete.
@@ -1030,6 +1114,76 @@ mod tests {
             "{found:?}"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A git directory is found by its layout, whatever its name; its
+    /// control files are watched; a `.git` file is watched; a directory
+    /// named `objects` without `HEAD` is nothing; a link is not entered.
+    #[test]
+    fn git_directories_are_found_by_layout() {
+        let d = scratch("layout");
+        let outside = scratch("layout-outside");
+        for dir in ["bare/objects", "bare/refs", "bare/hooks", "build/objects"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        std::fs::write(d.join("bare/HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::write(d.join("bare/config"), "[core]").unwrap();
+        std::fs::create_dir_all(d.join("wt")).unwrap();
+        std::fs::write(d.join("wt/.git"), "gitdir: ../bare").unwrap();
+        for dir in ["objects", "refs"] {
+            std::fs::create_dir_all(outside.join(dir)).unwrap();
+        }
+        std::fs::write(outside.join("HEAD"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("linked")).unwrap();
+        let before = Snapshot::take(std::slice::from_ref(&d), &[], &[], 1000);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.join("bare/config"), "[core]\n\tfsmonitor = x").unwrap();
+        std::fs::write(d.join("bare/hooks/post-checkout"), "#!/bin/sh").unwrap();
+        std::fs::write(d.join("wt/.git"), "gitdir: ../elsewhere").unwrap();
+        let x = d.join("vendor/x\ny");
+        for dir in ["objects", "refs"] {
+            std::fs::create_dir_all(x.join(dir)).unwrap();
+        }
+        std::fs::write(x.join("HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::write(x.join("config"), "[core]").unwrap();
+        let linked = d.join("vendor/linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join("HEAD"), "x").unwrap();
+        std::fs::write(linked.join("commondir"), "../../bare").unwrap();
+        std::fs::create_dir_all(d.join("vendor/data/objects")).unwrap();
+        let after = Snapshot::take(std::slice::from_ref(&d), &[], &[], 1000);
+        let (found, complete) = handoff(&before, &after);
+        assert!(complete);
+        let has = |p: &Path, k: &HandoffKind| found.iter().any(|f| f.path == p && &f.kind == k);
+        assert!(
+            has(&d.join("bare/config"), &HandoffKind::Modified),
+            "{found:?}"
+        );
+        assert!(
+            has(&d.join("bare/hooks/post-checkout"), &HandoffKind::Created),
+            "{found:?}"
+        );
+        assert!(has(&d.join("wt/.git"), &HandoffKind::Modified), "{found:?}");
+        assert!(has(&x, &HandoffKind::Repository), "{found:?}");
+        assert!(has(&x.join("config"), &HandoffKind::Created), "{found:?}");
+        assert!(has(&linked, &HandoffKind::Repository), "{found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|f| f.path.starts_with(d.join("vendor/data"))
+                    || f.path.starts_with(d.join("build"))
+                    || f.path == d.join("bare")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|f| f.path.starts_with(d.join("linked/"))),
+            "a link is not entered: {found:?}"
+        );
+        // Past the limit the result is incomplete.
+        let cut = Snapshot::take(std::slice::from_ref(&d), &[], &[], 3);
+        assert!(!handoff(&before, &cut).1);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// A hidden file whose second name lies in a protected (readable) tree is

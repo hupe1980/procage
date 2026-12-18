@@ -1,6 +1,6 @@
 +++
 title = "Audits: hard links and what a run left behind"
-description = "Before every spawn procage refuses a protected, hidden or credential file with a second name outside the protected set; with the handoff audit, Child::audit lists the trust-handoff files, symbolic links and repositories a run created or changed."
+description = "Before every spawn procage refuses a protected, hidden or credential file with a second name outside the protected set; with the handoff audit, Child::audit lists the trust-handoff files, symbolic links and git directories (by name or layout) a run created or changed."
 weight = 78
 
 [extra]
@@ -49,6 +49,6 @@ for finding in child.audit().unwrap().handoff.unwrap_or_default() {
 }
 ```
 
-It notes before the run the trust-handoff files, symbolic links and `.git` directories of the writable trees, and lists after it what was **created**, **modified**, **linked** or a new **repository**. It walks the trees twice, so it is opt-in. `Child::audit` is `None` until the child exits, and reading it ends the run.
+It notes before the run the trust-handoff files, symbolic links and git directories of the writable trees, and lists after it what was **created**, **modified**, **linked** or a new **repository**. A git directory is found by name (`.git`) or by layout, whatever its name: a `HEAD` file beside `objects` and `refs` directories, or beside a `commondir` file (R-40). Its control files (`config`, `config.worktree`, `commondir`, the files in `hooks`) and every `.git` file are watched, so a bare repository the run prepared, or one whose configuration it changed, is listed. Do not run host git inside a listed directory; run host git on caged output with `safe.bareRepository=explicit` and `core.fsmonitor` off. It walks the trees twice, so it is opt-in. `Child::audit` is `None` until the child exits, and reading it ends the run.
 
 Both audits stay on one device, never follow a link and stop at the walk limit (`CageOptions::with_walk_limit`, default 200,000); past it, or at an entry the caller cannot read, the result says it is incomplete, never clean. A directory another user owns that the caller cannot search (such as `/var/spool/cron/crontabs`) is skipped: nothing in it can be one of the caller's links. Receipts carry the counts, and the paths only with the policy included.

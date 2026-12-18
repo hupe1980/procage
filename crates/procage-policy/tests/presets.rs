@@ -75,29 +75,82 @@ fn presets_carry_their_tag_and_the_full_tier() {
 #[test]
 fn the_class_lists_are_pinned() {
     assert_eq!(presets::SECRETS_HOME.len(), 20);
-    assert_eq!(presets::HANDOFF_ANYWHERE.len(), 20);
+    // Trust-handoff list version 2: version 1 plus the added entries.
+    assert_eq!(presets::HANDOFF_ANYWHERE.len(), 20 + 55);
     assert_eq!(
         presets::HANDOFF_HOME,
-        [".cargo/bin", ".local/bin", ".ssh/config"]
+        [
+            ".cargo/bin",
+            ".local/bin",
+            ".ssh/config",
+            ".codeium/windsurf/hooks.json",
+            ".codeium/windsurf/mcp_config.json",
+            ".config/devin/config.json",
+            ".config/devin/mcp_config.json",
+            ".config/fish",
+            ".config/git",
+            ".config/husky",
+            ".config/opencode/config.json",
+            ".config/opencode/opencode.json",
+            ".config/opencode/opencode.jsonc",
+            ".config/opencode/plugin",
+            ".config/opencode/plugins",
+            ".config/zed",
+            ".copilot/config.json",
+            ".copilot/hooks",
+            ".copilot/installed-plugins",
+            ".copilot/mcp-config.json",
+            ".copilot/settings.json",
+        ]
     );
+    let mut sorted = presets::HANDOFF_ANYWHERE.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), presets::HANDOFF_ANYWHERE.len(), "a duplicate");
+    assert_eq!(
+        presets::HANDOFF_GIT_ENTRIES,
+        [
+            ".git",
+            ".git/modules",
+            ".git/modules/*",
+            ".git/modules/**/modules/*",
+            ".git/worktrees",
+            ".git/worktrees/*",
+        ]
+    );
+    assert_eq!(presets::HANDOFF_GIT_CONTROL.len(), 8);
     assert_eq!(
         presets::PERSISTENCE_SYSTEM,
         ["/Library/LaunchAgents", "/Library/LaunchDaemons"]
     );
     let lines = profile(&minimal::v1());
+    // The trust-handoff names are joined into alternations below the
+    // libsandbox string limit.
+    assert!(lines.contains(r#"(regex "^/(.*/)?(\\.[bB][aA][sS][hH]"#));
+    for regex in lines.split("(regex \"").skip(1) {
+        let text = regex.split("\")").next().unwrap();
+        assert!(text.len() < 1024, "a regex libsandbox refuses: {text}");
+    }
     for (needle, class) in [
         (r#"\\.[sS][sS][hH](/.*)?$"#, "secrets"),
-        (
-            r#"\\.[gG][iI][tT]/[hH][oO][oO][kK][sS](/.*)?$"#,
-            "trust-handoff",
-        ),
+        (r#"|\\.[gG][iI][tT]/[hH][oO][oO][kK][sS]|"#, "trust-handoff"),
         (
             r#"[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT][sS](/.*)?$"#,
             "persistence",
         ),
+        (r#"(regex "^/(.*/)?(\\.[gG][iI][tT]|"#, "git entry"),
         (
-            r#"(deny file-write-unlink (regex "^/(.*/)?\\.[gG][iI][tT]$"))"#,
-            "git dir",
+            r#"|\\.[gG][iI][tT]/[wW][oO][rR][kK][tT][rR][eE][eE][sS]/[^/]*)$")"#,
+            "worktree entry",
+        ),
+        (
+            r#"[mM][oO][dD][uU][lL][eE][sS]/(.*/)?[cC][oO][mM][mM][oO][nN][dD][iI][rR]|"#,
+            "submodule control file",
+        ),
+        (r#"\\.[hH][uU][sS][kK][yY])(/.*)?"#, "hook manager"),
+        (
+            r#"/[uU][sS][eE][rR][sS]/[^/]*/\\.[cC][oO][nN][fF][iI][gG]/[gG][iI][tT]|"#,
+            "home git config",
         ),
     ] {
         assert!(lines.contains(needle), "{class} pattern missing");
@@ -374,4 +427,117 @@ fn presets_do_not_reach_other_processes_on_linux() {
             assert!(!named, "{name} {tier}");
         }
     }
+}
+
+/// Waiving `trust-handoff` removes exactly the class's two rules (the names
+/// and the git entries) and nothing else.
+#[test]
+fn the_trust_handoff_waiver_removes_exactly_the_class() {
+    let w = AbsPath::new("/work").unwrap();
+    let full = agent_workspace::v3(&w);
+    let mut waived = full.clone();
+    waived.waive.insert(HardDenyClass::TrustHandoff);
+    let (full, waived) = (profile(&full), profile(&waived));
+    let full: Vec<&str> = full.lines().collect();
+    let waived: Vec<&str> = waived.lines().collect();
+    let gone: Vec<&&str> = full.iter().filter(|l| !waived.contains(l)).collect();
+    assert!(
+        waived.iter().all(|l| full.contains(l)),
+        "the waiver added a rule"
+    );
+    assert_eq!(gone.len(), 2, "{gone:?}");
+    assert!(
+        gone.iter().all(|l| l.starts_with("(deny file-write* (")),
+        "{gone:?}"
+    );
+    assert!(gone.iter().any(|l| l.contains(r#"[hH][uU][sS][kK][yY]"#)));
+    assert!(gone.iter().any(|l| l.contains(r#"(\\.[gG][iI][tT]|"#)));
+}
+
+/// The list-version-2 table of the hard-deny page names every entry the
+/// compiled lists add to version 1, and nothing else.
+#[test]
+fn the_documented_list_version_2_is_the_compiled_one() {
+    // Read from the repository (the page is not part of the crate).
+    let page = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../site/content/docs/hard-deny.md"),
+    )
+    .expect("the hard-deny page of the repository");
+    let table = page
+        .split("### Trust-handoff list version 2")
+        .nth(1)
+        .expect("the list-version-2 section");
+    let mut anywhere = std::collections::BTreeSet::new();
+    let mut home = std::collections::BTreeSet::new();
+    for row in table
+        .lines()
+        .take_while(|l| !l.starts_with("Not on the list"))
+    {
+        let Some(first) = row.strip_prefix("| ").and_then(|r| r.split(" | ").next()) else {
+            continue;
+        };
+        if first == "Entry" || first.starts_with("---") {
+            continue;
+        }
+        let into = if first.starts_with("home ") {
+            &mut home
+        } else {
+            &mut anywhere
+        };
+        into.extend(first.split('`').skip(1).step_by(2).map(str::to_string));
+    }
+    // Version 1 is the first 20 names (pinned above).
+    for name in &presets::HANDOFF_ANYWHERE[20..] {
+        assert!(anywhere.contains(*name), "{name} is not documented");
+    }
+    let known: Vec<&str> = presets::HANDOFF_ANYWHERE
+        .iter()
+        .chain(presets::HANDOFF_GIT_ENTRIES)
+        .chain(presets::GIT_CONTROL_NAMES)
+        .copied()
+        .collect();
+    for name in &anywhere {
+        assert!(
+            known.contains(&name.as_str()),
+            "{name} is documented, not compiled"
+        );
+    }
+    let compiled: std::collections::BTreeSet<String> = presets::HANDOFF_HOME[3..]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(home, compiled);
+}
+
+/// On tier T1 a writable workspace reaches `trust-handoff` names created
+/// after spawn: the spawn-snapshot approximation is a gap until accepted by
+/// name, and then it is recorded with the plan.
+#[test]
+fn the_t1_trust_handoff_approximation_is_accepted_only_by_name() {
+    let w = AbsPath::new("/work").unwrap();
+    let t1 = Target::Linux {
+        tier: Tier::T1,
+        landlock_abi: 8,
+    };
+    let policy = agent_workspace::v3(&w);
+    let Err(LowerError::Gaps(gaps)) = lower(&policy, t1, &LowerOptions::default()) else {
+        panic!("expected gaps");
+    };
+    assert!(
+        gaps.iter()
+            .any(|g| g.construct == Construct::HdTrustHandoff && g.kind == GapKind::Approximation),
+        "{gaps:?}"
+    );
+    let options = LowerOptions::default().accept_spawn_snapshot();
+    let Ok(Plan::Linux(plan)) = lower(&policy, t1, &options) else {
+        panic!("a Linux plan");
+    };
+    assert!(
+        plan.degradations
+            .iter()
+            .any(|d| d.construct == Construct::HdTrustHandoff),
+        "{:?}",
+        plan.degradations
+    );
 }

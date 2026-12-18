@@ -57,9 +57,11 @@ const done = await run(policy, ["make"]);
 - 🧩 **One typed policy, lowered per OS.** Anything a host cannot enforce is
   a named capability gap, never a weaker rule. `Cage::fit` relaxes only what
   you name and says what would lift each relaxation.
-- 🔒 **A hard-deny tier in every policy.** Secrets, git hooks, shell startup
-  files, launch agents, your service manager and container engines are
-  denied last and waivable only by name.
+- 🔒 **A hard-deny tier in every policy.** Secrets, git's hooks and control
+  files (no `.git` the child could point elsewhere), hook managers' scripts,
+  agent, editor and dev-container configuration that starts programs, shell
+  startup files, launch agents, your service manager and container engines
+  are denied last and waivable only by name.
 - 🧹 **Hygiene and lifetime.** Inherited descriptors are closed,
   secret-looking variables dropped, and every process a run started is
   killed when it ends, double-forked daemons included.

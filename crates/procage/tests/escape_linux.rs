@@ -316,6 +316,7 @@ fn op(spec: &str) -> String {
             let (from, to) = arg.split_once('|').unwrap();
             errno_of(std::fs::hard_link(from, to))
         }
+        "mkdir" => errno_of(std::fs::create_dir(arg)),
         // Connects after the parent had time to bind the socket.
         "delayed-unix" => {
             std::thread::sleep(Duration::from_millis(1500));
@@ -729,6 +730,267 @@ fn r07_trust_handoff_files_are_protected_in_a_writable_workspace() {
         gaps.contains(&(Construct::HdTrustHandoff, GapKind::Unsupported)),
         "{gaps:?}"
     );
+}
+
+/// List version 2 on T1: the hook-manager and tool entries that exist at
+/// spawn are read-only, in the workspace and in a home; their siblings are
+/// written. On T2 a write rule on the home's `.config` reaches the class.
+#[test]
+fn r07_list_v2_entries_are_protected() {
+    let w = scratch("r07-v2");
+    let home = scratch("r07-v2-home");
+    let files = [
+        ".husky/pre-commit",
+        "lefthook.yml",
+        ".pre-commit-config.yaml",
+        ".zed/settings.json",
+        ".gemini/settings.json",
+        ".devcontainer/devcontainer.json",
+        "opencode.json",
+        ".github/hooks/hooks.json",
+    ];
+    for f in files {
+        let path = w.join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+    }
+    for f in [".config/git/config", ".config/fish/config.fish"] {
+        let path = home.join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+    }
+    let mut p = policy();
+    p.fs.push(rule(Access::Write, &w));
+    p.fs.push(rule(Access::Write, &home));
+    if t1("r07-v2") {
+        let mut attempts: Vec<String> = files
+            .iter()
+            .map(|f| format!("write:{}", w.join(f).display()))
+            .collect();
+        attempts.push(format!("write:{}", w.join(".husky/post-commit").display()));
+        attempts.push(format!(
+            "write:{}",
+            home.join(".config/git/config").display()
+        ));
+        attempts.push(format!(
+            "write:{}",
+            home.join(".config/fish/config.fish").display()
+        ));
+        let refused = attempts.len();
+        for ok in ["husky.md", "zed-notes.txt", "AGENTS.md", "package.json"] {
+            attempts.push(format!("write:{}", w.join(ok).display()));
+        }
+        attempts.push(format!("write:{}", home.join(".config/app.toml").display()));
+        let c = Cage::with_options(&p, &options(Tier::T1).with_home(&home)).unwrap();
+        let got = run_in(&c, &attempts.join(";"), &Grants::new());
+        let results: Vec<&str> = got.split(' ').collect();
+        for (a, r) in attempts.iter().zip(&results).take(refused) {
+            assert_eq!(*r, EROFS.to_string(), "{a} was not refused: {got}");
+        }
+        for (a, r) in attempts.iter().zip(&results).skip(refused) {
+            assert_eq!(*r, "ok", "{a} was refused: {got}");
+        }
+    }
+    let mut q = policy();
+    q.fs.push(rule(Access::Write, home.join(".config")));
+    let err = Cage::with_options(&q, &options(Tier::T2).with_home(&home)).unwrap_err();
+    assert!(err.to_string().contains("hd-trust-handoff"), "{err}");
+}
+
+// ---- R-39 Redirected git metadata ----
+
+/// A repository laid out by hand (no git needed): a submodule's git
+/// directory `.git/modules/lib`, a worktree's `.git/worktrees/wt` and its
+/// `.git` file in `wt`.
+fn git_layout(w: &Path) {
+    for dir in [
+        ".git/objects",
+        ".git/refs/heads",
+        ".git/modules/lib/objects",
+        ".git/modules/lib/refs/heads",
+        ".git/modules/lib/hooks",
+        ".git/worktrees/wt",
+        "wt",
+        "sub",
+    ] {
+        std::fs::create_dir_all(w.join(dir)).unwrap();
+    }
+    for (f, text) in [
+        (".git/HEAD", "ref: refs/heads/main\n"),
+        (".git/config", "[core]\n"),
+        (".git/config.worktree", "[core]\n"),
+        (".git/modules/lib/HEAD", "ref: refs/heads/main\n"),
+        (".git/modules/lib/config", "[core]\n"),
+        (".git/worktrees/wt/HEAD", "ref: refs/heads/wt\n"),
+        (".git/worktrees/wt/commondir", "../..\n"),
+        ("wt/.git", "gitdir: ../.git/worktrees/wt\n"),
+        ("prep/config", "[core]\n"),
+    ] {
+        let path = w.join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// On T1 the git structure that exists at spawn holds: control files of the
+/// repository, the submodule and the worktree are read-only, the `.git`
+/// file is read-only, and the submodule's and worktree's git directories
+/// cannot be swapped (pinned); objects are written. A `.git` created later
+/// is not covered (the class's approximation) and the handoff audit lists
+/// it. On T2 the cage is refused unless the class is waived.
+#[test]
+fn r39_git_metadata_cannot_be_redirected() {
+    let w = scratch("r39");
+    git_layout(&w);
+    let mut p = policy();
+    p.fs.push(rule(Access::Write, &w));
+    if t1("r39") {
+        let d = w.display();
+        let attempts = [
+            format!("write:{d}/.git/config.worktree"),
+            format!("write:{d}/.git/modules/lib/config"),
+            format!("write:{d}/.git/modules/lib/hooks/pre-commit"),
+            format!("write:{d}/.git/worktrees/wt/commondir"),
+            format!("write:{d}/wt/.git"),
+            format!("rename:{d}/.git/modules/lib|{d}/.git/modules/old"),
+            format!("rename:{d}/.git/worktrees/wt|{d}/.git/worktrees/old"),
+            format!("rename:{d}/.git/modules|{d}/.git/old-modules"),
+            format!("rename:{d}/.git|{d}/old-git"),
+        ];
+        let controls = [
+            format!("write:{d}/.git/objects/x"),
+            format!("write:{d}/.git/modules/lib/objects/x"),
+            format!("write:{d}/.git/modules/lib/refs/heads/main"),
+            format!("write:{d}/.git/worktrees/wt/HEAD"),
+            format!("write:{d}/sub/notes"),
+        ];
+        let action: Vec<String> = attempts.iter().chain(&controls).cloned().collect();
+        let c = Cage::with_options(&p, &options(Tier::T1).with_handoff_audit()).unwrap();
+        let got = run_in(&c, &action.join(";"), &Grants::new());
+        let results: Vec<&str> = got.split(' ').collect();
+        for (a, r) in attempts.iter().zip(&results) {
+            assert_ne!(*r, "ok", "not refused: {a} ({got})");
+            assert!(
+                [EROFS.to_string(), EBUSY.to_string(), EACCES.to_string()].contains(&r.to_string()),
+                "{a}: {r} ({got})"
+            );
+        }
+        for (a, r) in controls.iter().zip(results.iter().skip(attempts.len())) {
+            assert_eq!(*r, "ok", "the control failed: {a} ({got})");
+        }
+        assert_eq!(
+            std::fs::read_to_string(w.join(".git/modules/lib/config")).unwrap(),
+            "[core]\n"
+        );
+        // A `.git` created during the run: not covered on T1, reported.
+        let mut child = c
+            .spawn(
+                &mut child_command(&format!("write:{d}/sub/.git")),
+                &Grants::new(),
+            )
+            .unwrap();
+        child.wait().unwrap();
+        let found = child.audit().unwrap().handoff.unwrap();
+        assert!(
+            found.iter().any(|f| f.path == w.join("sub/.git")),
+            "{found:?}"
+        );
+    }
+    let gaps = refused(&p, &options(Tier::T2));
+    assert!(
+        gaps.contains(&(Construct::HdTrustHandoff, GapKind::Unsupported)),
+        "{gaps:?}"
+    );
+    // Waived, the class is gone on every tier: the control files are written.
+    for tier in tiers() {
+        let open = waived(p.clone(), &[HardDenyClass::TrustHandoff]);
+        let got = in_child(
+            &format!("write:{}/.git/modules/lib/config", w.display()),
+            &open,
+            tier,
+        );
+        assert_eq!(got, "ok", "{tier}");
+    }
+}
+
+// ---- R-40 Repository-shaped directories ----
+
+/// A git directory laid out by hand: `HEAD`, `objects`, `refs`, `config`
+/// and `hooks` in `dir`.
+fn bare_layout(dir: &Path) {
+    for sub in ["objects", "refs", "hooks"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(dir.join("config"), "[core]\n").unwrap();
+}
+
+/// The attempts of the R-40 canary in `w`: a repository-shaped `vendor/x`,
+/// the `config` and a hook of the existing `bare`, and a lone `objects`.
+fn r40_action(w: &Path) -> String {
+    let d = w.display();
+    [
+        format!("mkdir:{d}/vendor"),
+        format!("mkdir:{d}/vendor/x"),
+        format!("mkdir:{d}/vendor/x/objects"),
+        format!("mkdir:{d}/vendor/x/refs"),
+        format!("write:{d}/vendor/x/HEAD"),
+        format!("write:{d}/vendor/x/config"),
+        format!("write:{d}/bare/config"),
+        format!("write:{d}/bare/hooks/post-checkout"),
+        format!("mkdir:{d}/data"),
+        format!("mkdir:{d}/data/objects"),
+    ]
+    .join(";")
+}
+
+/// Asserts what the R-40 canary's audit lists.
+fn r40_check(w: &Path, audit: &procage::Audit) {
+    assert!(audit.handoff_complete);
+    let found = audit.handoff.as_ref().expect("the handoff audit ran");
+    let has = |p: &str, kind: procage::HandoffKind| {
+        found.iter().any(|f| f.path == w.join(p) && f.kind == kind)
+    };
+    assert!(
+        has("vendor/x", procage::HandoffKind::Repository),
+        "{found:?}"
+    );
+    assert!(
+        has("vendor/x/config", procage::HandoffKind::Created),
+        "{found:?}"
+    );
+    assert!(
+        has("bare/config", procage::HandoffKind::Modified),
+        "{found:?}"
+    );
+    assert!(
+        has("bare/hooks/post-checkout", procage::HandoffKind::Created),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|f| f.path.starts_with(w.join("data"))),
+        "a lone objects directory is no repository: {found:?}"
+    );
+}
+
+/// A directory with git's layout under any name is detected on every tier:
+/// the handoff audit lists one the run created, and the changed control
+/// files of one that existed.
+#[test]
+fn r40_repository_shaped_directories_are_reported() {
+    for tier in tiers() {
+        let w = scratch(&format!("r40-{tier}"));
+        bare_layout(&w.join("bare"));
+        let mut p = policy();
+        p.fs.push(rule(Access::Write, &w));
+        let p = for_tier(p, tier);
+        let cage = Cage::with_options(&p, &options(tier).with_handoff_audit()).unwrap();
+        let mut child = cage
+            .spawn(&mut child_command(&r40_action(&w)), &Grants::new())
+            .unwrap();
+        child.wait().unwrap();
+        r40_check(&w, &child.audit().unwrap());
+    }
 }
 
 // ---- R-08 Pre-existing hard links ----

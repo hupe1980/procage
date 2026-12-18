@@ -1,16 +1,21 @@
 //! Data-driven hard-deny classes and frozen presets.
 //!
-//! **Hard-deny lists** (version 1, macOS; emitted last in every profile,
-//! case-folded, waivable only by class name):
+//! **Hard-deny lists** (macOS; emitted last in every profile, case-folded,
+//! waivable only by class name; `trust-handoff` is at list version 2, the
+//! others at version 1):
 //!
 //! - [`HardDenyClass::Secrets`] denies reading and writing [`SECRETS_HOME`]
 //!   in every home under `/Users`.
 //! - [`HardDenyClass::TrustHandoff`] denies writing [`HANDOFF_ANYWHERE`] in
-//!   any directory and [`HANDOFF_HOME`] in every home, and removing or
-//!   renaming any `.git` directory (so `.git` cannot be moved aside, edited
-//!   and moved back). Objects, refs, the index and the working tree stay
-//!   writable. `git init` and `git clone` write hooks and config, so they
-//!   need the class waived.
+//!   any directory, [`HANDOFF_GIT_CONTROL`] (the control files of submodule
+//!   and worktree git directories) and [`HANDOFF_HOME`] in every home, and
+//!   any write to the entries of [`HANDOFF_GIT_ENTRIES`]: no `.git` can be
+//!   created in any form, rewritten, removed or renamed, and no git
+//!   directory under `.git/modules` or `.git/worktrees` can be swapped for
+//!   a prepared one. Objects, refs, the index, logs, `HEAD` and the working
+//!   tree stay writable. `git init`, `git clone`, `git worktree add` and
+//!   `git submodule update --init` write control files, so they need the
+//!   class waived.
 //! - [`HardDenyClass::Persistence`] denies writing [`PERSISTENCE_HOME`] in
 //!   every home and [`PERSISTENCE_SYSTEM`].
 //! - [`HardDenyClass::ContainerEngines`] denies
@@ -25,7 +30,10 @@
 //!
 //! - `secrets`: [`SECRETS_HOME_LINUX`] in every home.
 //! - `trust-handoff`: [`HANDOFF_ANYWHERE`] in any directory, [`HANDOFF_HOME`]
-//!   in every home, and no rename or removal of `.git`.
+//!   in every home, and git's structure: `.git` directories, their
+//!   `modules` and `worktrees` and the git directories below them are
+//!   pinned on tier T1, and their control files ([`GIT_CONTROL_NAMES`])
+//!   made read-only.
 //! - `persistence`: [`PERSISTENCE_HOME_LINUX`] in every home and
 //!   [`PERSISTENCE_SYSTEM_LINUX`].
 //!
@@ -110,8 +118,13 @@ pub const SECRETS_HOME: &[&str] = &[
     "Library/Safari",
 ];
 
-/// Trust-handoff names, in any directory.
+/// Trust-handoff names, in any directory (list version 2: version 1 plus
+/// the git control files, hook managers and tools that start programs from
+/// project configuration). Every entry is read automatically by a program
+/// people run outside the sandbox, on a routine action, and its documented
+/// format can start a program without asking again after a change.
 pub const HANDOFF_ANYWHERE: &[&str] = &[
+    // Version 1.
     ".bash_profile",
     ".bashrc",
     ".cargo/config",
@@ -132,10 +145,130 @@ pub const HANDOFF_ANYWHERE: &[&str] = &[
     ".zprofile",
     ".zshenv",
     ".zshrc",
+    // Version 2: git control files (`commondir` redirects `config` and
+    // `hooks`; `config.worktree` is read with `extensions.worktreeConfig`).
+    ".git/commondir",
+    ".git/config.worktree",
+    // Login shells.
+    ".bash_login",
+    ".zlogin",
+    // Hook managers: scripts and commands run on every git hook.
+    ".githooks",
+    ".husky",
+    ".pre-commit-config.yaml",
+    ".lefthook",
+    ".lefthook-local",
+    "lefthook.yml",
+    "lefthook.yaml",
+    "lefthook.json",
+    "lefthook.jsonc",
+    "lefthook.toml",
+    ".lefthook.yml",
+    ".lefthook.yaml",
+    ".lefthook.json",
+    ".lefthook.jsonc",
+    ".lefthook.toml",
+    ".config/lefthook.yml",
+    ".config/lefthook.yaml",
+    ".config/lefthook.json",
+    ".config/lefthook.jsonc",
+    ".config/lefthook.toml",
+    "lefthook-local.yml",
+    "lefthook-local.yaml",
+    "lefthook-local.json",
+    "lefthook-local.jsonc",
+    "lefthook-local.toml",
+    ".lefthook-local.yml",
+    ".lefthook-local.yaml",
+    ".lefthook-local.json",
+    ".lefthook-local.jsonc",
+    ".lefthook-local.toml",
+    ".config/lefthook-local.yml",
+    ".config/lefthook-local.yaml",
+    ".config/lefthook-local.json",
+    ".config/lefthook-local.jsonc",
+    ".config/lefthook-local.toml",
+    // Agents and editors: MCP server commands, hooks, plugins, language
+    // server binaries.
+    ".aider.conf.yml",
+    ".amazonq",
+    ".continue",
+    ".devin",
+    ".gemini",
+    ".github/copilot",
+    ".github/hooks",
+    ".kiro",
+    ".opencode",
+    ".roo",
+    ".windsurf",
+    ".zed",
+    "opencode.json",
+    "opencode.jsonc",
+    // Dev containers: `initializeCommand` runs on the host.
+    ".devcontainer",
+    ".devcontainer.json",
 ];
 
-/// Trust-handoff paths, relative to each home.
-pub const HANDOFF_HOME: &[&str] = &[".cargo/bin", ".local/bin", ".ssh/config"];
+/// Trust-handoff paths, relative to each home (list version 2). A tool's
+/// home directory that also holds sessions, logs or packages is named by
+/// the entries that start programs, so the per-spawn link check stays
+/// small.
+pub const HANDOFF_HOME: &[&str] = &[
+    // Version 1.
+    ".cargo/bin",
+    ".local/bin",
+    ".ssh/config",
+    // Version 2.
+    ".codeium/windsurf/hooks.json",
+    ".codeium/windsurf/mcp_config.json",
+    ".config/devin/config.json",
+    ".config/devin/mcp_config.json",
+    ".config/fish",
+    ".config/git",
+    ".config/husky",
+    ".config/opencode/config.json",
+    ".config/opencode/opencode.json",
+    ".config/opencode/opencode.jsonc",
+    ".config/opencode/plugin",
+    ".config/opencode/plugins",
+    ".config/zed",
+    ".copilot/config.json",
+    ".copilot/hooks",
+    ".copilot/installed-plugins",
+    ".copilot/mcp-config.json",
+    ".copilot/settings.json",
+];
+
+/// The git directory entries the trust-handoff class denies as entries
+/// (no create, rename, removal or attribute change), as globs relative to
+/// any directory: `.git` itself, and the directories that hold submodule
+/// and worktree git directories. A rename carries the names inside it
+/// unchecked, so the control files below are only safe while their git
+/// directories cannot be swapped.
+pub const HANDOFF_GIT_ENTRIES: &[&str] = &[
+    ".git",
+    ".git/modules",
+    ".git/modules/*",
+    ".git/modules/**/modules/*",
+    ".git/worktrees",
+    ".git/worktrees/*",
+];
+
+/// The control files of submodule and worktree git directories, as globs
+/// relative to any directory, denied with everything below them.
+pub const HANDOFF_GIT_CONTROL: &[&str] = &[
+    ".git/modules/**/commondir",
+    ".git/modules/**/config",
+    ".git/modules/**/config.worktree",
+    ".git/modules/**/hooks",
+    ".git/worktrees/*/commondir",
+    ".git/worktrees/*/config",
+    ".git/worktrees/*/config.worktree",
+    ".git/worktrees/*/hooks",
+];
+
+/// The names of git control files, in any git directory.
+pub const GIT_CONTROL_NAMES: &[&str] = &["commondir", "config", "config.worktree", "hooks"];
 
 /// Persistence locations, relative to each home.
 pub const PERSISTENCE_HOME: &[&str] = &[
@@ -275,6 +408,11 @@ pub fn patterns(class: HardDenyClass) -> Vec<Glob> {
         HardDenyClass::TrustHandoff => HANDOFF_ANYWHERE
             .iter()
             .map(|n| anywhere(n))
+            .chain(
+                HANDOFF_GIT_CONTROL
+                    .iter()
+                    .map(|p| glob(&format!("/**/{p}/**"))),
+            )
             .chain(HANDOFF_HOME.iter().map(|r| home(r)))
             .collect(),
         HardDenyClass::Persistence => PERSISTENCE_HOME
@@ -365,10 +503,13 @@ pub fn linux_socket_paths(class: HardDenyClass) -> Option<SocketPaths> {
     })
 }
 
-/// The pattern of a `.git` directory, whose removal or renaming
-/// [`HardDenyClass::TrustHandoff`] denies.
-pub fn git_dir() -> Glob {
-    glob("/**/.git")
+/// The patterns of [`HANDOFF_GIT_ENTRIES`], denied as entries by
+/// [`HardDenyClass::TrustHandoff`].
+pub fn git_entries() -> Vec<Glob> {
+    HANDOFF_GIT_ENTRIES
+        .iter()
+        .map(|p| glob(&format!("/**/{p}")))
+        .collect()
 }
 
 /// The common start of preset `name` on `base`: version N is on base VN.
