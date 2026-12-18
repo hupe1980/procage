@@ -131,7 +131,8 @@ Checked by the MSRV and `no_std` jobs, the all-features build of
 ## Development Workflow
 
 - **One change, one spec.** Each coherent change has one numbered
-  `specs/NNN-slug/spec.md`.
+  `specs/NNN-slug/spec.md`. A shipped record moves to `specs/archive/NNN-slug/`
+  unchanged except for its status line; numbers are never reused.
 - **Spec Kit sequence**: specify → clarify when needed → plan → tasks → analyze
   → implement → converge.
 - **Plans** check every principle above and name their evidence and their
@@ -189,4 +190,9 @@ or untested version, and principle III the Windows lane. Evidence: the OS
 interface shipped in Windows 11 builds 26100.9278/26200.9278 and is applied
 at process creation, with no code in the child. Affects spec 050-windows.
 
-**Version**: 2.4.0 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-11-07
+2.4.1 (2026-12-18) clarifies where done records live: a shipped record moves
+to `specs/archive/`, and new numbers count the archive. Evidence: 41 shipped
+records beside one active one made the index hard to read. Affects every
+shipped specification (moved, status lines corrected).
+
+**Version**: 2.4.1 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-12-18
