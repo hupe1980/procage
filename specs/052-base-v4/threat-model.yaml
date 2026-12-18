@@ -1,0 +1,645 @@
+otmVersion: 0.2.0
+project:
+  id: 052-base-v4
+  name: Base V4 — quiet records on macOS 27.2 and later
+threatspec:
+  actors:
+  - id: actor.caged-code
+    name: Arbitrary code in the caged child
+    trust: untrusted
+  - id: actor.consumer
+    name: Developer of a harness that picks a base or preset
+    trust: trusted
+  - id: actor.contributor
+    name: procage contributor who edits the base, the presets or the tests
+    trust: semi-trusted
+  - id: actor.platform
+    name: Apple, shipping macOS point releases that change what tools probe and how libsandbox reads a profile
+    trust: trusted
+  dispositions:
+  - disposition: not-applicable
+    reason: 'no authentication surface: the change adds base rules and presets'
+    technique: credential-theft
+  - disposition: not-applicable
+    reason: no authentication or network-boundary surface
+    technique: identity-spoofing
+  - disposition: no-threat-detected
+    reason: 'checked component.presets and component.tests: fixtures are compared for byte equality to detect drift,
+      never used to authenticate anything'
+    technique: integrity-check-mistaken-for-authentication
+  - disposition: not-applicable
+    reason: no keys or signatures in the change
+    technique: signature-domain-confusion
+  - disposition: not-applicable
+    reason: no network-boundary surface; the record still comes from the local unified log, unchanged by this change
+    technique: data-tampering-in-transit
+  - disposition: not-applicable
+    reason: 'no persistent store: bases and presets are code constants; fixtures are test files'
+    technique: data-tampering-at-rest
+  - disposition: not-applicable
+    reason: no persistent store
+    technique: durability-failure
+  - disposition: not-applicable
+    reason: 'no derived-state surface: the in-memory compile cache is keyed by the full profile text, and a V4 profile
+      is a different text from V3'
+    technique: stale-derived-state
+  - disposition: not-applicable
+    reason: no third-party code and no new feature switch; V4 is a base enum variant, no Cargo feature
+    technique: unsafe-build-configuration
+  - disposition: no-threat-detected
+    reason: 'checked component.base: the new info-type filter value and every quiet target are constants rendered
+      through the audited escaper; no caller or child data reaches them'
+    technique: injection
+  - disposition: not-applicable
+    reason: 'no new dependency: no external crate is added'
+    technique: dependency-compromise
+  - disposition: no-threat-detected
+    reason: 'checked component.base and flow.record: V4 refuses the free-space query and the framework reads, so
+      no new value reaches the child; the record shows fewer entries, each a target the code itself tried'
+    technique: sensitive-data-exposure
+  - disposition: not-applicable
+    reason: no shared-tenant surface
+    technique: cross-tenant-leak
+  - disposition: no-threat-detected
+    reason: 'checked component.record: V4 lowers the number of records; the record cap and the saturating repeat
+      count are unchanged, and the retried LaunchServices lookup stays one merged entry per process'
+    technique: resource-exhaustion
+  - disposition: not-applicable
+    reason: no persistent-store surface; a loosening of the base through code is threat.v4-loosens
+    technique: privilege-escalation-via-config
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: prompt-injection-direct
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: prompt-injection-indirect
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: sensitive-information-disclosure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: excessive-agency
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: model-supply-chain
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: training-data-poisoning
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: unbounded-consumption
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: misinformation
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: hidden-context-exposure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: vector-embedding-weakness
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: improper-output-handling
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: model-extraction
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: goal-hijack
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: tool-misuse
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: identity-privilege-abuse
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: agentic-supply-chain
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: unexpected-code-execution
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: memory-context-poisoning
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: insecure-inter-agent-communication
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: cascading-failure
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: human-agent-trust-exploitation
+  - disposition: not-applicable
+    reason: procage is a library that calls no model and runs no agent; LLM-written code is the adversary inside
+      the child, modelled under STRIDE
+    technique: rogue-agent
+  exclusions:
+  - entity: The developer-tool set
+    reason: a test fixture (commands the shrink tests run), not data or a capability; its outcome is modelled through
+      threat.bound-masks-regression
+  - entity: The V4 quiet list
+    reason: folded into component.base, whose rules it is; its risks are threat.quiet-hides-attack and threat.info-type-misread
+  extends: null
+  generated: '2026-12-18T18:12:29Z'
+  profiles:
+  - stride
+  - llm
+  - agent
+  sources:
+  - path: spec.md
+    sections:
+      Assumptions: 2d7fa17021d48358
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-12-18: 4adb9432c6c544bf
+      Context: 6b9775851eedd943
+      'Feature Specification: Base V4 — quiet records on macOS 27.2 and later': 09557cf61613f650
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: 4eb52de8cbe6a62a
+      Requirements › Key Entities: b1ed4a2373866337
+      Success Criteria: c7f141e105f98329
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: f715620d603b7fc4
+      'User Scenarios & Testing › User Story 1 - Developer-tool records stay short on macOS 27.2 and later (Priority: P1)': 85d2a0ad15e99779
+      'User Scenarios & Testing › User Story 2 - V4 hides nothing that matters and allows nothing more (Priority: P1)': 9810c4c7f666fc39
+      'User Scenarios & Testing › User Story 3 - Upgrading is one name (Priority: P2)': c1dcc63b71d5c9e7
+      'User Scenarios & Testing › User Story 4 - A new macOS point release is caught before users notice (Priority: P2)': 3f7ddbcb3e05b5d9
+    sha256: 2353d1f75b1b3c5ba98b8073ba21aa1e139e2517a1841d5b0c0a4963753860e5
+  surfaces:
+  - external-input
+  - authorization
+  - audit-relevant
+  - external-dependency
+  - derived-output
+  version: '0.1'
+trustZones:
+- id: tz.cage
+  name: The caged child
+  risk:
+    trustRating: 5
+- id: tz.harness
+  name: The harness that builds cages, and procage in it
+  risk:
+    trustRating: 90
+- id: tz.os
+  name: The kernel, libsandbox and the unified log of the macOS release in use
+  risk:
+    trustRating: 95
+assets:
+- id: asset.grants
+  name: Access the caller's policy grants the child (a read grant, a terminal, a layer allow)
+  risk:
+    availability: 60
+    confidentiality: 0
+    integrity: 50
+  attributes:
+    type: capability
+    source: spec.md#Edge-Cases
+    classification: internal
+- id: asset.host
+  name: The user's files, secrets and processes outside the policy
+  risk:
+    availability: 50
+    confidentiality: 100
+    integrity: 90
+  attributes:
+    type: credential
+    source: spec.md#Context
+    classification: secret
+- id: asset.record
+  name: The violation record the harness shows its user and may act on
+  risk:
+    availability: 30
+    confidentiality: 30
+    integrity: 80
+  attributes:
+    type: capability
+    source: spec.md#US1
+    classification: internal
+components:
+- id: component.base
+  name: 'Base V4: V3 plus quiet denies of a fixed list (policy crate)'
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-001
+- id: component.info-type
+  name: The typed info-type filter of the policy IR
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-003
+- id: component.libsandbox
+  name: libsandbox and the Seatbelt kernel extension of the running macOS release
+  type: service
+  parent:
+    trustZone: tz.os
+  attributes:
+    source: spec.md#Assumptions
+- id: component.presets
+  name: Presets v4, the frozen fixtures and the bindings' preset tables
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-006
+- id: component.tests
+  name: The shrink tests of V3 and V4 and the weekly CI run
+  type: service
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-007
+dataflows:
+- id: flow.compile
+  name: The profile is compiled and applied by libsandbox
+  source: component.base
+  destination: component.libsandbox
+  assets:
+  - asset.host
+  attributes:
+    crosses:
+    - tz.harness
+    - tz.os
+- id: flow.confine
+  name: The V4 profile confines the child
+  source: component.base
+  destination: tz.cage
+  assets:
+  - asset.host
+  - asset.grants
+  attributes:
+    crosses:
+    - tz.harness
+    - tz.cage
+- id: flow.record
+  name: Reported denials reach the harness's record
+  source: component.libsandbox
+  destination: tz.harness
+  assets:
+  - asset.record
+  attributes:
+    crosses:
+    - tz.os
+    - tz.harness
+threats:
+- id: threat.bound-masks-regression
+  name: The split bound counts a denial as hard-deny tier by its target text rather than by the rule that refused
+    it, so a flood outside the tier passes the 90 % bound and the test output misstates V4's effect
+  categories:
+  - Tampering
+  risk:
+    impact: 35
+    likelihood: 25
+  attributes:
+    source: spec.md#FR-007
+    assets:
+    - asset.record
+    status: open
+    actor: actor.contributor
+    elements:
+    - component.tests
+    profile: stride
+    severity: low
+    technique: output-integrity
+- id: threat.info-type-misread
+  name: libsandbox ignores or widens the info-type filter on some release, so the quiet free-space rule silences
+    every system-info denial, or the profile fails to compile and spawns fail
+  categories:
+  - Repudiation
+  risk:
+    impact: 55
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-003
+    assets:
+    - asset.record
+    status: open
+    actor: actor.platform
+    elements:
+    - component.info-type
+    - flow.compile
+    profile: stride
+    severity: low
+    technique: missing-audit-trail
+- id: threat.point-release-drift
+  name: A macOS point release (27.3's consent change, a later one) adds probes or changes how a quiet rule or consent
+    applies to caged children, and no lane runs it, so records flood again or tools fail unnoticed
+  categories:
+  - Denial of Service
+  risk:
+    impact: 40
+    likelihood: 55
+  attributes:
+    source: spec.md#Context
+    assets:
+    - asset.record
+    status: open
+    actor: actor.platform
+    elements:
+    - component.libsandbox
+    - component.tests
+    profile: stride
+    severity: medium
+    technique: operational-degradation
+- id: threat.preset-version-mismatch
+  name: Preset or binding version 4 resolves to another base (the preset builder's catch-all maps every version
+    above 2 to V3; a binding table misses version 4), so a caller gets a base other than the one named
+  categories:
+  - Tampering
+  risk:
+    impact: 45
+    likelihood: 35
+  attributes:
+    source: spec.md#FR-006
+    assets:
+    - asset.record
+    - asset.host
+    status: open
+    actor: actor.contributor
+    elements:
+    - component.presets
+    profile: stride
+    severity: medium
+    technique: broken-access-control
+- id: threat.quiet-hides-attack
+  name: A V4 quiet rule covers a security-relevant target (the LaunchServices handoff, a data class, the user's
+    files, or every system-info type through a broad rule), so caged code's attempts on it go unreported
+  categories:
+  - Repudiation
+  risk:
+    impact: 60
+    likelihood: 30
+  attributes:
+    source: spec.md#Clarifications
+    assets:
+    - asset.record
+    status: open
+    actor: actor.caged-code
+    elements:
+    - component.base
+    - flow.record
+    profile: stride
+    severity: low
+    technique: missing-audit-trail
+- id: threat.quiet-overrides-allow
+  name: A V4 quiet deny placed after the allows refuses access the caller's policy grants (a read grant covering
+    the CoreDevice bundle, a layer allow of system-info)
+  categories:
+  - Denial of Service
+  risk:
+    impact: 40
+    likelihood: 20
+  attributes:
+    source: spec.md#Edge-Cases
+    assets:
+    - asset.grants
+    status: open
+    actor: actor.contributor
+    elements:
+    - component.base
+    - flow.confine
+    profile: stride
+    severity: low
+    technique: broken-access-control
+- id: threat.v4-loosens
+  name: V4 allows something V3 refuses (a quiet rule written as allow, a changed V2 rule), or V1-V3 or presets v1-v3
+    change silently, so caged code reaches more of the host
+  categories:
+  - Elevation of Privilege
+  risk:
+    impact: 90
+    likelihood: 15
+  attributes:
+    source: spec.md#FR-001
+    assets:
+    - asset.host
+    status: open
+    actor: actor.contributor
+    constitution: 'VII: presets are versioned and frozen'
+    elements:
+    - component.base
+    - component.presets
+    - flow.confine
+    profile: stride
+    severity: medium
+    technique: broken-access-control
+mitigations:
+- id: mitigation.exact-versions
+  name: The preset builder and both bindings map each version explicitly with no catch-all; an unknown version is
+    an error; a test asserts each preset vN lowers with Base VN
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.preset-version-mismatch
+    status: required
+    kind: preventive
+    requirements:
+    - SR-005
+    touchpoints:
+    - component.presets
+- id: mitigation.info-type-fact
+  name: 'A kernel fact on every macOS lane: the info-type filter compiles, refuses vfs.disk-space quietly and still
+    reports another information type; if any supported release fails it, the free-space rule is left out of V4 before
+    release'
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.info-type-misread
+    status: required
+    kind: detective
+    requirements:
+    - SR-003
+    touchpoints:
+    - component.info-type
+    - component.libsandbox
+- id: mitigation.quiet-first
+  name: V4's quiet denies are emitted with V3's, directly after (deny default); a caged test grants read of /Library/Developer
+    and reads the CoreDevice bundle
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.quiet-overrides-allow
+    status: required
+    kind: preventive
+    requirements:
+    - SR-004
+    touchpoints:
+    - component.base
+- id: mitigation.quiet-list-rules
+  name: A fixed V4 quiet list, every entry named exactly; a test proves no entry is a hard-deny or data-class target,
+    under a home, /Volumes or a temporary directory, or an unfiltered operation; caged tests show the LaunchServices
+    lookup and another system-info type still reported
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.quiet-hides-attack
+    status: required
+    kind: preventive
+    requirements:
+    - SR-002
+    touchpoints:
+    - component.base
+    - component.tests
+- id: mitigation.release-watch
+  name: V4 measured on 26.6, 27.0, 27.2.1 and 27.3 before release; weekly scheduled macOS CI; the V4 test prints
+    the macOS version, build and ten largest remaining entries on every run
+  riskReduction: 60
+  attributes:
+    threats:
+    - threat.point-release-drift
+    status: required
+    kind: detective
+    requirements:
+    - SR-006
+    touchpoints:
+    - component.tests
+- id: mitigation.strip-equals-v3
+  name: For every reference policy, V4 minus its added quiet rules equals V3 (and minus all no-report rules equals
+    V2); V1-V3 and presets v1-v3 fixtures unchanged; presets v4 pinned; escape suite on V4 with reporting on every
+    macOS lane; Linux lowers V4 as V2
+  riskReduction: 90
+  attributes:
+    threats:
+    - threat.v4-loosens
+    status: required
+    kind: preventive
+    requirements:
+    - SR-001
+    touchpoints:
+    - component.base
+    - component.presets
+- id: mitigation.tier-by-rule
+  name: The test classifies a denial as hard-deny tier by the rule that refused it (the record's denied-by), never
+    by target text, and prints both counts
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.bound-masks-regression
+    status: required
+    kind: preventive
+    requirements:
+    - SR-007
+    touchpoints:
+    - component.tests
+requirements:
+- id: SR-001
+  statement: 'V4 MUST allow nothing V3 does not: for every reference policy, the V4 profile minus its added no-report
+    rules MUST equal the V3 profile; V1, V2, V3 and presets v1-v3 MUST stay byte-identical; on Linux V4 MUST lower
+    as V2; the escape suite MUST pass on base V4 with reporting.'
+  priority: P1
+  mitigations:
+  - mitigation.strip-equals-v3
+  acceptance:
+  - given: every reference policy on V4
+    then: removing V4's added no-report lines gives its V3 profile
+    when: its profile is rendered
+  - given: the frozen fixtures
+    then: V1-V3 and presets v1-v3 match unchanged
+    when: the tests run
+  - given: base V4 with violation reporting on a macOS lane
+    then: every canary is refused
+    when: the escape suite runs
+  tasks: []
+- id: SR-002
+  statement: Every V4 quiet entry MUST be named exactly (one information type, one bundle subpath, one service name
+    or one literal) and MUST NOT be a target of a hard-deny rule or data class, or lie under a home directory, /Volumes
+    or a temporary directory; com.apple.lsd.modifydb MUST stay reported.
+  priority: P2
+  mitigations:
+  - mitigation.quiet-list-rules
+  acceptance:
+  - given: the V4 quiet list
+    then: no target is shared and no entry is an unfiltered operation
+    when: compared with every hard-deny and data-class rule and the excluded roots
+  - given: clang under base V4
+    then: com.apple.lsd.modifydb is reported as service handoff
+    when: the record is read
+  tasks: []
+- id: SR-003
+  statement: 'The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space
+    query is refused without a report, and a system-info query of another type is still reported; otherwise V4 MUST
+    NOT carry the free-space rule and MUST NOT quiet system-info as a whole.'
+  priority: P2
+  mitigations:
+  - mitigation.info-type-fact
+  acceptance:
+  - given: a quiet deny of system-info for info-type vfs.disk-space
+    then: the first is refused and not reported, the second is refused and reported
+    when: a caged child queries free space and then another information type
+  tasks: []
+- id: SR-004
+  statement: V4's quiet denies MUST come before every allow, so access the caller's policy grants is never refused
+    by them.
+  priority: P2
+  mitigations:
+  - mitigation.quiet-first
+  acceptance:
+  - given: base V4 and a policy granting read of /Library/Developer
+    then: the read succeeds
+    when: the child reads the CoreDevice framework bundle
+  tasks: []
+- id: SR-005
+  statement: Preset and binding version N MUST resolve to Base VN exactly, with no catch-all; an unknown preset
+    version MUST be an error.
+  priority: P2
+  mitigations:
+  - mitigation.exact-versions
+  acceptance:
+  - given: each preset at versions 1 to 4
+    then: its base is the version named
+    when: it is built in Rust, Python and Node
+  - given: preset version 5
+    then: it is an error
+    when: requested from a binding
+  tasks: []
+- id: SR-006
+  statement: V4 MUST be measured on macOS 26.6, 27.0, 27.2.1 and 27.3 before its first release, with the full records
+    and the 27.3 consent finding recorded per build; the macOS CI job MUST run weekly, and the V4 test MUST print
+    the macOS version, build and ten largest remaining entries on every run.
+  priority: P2
+  mitigations:
+  - mitigation.release-watch
+  acceptance:
+  - given: the weekly scheduled run
+    then: its output names the build and the ten largest remaining entries
+    when: the V4 test runs on each macOS lane
+  tasks: []
+  method: ci
+- id: SR-007
+  statement: The V4 bound MUST classify a denial as hard-deny tier by the rule that refused it, never by its target
+    text, and MUST print both counts.
+  priority: P3
+  mitigations:
+  - mitigation.tier-by-rule
+  acceptance:
+  - given: a record holding one entry refused by a hard-deny rule and one refused by the default deny, both naming
+      a LaunchServices file or service
+    then: the first counts inside the hard-deny tier and the second outside it
+    when: the test counts them
+  tasks: []
+verification: []
+decisions: []
