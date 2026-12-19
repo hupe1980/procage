@@ -44,7 +44,7 @@ skipping) under `PROCAGE_EXPECT_TIER`; every SR has acceptance scenarios.
 - [x] T016 [SR-010] Docs: `Network` rustdoc, `crate::linux` docs, README tier matrix and known limits, THREAT_MODEL.md R-36 and the loopback contract, site `linux.md`, `proxy.md`, `policies.md`, `presets.md`, `receipts.md`, `threat-model.md`, FAQ; CHANGELOG `[Unreleased]` — crates/procage-policy/src/policy.rs, crates/procage/src/lib.rs, README.md, crates/procage/THREAT_MODEL.md, site/content/docs/*.md, CHANGELOG.md
 - [x] T017 Bindings: Python and Node.js tests that expected `net-loopback` as a gap on Linux use another construct; READMEs no longer say "macOS only" — bindings/python/tests/test_procage.py, bindings/nodejs/test/procage.test.js, bindings/*/README.md
 - [x] T018 [SR-010] CI: a `container` job that runs `just linux` (T2 under Docker's default seccomp profile: the typed gap) and `just linux-egress` (the same with `CAP_SYS_PTRACE`: every canary), FR-012; `PROCAGE_EXPECT_NET_SUPERVISOR` on every lane; the kernel lane's test list names the current test files — .github/workflows/ci.yml, .github/kernel-lane.sh, .github/kernel-guest.sh, justfile
-- [ ] T019 Gates: `just ci`, `just linux`, `just linux-egress`, `just linux-t1`, `just linux-no-pidfd`, `just kf-linux`, `just kf-linux-t1`, `just kernel` (oldest and newest), macOS `just test`, `just escape`, `just bench`
+- [x] T019 Gates: `just ci`, `just linux`, `just linux-egress`, `just linux-t1`, `just linux-no-pidfd`, `just kf-linux`, `just kf-linux-t1`, `just kernel` (oldest and newest), macOS `just test`, `just escape`, `just bench`
 
 ## Dependencies
 
