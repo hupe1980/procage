@@ -71,6 +71,9 @@ jobs:
     name: wheel ${{ matrix.os }}
     needs: publish
     runs-on: ${{ matrix.os }}
+    env:
+      # Stock GitHub Ubuntu runners restrict user namespaces: tier T2.
+      PROCAGE_EXPECT_TIER: ${{ startsWith(matrix.os, 'ubuntu') && 'T2' || '' }}
     timeout-minutes: 30
     strategy:
       fail-fast: true
@@ -132,6 +135,9 @@ jobs:
     name: node addon ${{ matrix.os }}
     needs: publish
     runs-on: ${{ matrix.os }}
+    env:
+      # Stock GitHub Ubuntu runners restrict user namespaces: tier T2.
+      PROCAGE_EXPECT_TIER: ${{ startsWith(matrix.os, 'ubuntu') && 'T2' || '' }}
     timeout-minutes: 30
     strategy:
       fail-fast: true
