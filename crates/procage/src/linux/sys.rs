@@ -672,28 +672,165 @@ pub(crate) struct ChildPlan {
 }
 
 /// The child's side of the proxy listeners: their ports, its end of the
-/// socket pair, and a control buffer, all allocated in the parent.
+/// socket pair, and a control buffer, all allocated in the parent; with
+/// transparent egress also the netlink message of the local route and the
+/// buffer for its acknowledgement.
 pub(crate) struct Bridge {
     pub(crate) ports: Vec<u16>,
     pub(crate) socket: OwnedFd,
     pub(crate) control: Vec<u8>,
+    /// Transparent egress: `RTM_NEWROUTE` for `local 0.0.0.0/0 dev lo`,
+    /// then the DNS socket on `0.0.0.0:53`.
+    pub(crate) route: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+/// `RTM_NEWROUTE`.
+#[cfg(feature = "proxy")]
+const RTM_NEWROUTE: u16 = 24;
+/// The local routing table (`RT_TABLE_LOCAL`).
+#[cfg(feature = "proxy")]
+const RT_TABLE_LOCAL: u8 = 255;
+/// `RTPROT_BOOT`, `RT_SCOPE_HOST`, `RTN_LOCAL`.
+#[cfg(feature = "proxy")]
+const RTPROT_BOOT: u8 = 3;
+#[cfg(feature = "proxy")]
+const RT_SCOPE_HOST: u8 = 254;
+#[cfg(feature = "proxy")]
+const RTN_LOCAL: u8 = 2;
+/// `RTA_OIF`.
+#[cfg(feature = "proxy")]
+const RTA_OIF: u16 = 4;
+/// The loopback interface's index in a new network namespace.
+#[cfg(feature = "proxy")]
+const LO_INDEX: u32 = 1;
+
+/// The netlink message that makes every IPv4 address local in the calling
+/// process's network namespace (`ip route add local 0.0.0.0/0 dev lo`):
+/// a header, a `struct rtmsg` and the output interface.
+#[cfg(feature = "proxy")]
+pub(crate) fn local_route_message() -> Vec<u8> {
+    let mut m = Vec::with_capacity(36);
+    m.extend_from_slice(&36u32.to_ne_bytes());
+    m.extend_from_slice(&RTM_NEWROUTE.to_ne_bytes());
+    let flags = libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_EXCL | libc::NLM_F_CREATE;
+    m.extend_from_slice(&(flags as u16).to_ne_bytes());
+    m.extend_from_slice(&1u32.to_ne_bytes());
+    m.extend_from_slice(&0u32.to_ne_bytes());
+    m.extend_from_slice(&[
+        libc::AF_INET as u8,
+        0,
+        0,
+        0,
+        RT_TABLE_LOCAL,
+        RTPROT_BOOT,
+        RT_SCOPE_HOST,
+        RTN_LOCAL,
+    ]);
+    m.extend_from_slice(&0u32.to_ne_bytes());
+    m.extend_from_slice(&8u16.to_ne_bytes());
+    m.extend_from_slice(&RTA_OIF.to_ne_bytes());
+    m.extend_from_slice(&LO_INDEX.to_ne_bytes());
+    m
+}
+
+/// The netlink acknowledgement's error (`0` for success), from the bytes
+/// the kernel answered: a header of type `NLMSG_ERROR`, then the error.
+fn netlink_ack(ack: &[u8]) -> Result<(), i32> {
+    let field = |at: usize| -> Option<[u8; 4]> { ack.get(at..at + 4)?.try_into().ok() };
+    let (Some(_), Some(kind), Some(error)) = (field(0), ack.get(4..6), field(16)) else {
+        return Err(libc::EPROTO);
+    };
+    if u16::from_ne_bytes([kind[0], kind[1]]) != libc::NLMSG_ERROR as u16 {
+        return Err(libc::EPROTO);
+    }
+    match i32::from_ne_bytes(error) {
+        0 => Ok(()),
+        e => Err(-e),
+    }
 }
 
 impl Bridge {
-    /// The hand-over of listeners on `ports`, with the child's end `socket`.
+    /// The hand-over of listeners on `ports`, with the child's end `socket`;
+    /// with `transparent`, also the local route and the DNS socket.
     #[cfg(feature = "proxy")]
-    pub(crate) fn new(ports: Vec<u16>, socket: OwnedFd) -> Bridge {
+    pub(crate) fn new(ports: Vec<u16>, socket: OwnedFd, transparent: bool) -> Bridge {
         // SAFETY: CMSG_SPACE only computes a size.
         let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<c_int>() as u32) } as usize;
         Bridge {
             ports,
             socket,
             control: vec![0; space],
+            route: transparent.then(|| (local_route_message(), vec![0; 256])),
         }
     }
 
-    /// In the child's new network namespace: brings `lo` up, then listens on
-    /// `127.0.0.1` at each port and sends each listener to the parent.
+    /// Adds the local route with the message the parent encoded, and checks
+    /// the kernel's acknowledgement in the buffer the parent allocated.
+    fn add_local_route(message: &[u8], ack: &mut [u8]) -> Result<(), i32> {
+        let raw = libc::SOCK_RAW | libc::SOCK_CLOEXEC;
+        // SAFETY: socket with integer arguments.
+        let nl = unsafe { libc::socket(libc::AF_NETLINK, raw, libc::NETLINK_ROUTE) };
+        if nl < 0 {
+            return Err(errno());
+        }
+        // SAFETY: send and recv on the socket just created, with buffers
+        // the parent allocated; then close it.
+        let result = unsafe {
+            let sent = libc::send(nl, message.as_ptr().cast(), message.len(), 0);
+            if sent < 0 {
+                Err(errno())
+            } else {
+                let got = libc::recv(nl, ack.as_mut_ptr().cast(), ack.len(), 0);
+                if got < 0 {
+                    Err(errno())
+                } else {
+                    netlink_ack(&ack[..got as usize])
+                }
+            }
+        };
+        // SAFETY: closing the socket this function created.
+        unsafe { libc::close(nl) };
+        result
+    }
+
+    /// The run's DNS socket on `0.0.0.0:53`, sent to the parent.
+    fn open_dns(&mut self) -> Result<(), i32> {
+        let datagram = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
+        // SAFETY: socket with integer arguments.
+        let d = unsafe { libc::socket(libc::AF_INET, datagram, 0) };
+        if d < 0 {
+            return Err(errno());
+        }
+        let addr = libc::sockaddr_in {
+            sin_family: libc::AF_INET as libc::sa_family_t,
+            sin_port: 53u16.to_be(),
+            sin_addr: libc::in_addr { s_addr: 0 },
+            sin_zero: [0; 8],
+        };
+        // SAFETY: bind with an IPv4 address of its size, on the socket just
+        // created.
+        let rc = unsafe {
+            libc::bind(
+                d,
+                (&raw const addr).cast(),
+                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            )
+        };
+        let sent = if rc == 0 {
+            send(self.socket.as_raw_fd(), &[1], &[d], &mut self.control)
+        } else {
+            Err(errno())
+        };
+        // SAFETY: closing the socket this function created; the parent has
+        // its own copy.
+        unsafe { libc::close(d) };
+        sent
+    }
+
+    /// In the child's new network namespace: brings `lo` up (with
+    /// transparent egress, makes every IPv4 address local), then listens on
+    /// `127.0.0.1` at each port and sends each listener to the parent, and
+    /// with transparent egress the DNS socket last.
     fn open(&mut self) -> Result<(), i32> {
         let datagram = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
         // SAFETY: socket with integer arguments.
@@ -721,6 +858,9 @@ impl Bridge {
         // SAFETY: closing the socket this function created.
         unsafe { libc::close(control) };
         up?;
+        if let Some((message, ack)) = &mut self.route {
+            Bridge::add_local_route(message, ack)?;
+        }
         for &port in &self.ports {
             let stream = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
             // SAFETY: socket with integer arguments.
@@ -755,6 +895,9 @@ impl Bridge {
             // has its own copy.
             unsafe { libc::close(l) };
             sent?;
+        }
+        if self.route.is_some() {
+            self.open_dns()?;
         }
         Ok(())
     }
@@ -2463,6 +2606,185 @@ pub(crate) fn notification_valid(listener: &OwnedFd, id: u64) -> bool {
             &raw const id,
         ) == 0
     }
+}
+
+/// Prepares the run's DNS socket: the destination of each query is
+/// reported (`IP_PKTINFO`), and a receive returns at least once a second.
+#[cfg(feature = "proxy")]
+pub(crate) fn prepare_dns(fd: &OwnedFd) -> Result<(), i32> {
+    let on: c_int = 1;
+    let second = libc::timeval {
+        tv_sec: 1,
+        tv_usec: 0,
+    };
+    // SAFETY: setsockopt reads an int and a timeval on this frame.
+    unsafe {
+        check_int(libc::setsockopt(
+            fd.as_raw_fd(),
+            libc::IPPROTO_IP,
+            libc::IP_PKTINFO,
+            (&raw const on).cast(),
+            std::mem::size_of::<c_int>() as libc::socklen_t,
+        ))?;
+        check_int(libc::setsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&raw const second).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        ))
+    }
+}
+
+/// Where a query came from and the address it was sent to.
+#[cfg(feature = "proxy")]
+pub(crate) struct QueryFrom {
+    peer: libc::sockaddr_in,
+    to: libc::in_addr,
+}
+
+/// Receives one query into `buf`: its length and where it came from.
+#[cfg(feature = "proxy")]
+pub(crate) fn receive_query(fd: &OwnedFd, buf: &mut [u8]) -> Result<(usize, QueryFrom), i32> {
+    // SAFETY: zeroed address and control buffers are valid to fill.
+    let mut peer: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut control = [0u64; 8];
+    let mut iov = libc::iovec {
+        iov_base: buf.as_mut_ptr().cast(),
+        iov_len: buf.len(),
+    };
+    // SAFETY: a zeroed msghdr is a valid empty message.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_name = (&raw mut peer).cast();
+    msg.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    msg.msg_iov = &raw mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = std::mem::size_of_val(&control) as _;
+    // SAFETY: every buffer msg points to lives on this frame or is `buf`.
+    let n = unsafe { libc::recvmsg(fd.as_raw_fd(), &raw mut msg, 0) };
+    if n < 0 {
+        return Err(errno());
+    }
+    if n == 0 && msg.msg_namelen == 0 {
+        // Shut down.
+        return Err(libc::ESHUTDOWN);
+    }
+    let mut to = None;
+    // SAFETY: the kernel filled msg; the CMSG macros stay within
+    // msg_controllen, and the data of an IP_PKTINFO header is an in_pktinfo.
+    unsafe {
+        let mut header = libc::CMSG_FIRSTHDR(&raw const msg);
+        while !header.is_null() {
+            if (*header).cmsg_level == libc::IPPROTO_IP && (*header).cmsg_type == libc::IP_PKTINFO {
+                let info: libc::in_pktinfo =
+                    std::ptr::read_unaligned(libc::CMSG_DATA(header).cast());
+                to = Some(info.ipi_addr);
+            }
+            header = libc::CMSG_NXTHDR(&raw const msg, header);
+        }
+    }
+    let to = to.ok_or(libc::EPROTO)?;
+    Ok((n as usize, QueryFrom { peer, to }))
+}
+
+/// Sends `answer` to where `from` came from, from the address the query was
+/// sent to (a resolver accepts an answer only from its nameserver).
+#[cfg(feature = "proxy")]
+pub(crate) fn send_answer(fd: &OwnedFd, answer: &[u8], from: &QueryFrom) -> Result<(), i32> {
+    let mut iov = libc::iovec {
+        iov_base: answer.as_ptr().cast_mut().cast(),
+        iov_len: answer.len(),
+    };
+    let mut control = [0u64; 8];
+    let mut peer = from.peer;
+    // SAFETY: a zeroed msghdr is a valid empty message.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_name = (&raw mut peer).cast();
+    msg.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    msg.msg_iov = &raw mut iov;
+    msg.msg_iovlen = 1;
+    // SAFETY: CMSG_SPACE only computes a size; the control buffer holds it.
+    let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<libc::in_pktinfo>() as u32) };
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = space as _;
+    // SAFETY: the first header fits in `control` (checked by size above);
+    // its data is an in_pktinfo; every buffer lives on this frame.
+    let n = unsafe {
+        let header = libc::CMSG_FIRSTHDR(&raw const msg);
+        (*header).cmsg_level = libc::IPPROTO_IP;
+        (*header).cmsg_type = libc::IP_PKTINFO;
+        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::in_pktinfo>() as u32) as _;
+        let info = libc::in_pktinfo {
+            ipi_ifindex: 0,
+            ipi_spec_dst: from.to,
+            ipi_addr: libc::in_addr { s_addr: 0 },
+        };
+        std::ptr::write_unaligned(libc::CMSG_DATA(header).cast(), info);
+        libc::sendmsg(fd.as_raw_fd(), &raw const msg, libc::MSG_NOSIGNAL)
+    };
+    if n < 0 { Err(errno()) } else { Ok(()) }
+}
+
+/// Shuts a socket down both ways (a receive in progress returns).
+#[cfg(feature = "proxy")]
+pub(crate) fn shut_down(fd: &OwnedFd) {
+    // SAFETY: shutdown with integer arguments.
+    unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
+}
+
+/// Waits up to `timeout_ms` for a connect in progress on `fd` to complete:
+/// its result (`SO_ERROR`).
+pub(crate) fn wait_connected(fd: &OwnedFd, timeout_ms: c_int) -> Result<(), i32> {
+    let mut p = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: poll on one pollfd on this frame.
+    let n = unsafe { libc::poll(&raw mut p, 1, timeout_ms) };
+    if n < 0 {
+        return Err(errno());
+    }
+    if n == 0 {
+        return Err(libc::ETIMEDOUT);
+    }
+    match sockopt_int(fd, libc::SO_ERROR)? {
+        0 => Ok(()),
+        e => Err(e),
+    }
+}
+
+/// Writes all of `bytes` to the connected socket `fd`, waiting for room
+/// where it is non-blocking (a fresh connection's buffer always has it).
+pub(crate) fn send_all(fd: &OwnedFd, mut bytes: &[u8]) -> Result<(), i32> {
+    while !bytes.is_empty() {
+        // SAFETY: send from a buffer of the caller's of the given length.
+        let n = unsafe {
+            libc::send(
+                fd.as_raw_fd(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                libc::MSG_NOSIGNAL,
+            )
+        };
+        match n {
+            n if n > 0 => bytes = &bytes[n as usize..],
+            _ if errno() == libc::EAGAIN => {
+                let mut p = libc::pollfd {
+                    fd: fd.as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                // SAFETY: poll on one pollfd on this frame.
+                if unsafe { libc::poll(&raw mut p, 1, 1000) } <= 0 {
+                    return Err(libc::ETIMEDOUT);
+                }
+            }
+            _ => return Err(errno()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

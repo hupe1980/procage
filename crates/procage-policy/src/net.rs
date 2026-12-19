@@ -423,20 +423,31 @@ impl Allowlist {
 
     /// Whether a name entry allows `name` at `port`.
     pub fn allows_name(&self, name: &str, port: u16) -> bool {
-        self.entries.iter().any(|e| match e {
+        self.names(name).any(|p| p.is_none_or(|p| p == port))
+    }
+
+    /// Whether a name entry allows `name` at some port: whether a run's own
+    /// DNS answers it (Linux tier T1's transparent egress).
+    pub fn allows_host(&self, name: &str) -> bool {
+        self.names(name).next().is_some()
+    }
+
+    /// The ports (`None`: every port) of the name entries matching `name`.
+    fn names<'a>(&'a self, name: &'a str) -> impl Iterator<Item = Option<u16>> + 'a {
+        self.entries.iter().filter_map(move |e| match e {
             Entry::Name {
                 name: entry,
                 wildcard,
-                port: entry_port,
+                port,
             } => {
                 let matched = if *wildcard {
                     name.ends_with(entry.as_str())
                 } else {
                     name == entry
                 };
-                matched && entry_port.is_none_or(|p| p == port)
+                matched.then_some(*port)
             }
-            Entry::Range { .. } => false,
+            Entry::Range { .. } => None,
         })
     }
 
@@ -673,6 +684,8 @@ mod tests {
         assert!(!a.allows_name("evilnpmjs.org", 443));
         assert!(a.allows_name("api.example.com", 443));
         assert!(!a.allows_name("api.example.com", 80));
+        assert!(a.allows_host("api.example.com") && a.allows_host("registry.npmjs.org"));
+        assert!(!a.allows_host("npmjs.org") && !a.allows_host("example.com"));
     }
 
     #[test]

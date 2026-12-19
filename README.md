@@ -117,7 +117,8 @@ procage check policy.json --target linux-t2   # what a host cannot enforce, and 
 - 🌐 **Egress through an allowlist.** `Network::Proxy(allowlist)`: a run
   reaches the hosts the policy names through a proxy of its own, and no
   other route (macOS and both Linux tiers). One canonical host parser, checked
-  resolution, no allow-all.
+  resolution, no allow-all. On Linux tier T1 programs that ignore the
+  proxy variables are routed through it too (the run answers its own DNS).
 - ⚡ **One API, every OS; async too.** `Cage`, `Child` and their errors
   are the same on macOS and Linux; `cage.output(cmd)` runs a command to
   completion with its violations and receipt. Errors say what to do

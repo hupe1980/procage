@@ -5,7 +5,9 @@
 //! - under `Exec::Never`, `execve` and `execveat`: `CONTINUE` while the exec
 //!   sentinel is open, `EPERM` once it has hung up;
 //! - under a supervised network (`Network::Proxy` on tier T2,
-//!   `Network::Loopback`), `connect`, `bind` and `listen`: see [`network`].
+//!   `Network::Loopback`), `connect`, `bind` and `listen`: see [`network`];
+//! - under `Network::Proxy` on tier T1, `connect`, routed to the run's proxy
+//!   (transparent egress, see [`super::transparent`]).
 //!
 //! The child hands over the listener (and with `Exec::Never` the read end of
 //! the sentinel, a pipe whose close-on-exec write end only the child holds)
@@ -58,8 +60,13 @@ pub(crate) struct Net {
     pub(crate) child_socket: libc::c_int,
     /// The run's proxy, put here once it serves: it serves, and its
     /// listeners stay bound, while any process of the run may connect, so
-    /// a port it listens on is never another program's for this run.
+    /// a port it listens on is never another program's for this run. On
+    /// tier T1, the run's DNS answerer.
     pub(crate) keep: Keep,
+    /// Tier T1: every TCP connect is routed (transparent egress), and the
+    /// rule is not used.
+    #[cfg(feature = "proxy")]
+    pub(crate) route: Option<super::transparent::Route>,
 }
 
 /// What a supervisor keeps until no process of its run is left.
@@ -331,6 +338,10 @@ enum Verdict {
     Answer(Result<i64, i32>),
     /// Refused by the policy: `EPERM`, recorded with this target.
     Refuse(String),
+    /// Refused by the allowlist (a routed connect): `EPERM`, recorded with
+    /// this target.
+    #[cfg(feature = "proxy")]
+    NotAllowed(String),
     /// A Unix `connect` or `bind`, left to the kernel.
     Continue,
     /// Withdrawn meanwhile: nothing is performed, nothing answered.
@@ -377,7 +388,9 @@ fn network(
             let _ = sys::answer(listener, n.id, result);
             return;
         }
-        Verdict::Refuse(target) => target,
+        Verdict::Refuse(target) => (target, DeniedBy::NotGranted),
+        #[cfg(feature = "proxy")]
+        Verdict::NotAllowed(target) => (target, DeniedBy::Allowlist),
     };
     let _ = sys::answer_eperm(listener, n.id);
     if let Some(record) = record {
@@ -392,8 +405,8 @@ fn network(
             pid,
             name,
             operation.into(),
-            Some(refused),
-            DeniedBy::NotGranted,
+            Some(refused.0),
+            refused.1,
         );
     }
 }
@@ -422,6 +435,10 @@ fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served
         Ok(k) => k,
         Err(e) => return Verdict::Answer(Err(e)),
     };
+    #[cfg(feature = "proxy")]
+    if let Some(route) = &served.net.route {
+        return routed(listener, n, dup, (domain, kind, protocol), route, served);
+    }
     if domain == libc::AF_UNIX {
         return match call {
             Call::Connect | Call::Bind if served.net.backstop => {
@@ -443,58 +460,11 @@ fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served
     if !tcp {
         return Verdict::Refuse(format!("family {domain} type {kind} protocol {protocol}"));
     }
-    let mut buf = [0u8; endpoint::MAX_LEN];
-    let len = match call {
-        Call::Listen => match sys::local_address(&dup) {
-            Ok((own, len)) => {
-                buf = own;
-                len
-            }
-            Err(e) => return Verdict::Answer(Err(e)),
-        },
-        _ => {
-            // As the kernel: a negative or oversized length is `EINVAL`.
-            let len = n.args[2] as i32;
-            let Some(len) = usize::try_from(len)
-                .ok()
-                .filter(|&l| l <= endpoint::MAX_LEN)
-            else {
-                return Verdict::Answer(Err(libc::EINVAL));
-            };
-            let Ok(tid) = libc::pid_t::try_from(n.pid) else {
-                return Verdict::Answer(Err(libc::EFAULT));
-            };
-            if let Err(e) = sys::read_memory(tid, n.args[1], &mut buf[..len]) {
-                return Verdict::Answer(Err(e));
-            }
-            len
-        }
+    let (buf, len, addr) = match address(n, &dup, call, domain) {
+        Ok(read) => read,
+        Err(verdict) => return verdict,
     };
     let bytes = &buf[..len];
-    // As the kernel: the family first (a connect to `AF_UNSPEC` dissolves
-    // the association; a bind to it on an IPv4 socket is the wildcard),
-    // then the length the socket's own family needs.
-    let [a, b, ..] = *bytes else {
-        return Verdict::Answer(Err(libc::EINVAL));
-    };
-    let family = i32::from(u16::from_ne_bytes([a, b]));
-    let unspec = family == libc::AF_UNSPEC;
-    if family != domain && !(unspec && call == Call::Connect) {
-        if unspec && call == Call::Bind && domain == libc::AF_INET {
-            return Verdict::Refuse("AF_UNSPEC (the wildcard address)".into());
-        }
-        let needed = if domain == libc::AF_INET6 { 24 } else { 16 };
-        return Verdict::Answer(Err(if len < needed {
-            libc::EINVAL
-        } else {
-            libc::EAFNOSUPPORT
-        }));
-    }
-    let addr = match endpoint::parse(bytes) {
-        Ok(addr) => addr,
-        Err(endpoint::AddrError::Short) => return Verdict::Answer(Err(libc::EINVAL)),
-        Err(_) => return Verdict::Answer(Err(libc::EAFNOSUPPORT)),
-    };
     if !served.net.rule.allows(call, &addr) {
         return Verdict::Refuse(match addr {
             Addr::Ip(a) => a.to_string(),
@@ -510,6 +480,7 @@ fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served
                 id: n.id,
                 fd: dup,
                 addr: bytes.to_vec(),
+                record: None,
             });
             Verdict::Queued
         }
@@ -517,6 +488,122 @@ fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served
         Call::Bind => performed(listener, n, &dup, &sys::NetCall::Bind(bytes)),
         _ => performed(listener, n, &dup, &sys::NetCall::Listen(n.args[1] as i32)),
     }
+}
+
+/// Decides and performs one `connect` of a routed run (tier T1, whose
+/// network namespace is the boundary): a Unix connect is left to the
+/// kernel, any other socket but TCP connects where it asked (inside the
+/// namespace), and a TCP connect as [`Route::decide`] says: to a proxy
+/// listener as asked, to the proxy's transparent listener followed by the
+/// target record, or refused.
+///
+/// [`Route::decide`]: super::transparent::Route::decide
+#[cfg(feature = "proxy")]
+fn routed(
+    listener: &OwnedFd,
+    n: &sys::Notification,
+    dup: OwnedFd,
+    (domain, kind, protocol): (i32, i32, i32),
+    route: &super::transparent::Route,
+    served: &Served,
+) -> Verdict {
+    use super::transparent::{Routed, relay_address};
+    if domain == libc::AF_UNIX {
+        return if sys::notification_valid(listener, n.id) {
+            Verdict::Continue
+        } else {
+            Verdict::Withdrawn
+        };
+    }
+    let (buf, len, addr) = match address(n, &dup, Call::Connect, domain) {
+        Ok(read) => read,
+        Err(verdict) => return verdict,
+    };
+    let bytes = &buf[..len];
+    let tcp = kind & 0xf == libc::SOCK_STREAM && protocol == libc::IPPROTO_TCP;
+    let (Addr::Ip(to), true) = (addr, tcp) else {
+        return performed(listener, n, &dup, &sys::NetCall::Connect(bytes));
+    };
+    let (addr, record) = match route.decide(to) {
+        Routed::AsAsked => (bytes.to_vec(), None),
+        Routed::Relay(record) => (relay_address(domain), Some(record)),
+        Routed::Refuse(target) => return Verdict::NotAllowed(target),
+    };
+    if !sys::notification_valid(listener, n.id) {
+        return Verdict::Withdrawn;
+    }
+    served.workers.submit(Job {
+        id: n.id,
+        fd: dup,
+        addr,
+        record,
+    });
+    Verdict::Queued
+}
+
+/// The address of a supervised call, read once into the supervisor's
+/// memory (`listen`: the duplicate's own), checked as the kernel checks it
+/// for a socket of `domain`: its bytes, their length and the parsed form;
+/// or the verdict a malformed one gets.
+fn address(
+    n: &sys::Notification,
+    dup: &OwnedFd,
+    call: Call,
+    domain: i32,
+) -> Result<([u8; endpoint::MAX_LEN], usize, Addr), Verdict> {
+    let mut buf = [0u8; endpoint::MAX_LEN];
+    let len = match call {
+        Call::Listen => match sys::local_address(dup) {
+            Ok((own, len)) => {
+                buf = own;
+                len
+            }
+            Err(e) => return Err(Verdict::Answer(Err(e))),
+        },
+        _ => {
+            // As the kernel: a negative or oversized length is `EINVAL`.
+            let len = n.args[2] as i32;
+            let Some(len) = usize::try_from(len)
+                .ok()
+                .filter(|&l| l <= endpoint::MAX_LEN)
+            else {
+                return Err(Verdict::Answer(Err(libc::EINVAL)));
+            };
+            let Ok(tid) = libc::pid_t::try_from(n.pid) else {
+                return Err(Verdict::Answer(Err(libc::EFAULT)));
+            };
+            if let Err(e) = sys::read_memory(tid, n.args[1], &mut buf[..len]) {
+                return Err(Verdict::Answer(Err(e)));
+            }
+            len
+        }
+    };
+    let bytes = &buf[..len];
+    // As the kernel: the family first (a connect to `AF_UNSPEC` dissolves
+    // the association; a bind to it on an IPv4 socket is the wildcard),
+    // then the length the socket's own family needs.
+    let [a, b, ..] = *bytes else {
+        return Err(Verdict::Answer(Err(libc::EINVAL)));
+    };
+    let family = i32::from(u16::from_ne_bytes([a, b]));
+    let unspec = family == libc::AF_UNSPEC;
+    if family != domain && !(unspec && call == Call::Connect) {
+        if unspec && call == Call::Bind && domain == libc::AF_INET {
+            return Err(Verdict::Refuse("AF_UNSPEC (the wildcard address)".into()));
+        }
+        let needed = if domain == libc::AF_INET6 { 24 } else { 16 };
+        return Err(Verdict::Answer(Err(if len < needed {
+            libc::EINVAL
+        } else {
+            libc::EAFNOSUPPORT
+        })));
+    }
+    let addr = match endpoint::parse(bytes) {
+        Ok(addr) => addr,
+        Err(endpoint::AddrError::Short) => return Err(Verdict::Answer(Err(libc::EINVAL))),
+        Err(_) => return Err(Verdict::Answer(Err(libc::EAFNOSUPPORT))),
+    };
+    Ok((buf, len, addr))
 }
 
 /// `call` performed on `fd` once the notification is confirmed pending.
@@ -535,11 +622,13 @@ fn performed(
 /// The most workers that perform a run's blocking connects at once.
 const MAX_WORKERS: usize = 512;
 
-/// A blocking connect, decided and confirmed pending, to perform.
+/// A connect, decided and confirmed pending, to perform: a blocking one,
+/// or a routed one (either kind), which writes `record` once connected.
 struct Job {
     id: u64,
     fd: OwnedFd,
     addr: Vec<u8>,
+    record: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -623,9 +712,25 @@ fn work(listener: &OwnedFd, state: &(Mutex<Queue>, Condvar)) {
 }
 
 fn run(listener: &OwnedFd, job: Job) {
-    let result = sys::perform(&job.fd, &sys::NetCall::Connect(&job.addr)).map(|()| 0);
-    let _ = sys::answer(listener, job.id, result);
+    let connected = sys::perform(&job.fd, &sys::NetCall::Connect(&job.addr));
+    let result = match &job.record {
+        None => connected,
+        // Routed: the connection to the transparent listener (on loopback,
+        // so a non-blocking one completes at once), then the target record
+        // ahead of any byte of the child's. A socket already connected or
+        // connecting gets the kernel's answer, and no record.
+        Some(record) => match connected {
+            Ok(()) => sys::send_all(&job.fd, record),
+            Err(libc::EINPROGRESS) => sys::wait_connected(&job.fd, ROUTE_DEADLINE_MS)
+                .and_then(|()| sys::send_all(&job.fd, record)),
+            Err(e) => Err(e),
+        },
+    };
+    let _ = sys::answer(listener, job.id, result.map(|()| 0));
 }
+
+/// How long a routed connect waits for the transparent listener.
+const ROUTE_DEADLINE_MS: i32 = 10_000;
 
 /// A process file descriptor of the process of thread `tid`: the thread
 /// itself when it leads its process (`pidfd_open` refuses other threads

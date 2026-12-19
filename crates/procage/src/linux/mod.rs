@@ -11,6 +11,8 @@ pub(crate) mod spawner;
 mod sys;
 pub(crate) use sys::{open_terminal, set_window};
 mod supervisor;
+#[cfg(feature = "proxy")]
+mod transparent;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -303,10 +305,33 @@ impl Cage {
                     supervised: supervised.clone(),
                     backstop: plan.landlock.handled_net.0 & tcp == tcp,
                     unprivileged_from: sys::unprivileged_port_start(),
+                    transparent: false,
                 })
+            }
+            // T1 `Network::Proxy`: the supervisor routes connects to the
+            // proxy (transparent egress). The namespace is the boundary, so
+            // where no supervisor can run the cage is built without the
+            // routing, as before it existed, and its receipt says so.
+            LinuxNetwork::ProxyBridge { .. } if plan.seccomp.iter().any(is_connect_routing) => {
+                if sys::probe_listener().is_ok()
+                    && sys::yama_ptrace_scope() != Some(3)
+                    && sys::probe_getfd().is_ok()
+                {
+                    Some(CageNet {
+                        supervised: SupervisedNet::Proxy,
+                        backstop: true,
+                        unprivileged_from: 0,
+                        transparent: true,
+                    })
+                } else {
+                    None
+                }
             }
             _ => None,
         };
+        if net.is_none() {
+            plan.seccomp.retain(|r| !is_connect_routing(r));
+        }
         // `Exec::Never` counts the run's exec in a supervisor, which needs a
         // seccomp listener; an enclosing filter that already has one makes
         // the kernel refuse it. Then only Landlock applies, accepted by name.
@@ -554,7 +579,9 @@ impl Cage {
         // the only endpoints its supervisor lets it connect to.
         #[cfg(feature = "proxy")]
         let run_listeners = match (&self.proxied, &self.net) {
-            (Some(proxied), Some(net)) if net.supervised == SupervisedNet::Proxy => {
+            (Some(proxied), Some(net))
+                if net.supervised == SupervisedNet::Proxy && !net.transparent =>
+            {
                 let mut listeners = Vec::new();
                 for &(protocol, _) in proxied.protocols() {
                     let listener =
@@ -579,18 +606,43 @@ impl Cage {
             )))
         });
         let keep = supervisor::Keep::default();
+        // Tier T1's transparent egress: the run's names, shared by its DNS
+        // answerer and its supervisor.
+        #[cfg(feature = "proxy")]
+        let run_names = self
+            .net
+            .as_ref()
+            .filter(|n| n.transparent)
+            .map(|_| Arc::new(transparent::Names::default()));
         let (pending, notify) = match filter {
             Some(filter) => {
                 let (parent_end, child_end) = sys::socket_pair().map_err(SpawnError::Io)?;
                 let rules: Arc<[_]> = self.plan.seccomp.clone().into();
-                let net = match &self.net {
-                    Some(net) => {
-                        let listeners: Vec<_> =
-                            run_listeners.iter().flatten().map(|(_, l)| l).collect();
-                        Some(self.run_net(net, &child_end, &listeners, &keep)?)
-                    }
-                    None => None,
-                };
+                let net =
+                    match &self.net {
+                        Some(net) => {
+                            let listeners: Vec<_> =
+                                run_listeners.iter().flatten().map(|(_, l)| l).collect();
+                            #[allow(unused_mut, reason = "routed only with the proxy")]
+                            let mut net = self.run_net(net, &child_end, &listeners, &keep)?;
+                            #[cfg(feature = "proxy")]
+                            {
+                                net.route = run_names.as_ref().zip(self.proxied.as_ref()).map(
+                                    |(names, p)| transparent::Route {
+                                        names: names.clone(),
+                                        allow: Arc::new(p.allowlist().clone()),
+                                        proxy_ports: p
+                                            .protocols()
+                                            .iter()
+                                            .map(|&(_, port)| port)
+                                            .collect(),
+                                    },
+                                );
+                            }
+                            Some(net)
+                        }
+                        None => None,
+                    };
                 let pending = supervisor::start(parent_end, rules, record.clone(), net)
                     .map_err(SpawnError::Io)?;
                 (
@@ -609,7 +661,10 @@ impl Cage {
         let (bridge_end, bridge) = match &self.proxied {
             Some(proxied) if self.plan.namespaces.as_ref().is_some_and(|ns| ns.net) => {
                 let (parent_end, child_end) = sys::socket_pair().map_err(SpawnError::Io)?;
-                let ports: Vec<u16> = proxied.protocols().iter().map(|&(_, p)| p).collect();
+                let mut ports: Vec<u16> = proxied.protocols().iter().map(|&(_, p)| p).collect();
+                if run_names.is_some() {
+                    ports.push(transparent::RELAY_PORT);
+                }
                 let addrs: Vec<_> = proxied
                     .protocols()
                     .iter()
@@ -618,7 +673,10 @@ impl Cage {
                     })
                     .collect();
                 crate::proxied::set_env(command, &addrs);
-                (Some(parent_end), Some(sys::Bridge::new(ports, child_end)))
+                (
+                    Some(parent_end),
+                    Some(sys::Bridge::new(ports, child_end, run_names.is_some())),
+                )
             }
             _ => (None, None),
         };
@@ -644,6 +702,8 @@ impl Cage {
             bridge_end,
             #[cfg(feature = "proxy")]
             run_listeners,
+            #[cfg(feature = "proxy")]
+            run_names,
             keep,
             net: self
                 .net
@@ -683,6 +743,8 @@ impl Cage {
             backstop: net.backstop,
             child_socket: child_end.as_raw_fd(),
             keep: keep.clone(),
+            #[cfg(feature = "proxy")]
+            route: None,
         })
     }
 
@@ -702,6 +764,8 @@ impl Cage {
             #[cfg(feature = "proxy")]
             run_listeners,
             #[cfg(feature = "proxy")]
+            run_names,
+            #[cfg(feature = "proxy")]
             keep,
             ..
         } = launch;
@@ -709,9 +773,15 @@ impl Cage {
         #[cfg(feature = "proxy")]
         let proxy_run = match (&self.proxied, bridge_end, run_listeners) {
             (Some(proxied), Some(socket), _) => {
-                // The child sent one listener per protocol before its exec.
+                // The child sent one listener per protocol before its exec
+                // (with transparent egress the transparent listener, then
+                // the DNS socket).
+                let mut protocols: Vec<_> = proxied.protocols().iter().map(|&(p, _)| p).collect();
+                if run_names.is_some() {
+                    protocols.push(procage_proxy::Protocol::Transparent);
+                }
                 let mut listeners = Vec::new();
-                for &(protocol, _) in proxied.protocols() {
+                for protocol in protocols {
                     if let Ok(sys::HandOver::Listener { listener, .. }) = sys::receive(&socket) {
                         listeners.push((protocol, std::net::TcpListener::from(listener)));
                     }
@@ -720,6 +790,26 @@ impl Cage {
                     child::Reporting::On { record, .. } => Some(record.clone()),
                     _ => None,
                 };
+                if let Some(names) = run_names
+                    && let Ok(sys::HandOver::Listener { listener, .. }) = sys::receive(&socket)
+                {
+                    let sink = record.clone();
+                    let answerer = transparent::Answerer::start(
+                        listener,
+                        Arc::new(proxied.allowlist().clone()),
+                        names,
+                        move |name, why| {
+                            if let Some(sink) = &sink {
+                                crate::violation::lock(sink)
+                                    .push(crate::Violation::dns_refused(name, why));
+                            }
+                        },
+                    );
+                    // Served while any process of the run is left.
+                    if let Ok(answerer) = answerer {
+                        *keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(answerer));
+                    }
+                }
                 proxied.serve(listeners, record)
             }
             // T2: the run's own listeners, the only endpoints its
@@ -831,6 +921,13 @@ impl Cage {
         if self.declared().contains(TMPDIR_GRANT) {
             return SpawnError::Grant(GrantError::TmpdirWithExec);
         }
+        #[cfg(feature = "proxy")]
+        if self.proxied.is_some() {
+            // No handle would hold the run's proxy.
+            return SpawnError::Unsupported(Unsupported::Setting {
+                setting: "Cage::exec with Network::Proxy",
+            });
+        }
         // No parent is left to decide and perform the network calls.
         if let Some(net) = &self.net {
             return SpawnError::Gaps(vec![net_gap(
@@ -853,13 +950,6 @@ impl Cage {
                 },
                 "Cage::exec leaves no parent to supervise the exec".into(),
             )]);
-        }
-        #[cfg(feature = "proxy")]
-        if self.proxied.is_some() {
-            // No handle would hold the run's proxy.
-            return SpawnError::Unsupported(Unsupported::Setting {
-                setting: "Cage::exec with Network::Proxy",
-            });
         }
         match self.prepare(command, args, session, None, None) {
             Ok((.., mounts, _, _installed)) => match self.audit.before_spawn() {
@@ -1156,6 +1246,12 @@ fn supervise(
     }
 }
 
+/// Whether `rule` hands `connect` to the run's supervisor for routing
+/// (`Network::Proxy` on tier T1: transparent egress).
+fn is_connect_routing(rule: &SeccompRule) -> bool {
+    rule.action == Action::Supervise && rule.syscall == procage_policy::linux::Syscall::Connect
+}
+
 /// Whether `rules` hand `execve` to the run's supervisor (`Exec::Never`).
 fn supervises_exec(rules: &[SeccompRule]) -> bool {
     rules.iter().any(is_exec_supervision)
@@ -1194,6 +1290,9 @@ struct CageNet {
     supervised: SupervisedNet,
     backstop: bool,
     unprivileged_from: u16,
+    /// Tier T1's `Network::Proxy`: `connect` only, routed to the proxy.
+    #[cfg_attr(not(feature = "proxy"), allow(dead_code))]
+    transparent: bool,
 }
 
 /// The gap of a supervised network this host or entry point cannot serve.
@@ -1307,6 +1406,9 @@ pub(crate) struct Launch {
     /// The run's own proxy listeners (T2).
     #[cfg(feature = "proxy")]
     run_listeners: Option<Vec<(procage_proxy::Protocol, std::net::TcpListener)>>,
+    /// The run's names (T1 transparent egress).
+    #[cfg(feature = "proxy")]
+    run_names: Option<Arc<transparent::Names>>,
     /// Where the supervisor keeps the run's proxy (T2).
     #[cfg_attr(
         not(feature = "proxy"),
@@ -1732,6 +1834,9 @@ fn facts(
             kernel,
             network: match &plan.network {
                 LinuxNetwork::Supervised(_) => "supervisor",
+                LinuxNetwork::ProxyBridge { .. } if plan.seccomp.iter().any(is_connect_routing) => {
+                    "transparent"
+                }
                 LinuxNetwork::Isolated | LinuxNetwork::ProxyBridge { .. } => "namespace",
                 _ => "filter",
             }

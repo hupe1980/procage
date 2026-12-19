@@ -25,7 +25,7 @@ std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())
 |---|---|
 | `policy_digest` | `sha256:…` of the policy's canonical serialised form: equal policies have equal digests on every system |
 | `preset`, `base` | The preset tag and base profile version |
-| `backend` | macOS: apply method, OS release and build. Linux: tier, Landlock ABI and errata, kernel release, and `network`: `namespace` (a network namespace of the run's own), `supervisor` (the run's seccomp supervisor decides each `connect`, `bind` and `listen`) or `filter` (seccomp and Landlock alone) |
+| `backend` | macOS: apply method, OS release and build. Linux: tier, Landlock ABI and errata, kernel release, and `network`: `namespace` (a network namespace of the run's own), `transparent` (that namespace, and the run's supervisor routing programs that ignore the proxy variables to the run's proxy: `Network::Proxy` on tier T1), `supervisor` (the run's seccomp supervisor decides each `connect`, `bind` and `listen`) or `filter` (seccomp and Landlock alone) |
 | `approximations`, `relaxations`, `waivers` | Everything the cage accepted short of the policy, whether the caller's options or the policy's own `accept` named it (presets v4: `grant-tmpdir` on Linux); a relaxation says what would lift it |
 | `enforced_as_written` | `true` only when all three lists are empty |
 | `violations` | The record's coverage (`off`, `observed`, `system-calls`, `unavailable`), whether it was complete, and the count (absent when nothing was observed) |

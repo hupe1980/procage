@@ -28,29 +28,14 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
     if version != 5 {
         return None;
     }
-    let (raw, host) = match kind {
-        1 => {
-            let a = read::<4>(client)?;
-            (a.to_vec(), Ok(Host::Ip(IpAddr::V4(Ipv4Addr::from(a)))))
-        }
-        3 => {
-            let [len] = read::<1>(client)?;
-            let mut name = vec![0u8; usize::from(len)];
-            client.read_exact(&mut name).ok()?;
-            let host = Host::parse(&name).map_err(|e| e.to_string());
-            (name, host)
-        }
-        4 => {
-            let a = read::<16>(client)?;
-            let ip = canonical(IpAddr::V6(Ipv6Addr::from(a)));
-            (ip.to_string().into_bytes(), Ok(Host::Ip(ip)))
-        }
-        _ => {
+    let (raw, host, port) = match target(client, kind) {
+        Target::Read(raw, host, port) => (raw, host, port),
+        Target::UnknownKind => {
             reply(client, ADDRESS_NOT_SUPPORTED);
             return None;
         }
+        Target::Ended => return None,
     };
-    let port = u16::from_be_bytes(read::<2>(client)?);
     let refuse = |client: &mut TcpStream, raw: &[u8], code: u8, reason: Reason| {
         reply(client, code);
         shared.refuse(Refusal {
@@ -92,7 +77,40 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
     }
 }
 
-fn read<const N: usize>(client: &mut TcpStream) -> Option<[u8; N]> {
+/// A SOCKS5 address (also the transparent listener's target record).
+pub(crate) enum Target {
+    /// The host as sent (for a refusal), the host or why it is none, and
+    /// the port.
+    Read(Vec<u8>, Result<Host, String>, u16),
+    /// An address kind that is not IPv4 (1), a name (3) or IPv6 (4).
+    UnknownKind,
+    /// The stream ended first.
+    Ended,
+}
+
+/// The SOCKS5 address of `kind` that follows on `client`, and its port.
+pub(crate) fn target(client: &mut TcpStream, kind: u8) -> Target {
+    let host = match kind {
+        1 => read::<4>(client).map(|a| (a.to_vec(), Ok(Host::Ip(IpAddr::V4(Ipv4Addr::from(a)))))),
+        3 => read::<1>(client).and_then(|[len]| {
+            let mut name = vec![0u8; usize::from(len)];
+            client.read_exact(&mut name).ok()?;
+            let host = Host::parse(&name).map_err(|e| e.to_string());
+            Some((name, host))
+        }),
+        4 => read::<16>(client).map(|a| {
+            let ip = canonical(IpAddr::V6(Ipv6Addr::from(a)));
+            (ip.to_string().into_bytes(), Ok(Host::Ip(ip)))
+        }),
+        _ => return Target::UnknownKind,
+    };
+    match (host, read::<2>(client)) {
+        (Some((raw, host)), Some(port)) => Target::Read(raw, host, u16::from_be_bytes(port)),
+        _ => Target::Ended,
+    }
+}
+
+pub(crate) fn read<const N: usize>(client: &mut TcpStream) -> Option<[u8; N]> {
     let mut buf = [0u8; N];
     client.read_exact(&mut buf).ok()?;
     Some(buf)

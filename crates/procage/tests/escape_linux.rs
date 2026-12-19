@@ -3145,9 +3145,11 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         let results: Vec<&str> = got.split(' ').collect();
         assert_eq!(results.len(), attempts.len(), "{tier}: {got}");
         for (attempt, result) in attempts.iter().zip(&results) {
-            // On T1 what stays on loopback stays in the run's namespace.
+            // On T1 what stays on loopback stays in the run's namespace,
+            // where every IPv4 address is local (transparent egress): a
+            // datagram reaches the run's own DNS answerer or nothing.
             let inside = tier == Tier::T1
-                && (attempt.starts_with("udp:127.")
+                && (attempt.starts_with("udp:")
                     || [
                         "net:udp|",
                         "net:raw|",

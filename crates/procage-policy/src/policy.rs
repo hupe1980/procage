@@ -141,6 +141,13 @@ pub enum Network {
     /// network namespace) and T2 (the run's seccomp supervisor, which needs
     /// `pidfd_getfd`). Needs procage's `proxy` feature (on by default).
     ///
+    /// On Linux tier T1 programs that ignore the proxy variables reach the
+    /// same hosts through the same proxy: the run answers its own DNS (an
+    /// allowed name gets an address of the run's own from `198.18.0.0/15`,
+    /// any other name `REFUSED`) and its seccomp supervisor routes a
+    /// connect to such an address, or to an allowlisted range, to the
+    /// proxy, which decides it as a `CONNECT`.
+    ///
     /// A proxy of the caller's own on a fixed loopback port is
     /// [`Network::Loopback`] with the proxy variables set on the command.
     Proxy(crate::net::Allowlist),

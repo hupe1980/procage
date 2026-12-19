@@ -1,7 +1,8 @@
 //! An egress proxy with a domain allowlist, for sandboxed processes.
 //!
-//! [`Proxy`] serves HTTP `CONNECT`, plain HTTP in absolute form and SOCKS5
-//! (`CONNECT`, no authentication) on listeners it is given. Each request
+//! [`Proxy`] serves HTTP `CONNECT`, plain HTTP in absolute form, SOCKS5
+//! (`CONNECT`, no authentication) and routed connections that start with
+//! their target ([`Protocol::Transparent`]) on listeners it is given. Each request
 //! names one host, which [`Host::parse`] turns into one canonical value: that
 //! value is checked against the [`Allowlist`] and is what the proxy
 //! connects to. An allowed name is resolved once, after the check, and the
@@ -32,6 +33,7 @@
 mod http;
 mod resolve;
 mod socks;
+mod transparent;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -53,6 +55,14 @@ pub enum Protocol {
     Http,
     /// SOCKS5 `CONNECT` without authentication.
     Socks5,
+    /// A connection routed here by a third party that knows where the
+    /// client meant to go (procage's supervisor on Linux tier T1): it
+    /// starts with one target record in the SOCKS5 address form (kind `1`
+    /// IPv4, `3` name, `4` IPv6; the address; the port, big-endian), then
+    /// carries the client's bytes. Decided as a `CONNECT` to that target;
+    /// nothing is ever sent back but the upstream's bytes, and a refused
+    /// target is closed.
+    Transparent,
 }
 
 impl fmt::Display for Protocol {
@@ -60,6 +70,7 @@ impl fmt::Display for Protocol {
         f.write_str(match self {
             Protocol::Http => "http",
             Protocol::Socks5 => "socks5",
+            Protocol::Transparent => "transparent",
         })
     }
 }
@@ -493,6 +504,7 @@ fn connection(shared: &Shared, id: u64, mut client: TcpStream, protocol: Protoco
     let opened = match protocol {
         Protocol::Http => http::handshake(shared, &mut client),
         Protocol::Socks5 => socks::handshake(shared, &mut client),
+        Protocol::Transparent => transparent::handshake(shared, &mut client),
     };
     let Some((mut upstream, pending)) = opened else {
         return;

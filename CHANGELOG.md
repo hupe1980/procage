@@ -39,6 +39,19 @@ All notable changes to procage are listed here. The format follows
 
 ### Added
 
+- **Transparent egress on Linux T1** (spec 058): with `Network::Proxy`,
+  programs that ignore the proxy variables (Node's `fetch`, `git` over SSH,
+  any program that opens its own socket) reach the allowed hosts through
+  the run's proxy. The run answers its own DNS: an allowed name gets an
+  address of the run's own from `198.18.0.0/15`, every other name `REFUSED`
+  (a `network-dns` violation), and no query leaves the run. The run's
+  seccomp supervisor relays a TCP connect to such an address, or to an
+  allowlisted range, to the proxy, which decides it as a `CONNECT`; every
+  other connect fails with `EPERM`. UDP to other ports fails at once, so
+  HTTP/3 falls back to TCP. The receipt's `backend.network` says
+  `transparent`; where the supervisor cannot run it says `namespace`, and
+  the namespace stays the boundary. `Protocol::Transparent` in
+  procage-proxy names the listener. T2 and macOS are unchanged.
 
 - **The API that 1.0 freezes** (one API on every OS; see Changed and
   Removed for every replacement):

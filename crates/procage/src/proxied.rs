@@ -55,6 +55,12 @@ impl Proxied {
         &self.protocols
     }
 
+    /// The allowlist.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn allowlist(&self) -> &procage_policy::Allowlist {
+        self.proxy.allowlist()
+    }
+
     /// Serves the run's listeners; refusals go into `record` when the run
     /// reports violations.
     pub(crate) fn serve(

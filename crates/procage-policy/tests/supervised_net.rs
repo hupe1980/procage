@@ -79,10 +79,16 @@ fn t2_proxy_is_supervised() {
         assert!(plan.namespaces.is_none());
         assert_supervised(&plan, false);
     }
-    // T1 keeps its network namespace and no supervisor.
+    // T1 keeps its network namespace; the supervisor only routes
+    // `connect` (transparent egress), never `bind` or `listen`.
     let plan = plan(&p, linux(Tier::T1, 8)).unwrap();
     assert!(matches!(plan.network, LinuxNetwork::ProxyBridge { .. }));
-    assert!(rule(&plan, Syscall::Connect).is_empty());
+    assert_eq!(
+        rule(&plan, Syscall::Connect),
+        [(Condition::Always, Action::Supervise)]
+    );
+    assert!(rule(&plan, Syscall::Bind).is_empty());
+    assert!(rule(&plan, Syscall::Listen).is_empty());
 }
 
 #[test]

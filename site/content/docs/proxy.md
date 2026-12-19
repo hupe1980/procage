@@ -25,7 +25,7 @@ for v in out.violations.iter().filter(|v| v.kind == ViolationKind::Connect) {
 
 Each run's proxy serves HTTP (`CONNECT` and plain HTTP) and SOCKS5 on loopback listeners of its own, both decided by the one allowlist. `CageOptions::with_proxy_limits` sets its connection and timeout limits, `CageOptions::with_proxy_resolver` the resolver of the names it allows (default: the system resolver). The `proxy_fetch` example (`cargo run --example proxy_fetch`) fetches one allowed and one refused host.
 
-The child gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (and their lower-case forms) naming its run's proxy; `NO_PROXY` is removed. Programs that ignore these variables fail: there is no direct route.
+The child gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (and their lower-case forms) naming its run's proxy; `NO_PROXY` is removed. On macOS and Linux tier T2, programs that ignore these variables fail: there is no direct route. On Linux tier T1 they reach the same hosts through the same proxy ([below](#programs-that-ignore-the-proxy-variables-linux-t1)).
 
 ## What the allowlist allows
 
@@ -51,12 +51,25 @@ An empty list, `*` and a wildcard over one label (`*.com`) are refused when the 
 | System | Boundary |
 |---|---|
 | macOS | The profile allows outbound connections to the run's proxy ports only: loopback ports of the run's own, passed as profile parameters. Every other address, UDP and DNS included, is denied. |
-| Linux T1 | The child runs in a network namespace of its own. Before it is restricted it brings up the namespace's loopback, listens there on the proxy ports, and hands the listeners to the parent, which serves them. They are the only endpoints the child can reach; Landlock allows connecting to those ports only (ABI 4+), and seccomp allows only IP sockets (and Unix sockets if `ipc.unix_sockets` names paths). |
+| Linux T1 | The child runs in a network namespace of its own. Before it is restricted it brings up the namespace's loopback, listens there on the proxy ports, and hands the listeners to the parent, which serves them. They are the only endpoints the child can reach; Landlock allows the child's own connects to those ports only (ABI 4+), and seccomp allows only IP sockets (and Unix sockets if `ipc.unix_sockets` names paths). The run's seccomp supervisor routes the child's other connects to the same proxy (transparent egress, below); nothing it does can leave the namespace. |
 | Linux T2 | No network namespace, and port rules alone are no boundary (TCP Fast Open, MPTCP). The run's [seccomp supervisor](@/docs/linux.md#loopback-and-proxy-only-networking) decides every `connect`, `bind` and `listen` and performs the allowed ones itself on a duplicate of the child's socket: the child connects to its run's own listeners (fresh loopback ports per run, bound until no process of the run is left) and nothing else; it cannot bind or listen on an IP socket, and only TCP stream sockets exist. Needs `pidfd_getfd`: in Docker, `--cap-add SYS_PTRACE` (otherwise a capability gap that says so). |
 
 A run cannot reach another run's proxy: on macOS its profile names only its own ports, on Linux the other run's listeners are in another namespace.
 
 On macOS the listeners belong to the cage, one set per run running at once, and each set's profile is compiled once: sequential runs reuse the first set, so a proxied spawn costs what any cached spawn costs (no compile). A run holds its set until no process of the run is left; connections still queued then are closed unserved. The set of a detached run (or of a run whose end failed) stays bound, and unserved, until your process exits, so no later run gets its ports: one descriptor per protocol per such run. The proxy waits for connections in `accept`, without polling: an idle run costs no wake-ups, and a connection is served as soon as it arrives. The escape suites check every direct route on each proxy tier (R-36) and the parser's one reading of a host (R-35); the proxy crate's table-driven suite and a fuzz target back the parser.
+
+## Programs that ignore the proxy variables (Linux T1)
+
+Many programs never read `HTTPS_PROXY`: Node.js's `fetch`, `git` over SSH, tools built without proxy support, anything that opens a socket itself. On tier T1 they work under the same allowlist, with nothing to configure:
+
+- **The run answers its own DNS.** Inside the run's network namespace every IPv4 address is local, and a DNS answerer of the run listens on port 53, so a query to any nameserver reaches it, whatever the resolver (glibc, musl, Go). It answers a name the allowlist names (at any port) with a *run address* of its own from `198.18.0.0/15`, the same one for the whole run (at most 16 384 names), and every other name with `REFUSED`, reported as `network-dns`. Other record types of an allowed name (`AAAA`, `HTTPS`, `SVCB`, …) get an empty answer. No query ever leaves the run, so names cannot carry data out.
+- **The supervisor routes the connect.** The run's [seccomp supervisor](@/docs/linux.md#loopback-and-proxy-only-networking) handles each `connect`. A TCP connect to a run address is connected to the proxy's transparent listener in the run's namespace, followed by a record naming the host and port; one to an address inside an allowlisted range likewise, naming the address. The proxy then decides exactly as for an HTTP `CONNECT`: the allowlist at that port, one resolution, the address checks. A connect to the proxy's own ports is made as asked; every other connect fails with `EPERM` and is reported.
+- **Every TCP protocol works**, since the host comes from the address, not from the bytes: TLS, plain HTTP, SSH, a database. Two names never share an address, so allowing one tenant of a CDN does not allow the next.
+- **UDP** to any other port meets no socket and fails at once (`ECONNREFUSED`), so HTTP/3 clients fall back to TCP without waiting.
+
+The receipt's `backend.network` says `transparent`. Where the run's supervisor cannot run (an enclosing seccomp listener, Yama `ptrace_scope` 3, `pidfd_getfd` refused) the cage is built without the routing and says `namespace`: the namespace is the boundary either way.
+
+What it does not do: IPv6 run addresses (no `AAAA` answers; a nameserver reachable only over IPv6 gets no answer), DNS over TCP or encrypted DNS to a resolver of the program's own choosing (an ordinary connect: refused unless a range allows that resolver, and the addresses it returns are real ones, reached only inside a range), and `getpeername` on a routed socket names the transparent listener, not the run address. macOS and tier T2 keep the proxy variables only: without a network namespace a datagram's destination cannot be confined (`sendmsg` carries it where seccomp cannot look, and Landlock's UDP rules match ports, not addresses).
 
 ## Without procage
 

@@ -241,6 +241,23 @@ impl Violation {
             repeats: 1,
         }
     }
+
+    /// A name the run's own DNS refused (Linux tier T1's transparent
+    /// egress): process `proxy` (pid 0), operation `network-dns`, the
+    /// target `name (why)`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn dns_refused(name: String, why: &str) -> Violation {
+        Violation {
+            pid: 0,
+            process: "proxy".into(),
+            operation: "network-dns".into(),
+            kind: ViolationKind::Connect,
+            target: Some(format!("{name} ({why})")),
+            denied_by: DeniedBy::Allowlist,
+            received: SystemTime::now(),
+            repeats: 1,
+        }
+    }
 }
 
 impl fmt::Display for Violation {

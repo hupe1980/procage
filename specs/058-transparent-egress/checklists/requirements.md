@@ -32,14 +32,14 @@
 ## Notes
 
 - procage is a library; its stakeholders are developers, so the spec names
-  its public API (`Network::Transparent`, `LinuxNetwork`, `CapabilityGap`)
-  and the protocol facts the promise rests on (SNI, `Host`, DNS answer
-  codes), as every record in `specs/` does. The redirection mechanism is
-  left to the plan, to be chosen by measurement.
-- The record answers the design questions an external contribution's
-  review raised (principle IV, helper hardening, shared-address naming,
-  lifetime, control protocol, dependencies, tests, API); each is a
-  clarification and a requirement.
-- Decided without a questioning round by the project's scope rule; the
-  plan must confirm two assumptions by measurement (kernel redirection in a
-  user namespace on the kernel matrix; fast HTTP/3-to-TCP fallback).
+  the public surface the feature touches (`Network::Proxy`, the receipt's
+  `backend.network`, `Protocol::Transparent`) and the protocol facts the
+  promise rests on (DNS answer codes, the address range), as every record
+  in `specs/` does.
+- Re-scoped on 2026-12-18 against the supervisor of spec 056: the
+  original redirection design (a new network intent, naming from SNI and
+  `Host`, packet redirection) is superseded by the run's own DNS and the
+  supervisor's `connect` routing; no public API changes. Both measured
+  assumptions (local addresses in a user-owned namespace, fast UDP
+  refusal for HTTP/3 fallback) were confirmed (research.md).
+- Decided without a questioning round by the project's scope rule.

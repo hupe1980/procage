@@ -449,8 +449,13 @@ pub(super) fn lower(
         }
         // T1: the run's own network namespace, in which the backend's proxy
         // listeners are the only endpoints; Landlock allows connecting to
-        // their ports only (from ABI 4). T2 has no namespace: the run's
-        // supervisor lets the child connect to the run's listeners only.
+        // their ports only (from ABI 4). The run's supervisor routes the
+        // child's other TCP connects to the proxy (transparent egress, for
+        // programs that ignore the proxy variables); the namespace stays
+        // the boundary, so IPv6 sockets are allowed too. A backend that
+        // cannot run the supervisor drops that rule. T2 has no namespace:
+        // the run's supervisor lets the child connect to the run's
+        // listeners only.
         Network::Proxy(_) if !t1 => {
             if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
                 seccomp.extend(supervised_net(!policy.ipc.unix_sockets.is_empty()));
@@ -464,7 +469,7 @@ pub(super) fn lower(
                 .filter_map(|p| Port::new(p).ok())
                 .collect();
             if ledger.outcome(Construct::NetProxy, Outcome::Exact, None, "") {
-                let mut families = vec![AF_INET];
+                let mut families = vec![AF_INET, AF_INET6];
                 if !policy.ipc.unix_sockets.is_empty() {
                     families.push(AF_UNIX);
                 }
@@ -472,6 +477,7 @@ pub(super) fn lower(
                     Syscall::Socket,
                     Condition::SocketFamilyExcept(families),
                 ));
+                seccomp.push(supervise(Syscall::Connect));
                 landlock.handled_net = net_handled;
                 if net_handled.0 & AccessNet::CONNECT_TCP.0 != 0 {
                     for &port in &ports {

@@ -4,7 +4,7 @@
 //! `PROCAGE_CHILD`.
 
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -161,6 +161,48 @@ fn child_entry() {
                 std::net::UdpSocket::bind("0.0.0.0:0")
                     .and_then(|s| s.send_to(b"x", arg.parse::<std::net::SocketAddr>().unwrap())),
             ),
+            // A program that ignores the proxy variables: the system
+            // resolver, then a plain TCP connection and an echo round trip.
+            "direct" => direct(arg),
+            "resolve" => match (arg, 0).to_socket_addrs() {
+                Ok(mut addrs) => addrs.next().map_or("none".into(), |a| a.ip().to_string()),
+                Err(_) => "unresolved".into(),
+            },
+            // Median microseconds of 200 echo round trips on new
+            // connections: through `HTTPS_PROXY` with `CONNECT`, then
+            // resolved and connected directly (routed on Linux T1).
+            "measure" => {
+                let median = |f: &dyn Fn() -> String| {
+                    let mut times: Vec<u128> = (0..200)
+                        .map(|_| {
+                            let start = std::time::Instant::now();
+                            assert_eq!(f(), "ok");
+                            start.elapsed().as_micros()
+                        })
+                        .collect();
+                    times.sort_unstable();
+                    times[100]
+                };
+                let connect = median(&|| via_http(&proxy_addr("HTTPS_PROXY"), arg));
+                let routed = median(&|| direct(arg));
+                format!("connect {connect} routed {routed}")
+            }
+            // A datagram on a connected UDP socket, and the answer.
+            "udp-answer" => {
+                let reply = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {
+                    s.connect(arg)?;
+                    s.set_read_timeout(Some(Duration::from_secs(2)))?;
+                    s.send(b"x")?;
+                    s.recv(&mut [0u8; 16])
+                });
+                errno(reply)
+            }
+            // A DNS query sent unconnected (as musl does) to `server`:
+            // where the answer came from, and its address.
+            "dns-unconnected" => {
+                let (server, name) = arg.split_once('|').unwrap();
+                dns_unconnected(server, name)
+            }
             #[cfg(target_os = "linux")]
             "net" => {
                 let (kind, port) = arg.split_once('|').unwrap();
@@ -172,6 +214,45 @@ fn child_entry() {
             _ => format!("unknown action {step}"),
         };
         println!("procage-result: {result}");
+    }
+}
+
+/// Resolves `host:port` with the system resolver and connects to its
+/// first address, then an echo round trip: `ok`, `unresolved` or the errno.
+fn direct(target: &str) -> String {
+    let Some(addr) = target.to_socket_addrs().ok().and_then(|mut a| a.next()) else {
+        return "unresolved".into();
+    };
+    match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+        Ok(mut s) => {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            echoed(&mut s)
+        }
+        Err(e) => errno::<()>(Err(e)),
+    }
+}
+
+/// One `A` query for `name`, sent with `sendto` to `server:53` on an
+/// unconnected socket: `<source of the answer> <answer address>`.
+fn dns_unconnected(server: &str, name: &str) -> String {
+    let mut q = vec![0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in name.split('.') {
+        q.push(u8::try_from(label.len()).unwrap());
+        q.extend_from_slice(label.as_bytes());
+    }
+    q.extend_from_slice(&[0, 0, 1, 0, 1]);
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    if let Err(e) = s.send_to(&q, (server, 53)) {
+        return errno::<()>(Err(e));
+    }
+    let mut buf = [0u8; 512];
+    match s.recv_from(&mut buf) {
+        Ok((n, from)) => {
+            let a = &buf[n - 4..n];
+            format!("{} {}.{}.{}.{}", from.ip(), a[0], a[1], a[2], a[3])
+        }
+        Err(e) => errno::<()>(Err(e)),
     }
 }
 
@@ -296,7 +377,9 @@ fn every_direct_route_fails() {
         format!("tcp:127.0.0.1:{port}"),
         format!("tcp:[::1]:{port}"),
         "tcp:1.1.1.1:443".to_string(),
-        "udp:8.8.8.8:53".to_string(),
+        // On Linux T1 the run's own DNS takes this datagram (and drops it:
+        // no query), so no answer comes back.
+        "udp-answer:8.8.8.8:53".to_string(),
     ]
     .into();
     #[cfg(target_os = "linux")]
@@ -620,4 +703,174 @@ fn a_detached_survivor_reaches_no_later_listener() {
     let mut byte = [0u8; 1];
     assert!(probe.read(&mut byte).is_err(), "a retired slot served");
     assert_eq!(testing::proxy_slots(&cage), (1, 0, 1));
+}
+
+/// Tier T1: a program that ignores the proxy variables resolves an allowed
+/// name with the system resolver and reaches it through the run's proxy
+/// (the run's own DNS and the supervisor's routing); other names do not
+/// resolve, other connects fail, and every refusal is reported. A lane
+/// that expects T1 fails here when the routing is missing.
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
+    use procage::linux::probe;
+    let expect_t1 = std::env::var("PROCAGE_EXPECT_TIER").is_ok_and(|t| t == "T1");
+    if probe().tier != Some(procage::policy::Tier::T1) {
+        assert!(!expect_t1, "a T1 lane without tier T1");
+        println!("not tier T1: no transparent egress here");
+        return;
+    }
+    let port = echo();
+    let opts = options().with_violations();
+    let policy = policy_for(&["allowed.test", "*.allowed.test", "port.test:1", "127.0.0.1"]);
+    let cage = Cage::with_options(&policy, &opts).unwrap();
+    let mut cmd = Command::new(exe());
+    cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+        .env("PROCAGE_CHILD", "resolve:allowed.test")
+        .stdout(Stdio::null());
+    let mut child = cage.spawn(&mut cmd).unwrap();
+    child.wait().unwrap();
+    match child.receipt().unwrap().backend {
+        procage::ReceiptBackend::Linux { network, .. } => {
+            assert_eq!(
+                network, "transparent",
+                "the run's supervisor could not route"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    let steps = [
+        format!("direct:allowed.test:{port}"),
+        format!("direct:api.allowed.test:{port}"),
+        "resolve:allowed.test".into(),
+        "resolve:api.allowed.test".into(),
+        format!("direct:other.test:{port}"),
+        format!("direct:port.test:{port}"),
+        "dns-unconnected:203.0.113.53|allowed.test".into(),
+        "udp-answer:192.0.2.1:443".into(),
+        format!("direct:127.0.0.1:{port}"),
+        format!("direct:192.0.2.1:{port}"),
+        "direct:198.18.200.1:443".into(),
+        format!("direct:[::ffff:198.18.0.1]:{port}"),
+    ];
+    let (got, record) = run(&cage, &steps.join(";"));
+    let want = [
+        "ok",
+        // Answered by the run's DNS, refused by the proxy: the resolver it
+        // uses does not know the name.
+        "no-echo",
+        "198.18.0.1",
+        "198.18.0.2",
+        "unresolved",
+        "1",
+        "203.0.113.53 198.18.0.1",
+        "111",
+        "1",
+        "1",
+        "1",
+        "ok",
+    ];
+    assert_eq!(got, want, "{steps:#?}");
+    let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
+    for refused in [
+        "other.test (not on the allowlist)".to_string(),
+        format!("port.test:{port}"),
+        format!("127.0.0.1:{port}"),
+        format!("192.0.2.1:{port}"),
+        format!("api.allowed.test:{port} (does not resolve)"),
+    ] {
+        assert!(
+            targets.iter().any(|t| t.starts_with(&refused)),
+            "{refused}: {record:#?}"
+        );
+    }
+}
+
+/// `PROCAGE_MEASURE=1` on tier T1: the median spawn of a proxy run with
+/// the routing against one without (built where an outer seccomp listener
+/// keeps the supervisor out), 100 each, and the median echo round trip on
+/// a new connection through `CONNECT` against a routed one (200 each).
+/// Indicative; never fails on timing.
+#[cfg(target_os = "linux")]
+#[test]
+fn measure_transparent_egress() {
+    if std::env::var_os("PROCAGE_MEASURE").is_none_or(|v| v != "1")
+        || procage::linux::probe().tier != Some(procage::policy::Tier::T1)
+    {
+        return;
+    }
+    let port = echo();
+    let policy = policy_for(&["allowed.test", "127.0.0.1"]);
+    let spawns = |cage: &Cage| {
+        let mut times: Vec<u128> = (0..100)
+            .map(|_| {
+                let mut cmd = Command::new("/usr/bin/true");
+                cmd.stdout(Stdio::null());
+                let start = std::time::Instant::now();
+                let mut child = cage.spawn(&mut cmd).unwrap();
+                let took = start.elapsed().as_micros();
+                child.wait().unwrap();
+                took
+            })
+            .collect();
+        times.sort_unstable();
+        times[50]
+    };
+    let mut policy_true = policy.clone();
+    policy_true.fs.push(FsRule::new(
+        Access::Exec,
+        FsTarget::Subpath(abs("/usr/bin")),
+    ));
+    let routed = Cage::with_options(&policy_true, &options()).unwrap();
+    let with = spawns(&routed);
+    let plain = std::thread::spawn(move || {
+        let _outer = procage::linux::testing::install_outer_listener().unwrap();
+        let cage = Cage::with_options(&policy_true, &options()).unwrap();
+        spawns(&cage)
+    })
+    .join()
+    .unwrap();
+    let (got, _) = run(
+        &Cage::with_options(&policy, &options()).unwrap(),
+        &format!("measure:allowed.test:{port}"),
+    );
+    println!(
+        "spawn median: {with} µs with the routing, {plain} µs without; round trip: {got:?} µs"
+    );
+}
+
+/// Tier T1: transparent runs spawned from 8 threads at once (the child
+/// sequence's new steps under a multithreaded parent) each resolve and
+/// reach the allowed host, each with its own name table.
+#[cfg(target_os = "linux")]
+#[test]
+fn transparent_runs_from_a_multithreaded_parent() {
+    if procage::linux::probe().tier != Some(procage::policy::Tier::T1) {
+        return;
+    }
+    let port = echo();
+    let cage = std::sync::Arc::new(
+        Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap(),
+    );
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let cage = cage.clone();
+            std::thread::spawn(move || {
+                (0..4)
+                    .map(|_| {
+                        run(
+                            &cage,
+                            &format!("resolve:allowed.test;direct:allowed.test:{port}"),
+                        )
+                        .0
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    for t in threads {
+        for got in t.join().unwrap() {
+            assert_eq!(got, ["198.18.0.1", "ok"]);
+        }
+    }
 }

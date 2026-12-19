@@ -1,7 +1,7 @@
 otmVersion: 0.2.0
 project:
   id: 058-transparent-egress
-  name: 'Transparent egress: allowlisted network for programs that ignore proxy settings'
+  name: 'Transparent egress: programs that ignore proxy settings reach allowlisted hosts on Linux T1'
 threatspec:
   actors:
   - id: actor.caged-code
@@ -11,36 +11,9 @@ threatspec:
     name: The caller that builds the policy and allowlist, spawns runs and reads violations and receipts
     trust: trusted
   - id: actor.upstream
-    name: Remote servers and resolvers the relay talks to, including shared CDN front ends
+    name: Remote servers and the host's resolver the proxy talks to
     trust: untrusted
   dispositions:
-  - disposition: not-applicable
-    reason: 'no authentication surface: the relay decides by allowlist, no credential is presented or stored'
-    technique: credential-theft
-  - disposition: not-applicable
-    reason: 'no authentication surface: flows are attributed to a run by the listener they arrive on, not by a claimed
-      identity (cross-run confusion is threat.cross-run-reach)'
-    technique: identity-spoofing
-  - disposition: no-threat-detected
-    reason: 'checked the naming path: SNI and Host are treated as claims checked against the allowlist and the relay''s
-      own resolution, never as proof of the server''s identity'
-    technique: integrity-check-mistaken-for-authentication
-  - disposition: not-applicable
-    reason: no signatures or keys
-    technique: signature-domain-confusion
-  - disposition: not-applicable
-    reason: no persistent store; the DNS map lives in memory for one run
-    technique: data-tampering-at-rest
-  - disposition: not-applicable
-    reason: no persistent store
-    technique: durability-failure
-  - disposition: not-applicable
-    reason: no persistent configuration store; conflicting options at construction are threat.mode-confusion
-    technique: privilege-escalation-via-config
-  - disposition: no-threat-detected
-    reason: 'checked the feature matrix: the mode adds no Cargo feature and no dependency; the only feature-gated
-      part is the existing proxy feature, built by the existing features gate'
-    technique: unsafe-build-configuration
   - disposition: not-applicable
     reason: procage is a library that calls no model and runs no agent; model-written code is the adversary inside
       the child, modelled under STRIDE
@@ -129,45 +102,105 @@ threatspec:
     reason: procage is a library that runs no agent; agent-run commands are the adversary inside the child, modelled
       under STRIDE
     technique: rogue-agent
+  - disposition: not-applicable
+    reason: 'no authentication surface: the run''s DNS and the proxy decide by allowlist; no credential is presented
+      or stored'
+    technique: credential-theft
+  - disposition: not-applicable
+    reason: 'no authentication surface: a routed connection is attributed to its run by the namespace its listener
+      lives in, not by a claimed identity (cross-run confusion is threat.cross-run-reach)'
+    technique: identity-spoofing
+  - disposition: no-threat-detected
+    reason: 'checked the target record and the run addresses: neither is treated as proof of anything; the proxy
+      decides every record again by the allowlist (threat.forged-target-record)'
+    technique: integrity-check-mistaken-for-authentication
+  - disposition: not-applicable
+    reason: no signatures or keys
+    technique: signature-domain-confusion
+  - disposition: not-applicable
+    reason: no persistent store; the name table lives in memory for one run
+    technique: data-tampering-at-rest
+  - disposition: not-applicable
+    reason: no persistent store
+    technique: durability-failure
+  - disposition: not-applicable
+    reason: no persistent configuration store; the routing has no setting of its own
+    technique: privilege-escalation-via-config
+  - disposition: no-threat-detected
+    reason: 'checked the feature matrix: the routing exists only with the proxy feature, and without it a Network::Proxy
+      policy builds no cage (the features gate runs the portable test without default features); the lints build
+      every feature set on the Linux targets'
+    technique: unsafe-build-configuration
+  - disposition: no-threat-detected
+    reason: 'checked the dependency tree: the change adds no crate to any package (cargo deny and the features gate
+      unchanged)'
+    technique: dependency-compromise
+  - disposition: no-threat-detected
+    reason: 'checked the relay path: the proxy copies bytes unchanged after the target record and never terminates
+      TLS; integrity end to end is the program''s own (TLS), as for CONNECT'
+    technique: data-tampering-in-transit
+  - disposition: no-threat-detected
+    reason: 'checked the name table: an entry never changes within a run (no expiry, no reuse of an address), and
+      it holds names, not resolved addresses; every routed flow is resolved afresh by the proxy, so no stale answer
+      decides a destination'
+    technique: stale-derived-state
+  - disposition: no-threat-detected
+    reason: 'checked the external peers (the host resolver and upstreams): only the proxy talks to them, with its
+      existing per-run connection cap and 10 s handshake and connect deadline; the supervisor''s routed connect
+      goes to a listener in the run''s namespace and waits at most 10 s on a worker; the DNS answerer never queries
+      anyone'
+    technique: operational-degradation
   exclusions:
-  - entity: Transparent egress mode
-    reason: 'a configuration switch: modelled through the threats it enables (silent fallback, mode confusion)'
-  - entity: Allowlist
-    reason: unchanged from the proxy; its parser and checks are covered by the proxy's threat model and reused here
-      as mitigation.proxy-address-checks
-  - entity: Address-bound entry
-    reason: part of the allowlist configuration; its residual is threat.naming-overclaim and its rule mitigation.name-or-address-bound
-  - entity: Run DNS map
-    reason: modelled as component.dns-map
-  - entity: Flow name
-    reason: a value derived inside component.flow-namer, not stored data
+  - entity: Run address
+    reason: a value handed out by component.name-table; its misuse is threat.connect-to-wrong-host
+  - entity: Target record
+    reason: data on flow.routed-tcp; its forgery is threat.forged-target-record
+  - entity: Name table
+    reason: modelled as component.name-table
   extends: null
-  generated: '2026-12-18T18:14:37Z'
+  generated: '2026-12-19T00:11:01Z'
   profiles:
   - stride
   - llm
   - agent
   sources:
+  - path: plan.md
+    sections:
+      Complexity Tracking: b445005fe68fc725
+      Constitution Check: 047b2c9afc96a1a0
+      Design: e3b0c44298fc1c14
+      Design › 1. Lowering — `procage-policy/src/lower/linux.rs`: ea376103a8d03279
+      Design › 2. Cage — `procage/src/linux/mod.rs`: ad8bd1563109c8d8
+      Design › 3. Child sequence — `sys::Bridge::open` (constitution IV): 11674f81f49bb825
+      Design › 4. The parent — `procage/src/linux/transparent.rs` (new): 88b0198139e9e0f8
+      Design › 5. Supervisor — `procage/src/linux/supervisor.rs`: 211135b837de9299
+      Design › 6. Proxy — `procage-proxy`: 7d1dd7953a66b815
+      Design › 7. Docs: f2157278b944b4d0
+      'Implementation Plan: Transparent egress on Linux T1': 79f602030b0dc80b
+      Project Structure: 1ac6efc389afddd0
+      Summary: 1e3e3f34fc9de030
+      Technical Context: 44238ceee88788a2
+    sha256: 39f4fa09e18c206aae9200e4ee2294925973cc586eae90ce10e39f4e996cf3ca
   - path: spec.md
     sections:
-      Assumptions: ee57a141460b2e5c
+      Assumptions: 51b474f814311edd
       Clarifications: e3b0c44298fc1c14
-      Clarifications › Session 2026-12-18: 407d5a72cb2094c5
-      Context: e8c77c681a75b287
-      'Feature Specification: Transparent egress — allowlisted network for programs that ignore proxy settings': 53d3549a6adefc6e
-      Out of Scope: db9fec549468091d
+      Clarifications › Session 2026-12-18: d596e8b9d6986987
+      Clarifications › Session 2026-12-19 (re-scope after record 056): 75455ae212cdde51
+      Context: 86da318c52ce5071
+      'Feature Specification: Transparent egress — programs that ignore proxy settings reach allowlisted hosts on Linux T1': 8dede1bce4680137
+      Out of Scope: bb331773079bca01
       Requirements: e3b0c44298fc1c14
-      Requirements › Functional Requirements: 6baf2ca3e87a4aca
-      Requirements › Key Entities: cee9ef40b5147869
+      Requirements › Functional Requirements: d2dd1024c4313e01
+      Requirements › Key Entities: 3a6714f0accedc8a
       Success Criteria: e3b0c44298fc1c14
-      Success Criteria › Measurable Outcomes: 7e0bf8982d4b7dd7
+      Success Criteria › Measurable Outcomes: 01bc3707480762b9
       User Scenarios & Testing: e3b0c44298fc1c14
-      User Scenarios & Testing › Edge Cases: 5685ff87065a485f
-      'User Scenarios & Testing › User Story 1 - A program that ignores proxy variables reaches allowed hosts only (Priority: P1)': 20c511f8a2593047
-      'User Scenarios & Testing › User Story 2 - Shared addresses do not widen the allowlist (Priority: P1)': ab92e6f9fc657d50
-      'User Scenarios & Testing › User Story 3 - The mode is enforced or refused, never weaker (Priority: P1)': 44e7e17d4e6477a9
-      'User Scenarios & Testing › User Story 4 - The relay cannot hang or outlive the run (Priority: P2)': c23926686e23ba0b
-    sha256: dca81da3fc6b9b0e6c9132bb73425b19ddc9fc31fbcf9ffa04f5e1d1194fafbc
+      User Scenarios & Testing › Edge Cases: 00643d15bc76a417
+      'User Scenarios & Testing › User Story 1 - A program that ignores proxy variables reaches allowed hosts only (Priority: P1)': 88d8d2f03e96d274
+      'User Scenarios & Testing › User Story 2 - Nothing leaves the run except through the proxy (Priority: P1)': 937afb67fcf5d9d7
+      'User Scenarios & Testing › User Story 3 - The record is honest (Priority: P2)': b4678d4b40018211
+    sha256: 5210bef82f896ec2bd00253ce42dbe71fd64a2926e0ce9919acd4eae34eff569
   surfaces:
   - external-input
   - authorization
@@ -176,8 +209,8 @@ threatspec:
   - shared-tenant
   - derived-state
   - derived-output
-  - third-party-code
   - external-dependency
+  - third-party-code
   version: '0.1'
 trustZones:
 - id: tz.cage
@@ -185,7 +218,7 @@ trustZones:
   risk:
     trustRating: 5
 - id: tz.harness
-  name: 'The caller process: lowering, spawn preparation and the relay threads'
+  name: 'The caller process: cage construction, the run''s supervisor, DNS answerer and proxy threads'
   risk:
     trustRating: 90
 - id: tz.internet
@@ -193,12 +226,12 @@ trustZones:
   risk:
     trustRating: 10
 - id: tz.kernel
-  name: 'The Linux kernel: namespaces, netfilter redirection, Landlock, seccomp'
+  name: 'The Linux kernel: the run''s network namespace and its local route, seccomp, Landlock'
   risk:
     trustRating: 95
 assets:
 - id: asset.egress-boundary
-  name: 'Which hosts a run can reach: only names and addresses the allowlist admits'
+  name: 'Which hosts a run can reach: only names and ranges the allowlist admits, through the run''s proxy'
   risk:
     availability: 30
     confidentiality: 80
@@ -208,14 +241,14 @@ assets:
     source: spec.md#FR-001
     classification: internal
 - id: asset.harness
-  name: The caller process that prepares spawns and runs the relay
+  name: The caller process that runs the supervisor, the answerer and the proxy
   risk:
     availability: 70
     confidentiality: 60
     integrity: 80
   attributes:
     type: capability
-    source: spec.md#FR-004
+    source: spec.md#FR-007
     classification: internal
 - id: asset.host-data
   name: Data the caged code can read and could send out, and the host's own network services
@@ -228,71 +261,126 @@ assets:
     source: spec.md#User-Story-1
     classification: confidential
 - id: asset.reports
-  name: Violations, receipts and the docs' claims about what transparent egress enforces
+  name: Violations, receipts and the docs' claims about what the routing reaches
   risk:
     availability: 20
     confidentiality: 20
     integrity: 80
   attributes:
     type: log
-    source: spec.md#FR-015
+    source: spec.md#FR-008
     classification: internal
 components:
+- id: component.cage
+  name: 'Lowering and cage construction: the T1 proxy plan with connect supervised, the supervisor probe, the receipt''s
+    network'
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-008
 - id: component.child-setup
-  name: 'Child sequence between fork and exec: redirection and listeners from parent-prepared buffers, handover,
-    privilege drop'
-  type: library
-  parent:
-    trustZone: tz.harness
-  attributes:
-    source: spec.md#Clarifications
-- id: component.dns-map
-  name: Per-run map of addresses the relay resolved for each allowed name
-  type: library
-  parent:
-    trustZone: tz.harness
-  attributes:
-    source: spec.md#Key-Entities
-- id: component.flow-namer
-  name: 'Flow naming: protocol from bytes, TLS SNI, HTTP Host per request, deadlines and bounds'
+  name: 'Child sequence between fork and exec: the local route, the proxy and transparent listeners and the DNS
+    socket, from parent-prepared buffers'
   type: library
   parent:
     trustZone: tz.harness
   attributes:
     source: spec.md#FR-007
+- id: component.dns-answerer
+  name: The run's DNS answerer and its codec
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-002
+- id: component.dns-map
+  name: Per-run map of real addresses per name (superseded design of 2026-12-18; kept for its retired threats)
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#Clarifications
+- id: component.flow-namer
+  name: Flow naming by TLS SNI and HTTP Host (superseded design of 2026-12-18; kept for its retired threats)
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#Clarifications
 - id: component.lowering
-  name: 'Policy lowering and cage construction: Network::Transparent to LinuxNetwork, gaps, probe, option conflicts'
+  name: Network::Transparent lowering and option conflicts (superseded design of 2026-12-18; kept for its retired
+    threats)
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#Clarifications
+- id: component.name-table
+  name: The run's names and their run addresses
   type: library
   parent:
     trustZone: tz.harness
   attributes:
     source: spec.md#FR-003
-- id: component.redirection
-  name: Kernel redirection in the run's network namespace sending every TCP flow and DNS query to the relay's listeners
+- id: component.namespace
+  name: 'The run''s network namespace: loopback with every IPv4 address local, the run''s sockets only'
   type: library
   parent:
     trustZone: tz.kernel
   attributes:
-    source: spec.md#FR-001
+    source: spec.md#FR-005
+- id: component.proxy
+  name: 'The run''s proxy: the transparent listener decided as CONNECT, resolution, address checks, relay'
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-006
+- id: component.redirection
+  name: Netfilter redirection in the run's namespace (superseded design of 2026-12-18; kept for its retired threats)
+  type: library
+  parent:
+    trustZone: tz.kernel
+  attributes:
+    source: spec.md#Clarifications
 - id: component.relay
-  name: 'The relay threads in the caller: accept, decide, connect, copy, teardown'
+  name: The relay threads of the first design (superseded design of 2026-12-18; kept for its retired threats)
   type: library
   parent:
     trustZone: tz.harness
   attributes:
     source: spec.md#Clarifications
 - id: component.relay-dns
-  name: The relay's DNS answerer using the proxy's resolution path
+  name: The relay's DNS answerer of the first design (superseded design of 2026-12-18; kept for its retired threats)
   type: library
   parent:
     trustZone: tz.harness
   attributes:
-    source: spec.md#FR-012
+    source: spec.md#Clarifications
+- id: component.router
+  name: 'The run''s supervisor routing each connect: as asked, to the transparent listener with a target record,
+    or refused'
+  type: library
+  parent:
+    trustZone: tz.harness
+  attributes:
+    source: spec.md#FR-001
 dataflows:
-- id: flow.child-dns
-  name: The child's DNS queries, redirected to the relay's answerer
+- id: flow.child-connect
+  name: The child's connect calls, decided and performed by the run's supervisor
   source: actor.caged-code
-  destination: component.relay-dns
+  destination: component.router
+  assets:
+  - asset.egress-boundary
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.harness
+- id: flow.child-dns
+  name: The child's DNS queries to any nameserver address, received by the run's answerer
+  source: actor.caged-code
+  destination: component.dns-answerer
   assets:
   - asset.egress-boundary
   - asset.host-data
@@ -302,30 +390,29 @@ dataflows:
     - tz.kernel
     - tz.harness
 - id: flow.child-tcp
-  name: The child's TCP flows, redirected to the relay
+  name: The child's TCP flows redirected to the relay (superseded design of 2026-12-18; kept for its retired threats)
   source: actor.caged-code
   destination: component.relay
   assets:
   - asset.egress-boundary
-  - asset.host-data
   attributes:
     crosses:
     - tz.cage
     - tz.kernel
     - tz.harness
 - id: flow.child-udp
-  name: The child's other UDP (QUIC and the rest), refused in the namespace
+  name: The child's other datagrams, which meet no socket in the namespace
   source: actor.caged-code
-  destination: component.redirection
+  destination: component.namespace
   assets:
   - asset.egress-boundary
   attributes:
     crosses:
     - tz.cage
     - tz.kernel
-- id: flow.relay-upstream
-  name: The relay's connections and resolutions to the outside
-  source: component.relay
+- id: flow.proxy-upstream
+  name: The proxy's resolutions and connections to the outside
+  source: component.proxy
   destination: tz.internet
   assets:
   - asset.host-data
@@ -334,18 +421,65 @@ dataflows:
     crosses:
     - tz.harness
     - tz.internet
+- id: flow.relay-upstream
+  name: The relay's connections to the outside (superseded design of 2026-12-18; kept for its retired threats)
+  source: component.relay
+  destination: tz.internet
+  assets:
+  - asset.host-data
+  attributes:
+    crosses:
+    - tz.harness
+    - tz.internet
 - id: flow.report
   name: The caller reads violations, the receipt and the docs
-  source: component.relay
+  source: component.cage
   destination: actor.harness
   assets:
   - asset.reports
   attributes:
     crosses: []
+- id: flow.routed-tcp
+  name: 'A routed connection: the target record, then the child''s bytes, to the proxy''s transparent listener'
+  source: component.router
+  destination: component.proxy
+  assets:
+  - asset.egress-boundary
+  - asset.host-data
+  attributes:
+    crosses:
+    - tz.cage
+    - tz.kernel
+    - tz.harness
 threats:
+- id: threat.connect-to-wrong-host
+  name: 'A routed connect reaches a host the allowlist does not admit there: a run address used at a port its name
+    is not allowed on, a run address the run never handed out or another run''s, a hard-coded address in the range,
+    an address in another notation, or a loopback port the child''s own Landlock domain refuses but the supervisor''s
+    connect does not'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-863
+  risk:
+    impact: 85
+    likelihood: 50
+  attributes:
+    source: spec.md#FR-004
+    assets:
+    - asset.egress-boundary
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.router
+    - component.name-table
+    - flow.child-connect
+    profile: stride
+    severity: high
+    technique: broken-access-control
 - id: threat.cross-run-reach
-  name: Caged code of one run reaches another run's listeners, or is decided by another run's allowlist or DNS map,
-    and its refusals land in the other run's record
+  name: Caged code of one run is answered by another run's DNS, routed by another run's name table, or reaches another
+    run's listeners, and its refusals land in the other run's record
   categories:
   - Information Disclosure
   cwes:
@@ -358,11 +492,12 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.reports
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
-    - component.relay
-    - component.dns-map
+    - component.name-table
+    - component.dns-answerer
+    - component.proxy
     profile: stride
     severity: medium
     technique: cross-tenant-leak
@@ -380,11 +515,12 @@ threats:
     source: spec.md#Context
     assets:
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.relay
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
     technique: dependency-compromise
 - id: threat.direct-egress-around-relay
@@ -401,38 +537,62 @@ threats:
     source: spec.md#FR-001
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.child-udp
     - flow.child-tcp
     - component.redirection
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: broken-access-control
 - id: threat.dns-exfiltration
-  name: Caged code encodes data in DNS queries for refused names, or in query types the relay passes on, and the
-    queries reach a resolver outside the cage
+  name: Caged code encodes host data in DNS names, which leave the machine if the run forwards or resolves the child's
+    queries
   categories:
   - Information Disclosure
   cwes:
   - CWE-200
   risk:
-    impact: 70
-    likelihood: 70
+    impact: 80
+    likelihood: 60
   attributes:
-    source: spec.md#FR-012
+    source: spec.md#FR-002
     assets:
-    - asset.egress-boundary
     - asset.host-data
-    status: open
+    status: mitigated
     actor: actor.caged-code
     elements:
+    - component.dns-answerer
     - flow.child-dns
-    - component.relay-dns
     profile: stride
-    severity: critical
+    severity: high
     technique: sensitive-data-exposure
+- id: threat.dns-parser-confusion
+  name: A malformed or hostile query (compression pointers, oversized labels, NUL or control bytes, a response sent
+    as a query) crashes the answerer, is read as another name than the allowlist checks, or puts raw control bytes
+    into a violation
+  categories:
+  - Tampering
+  cwes:
+  - CWE-20
+  - CWE-150
+  risk:
+    impact: 70
+    likelihood: 50
+  attributes:
+    source: spec.md#FR-002
+    assets:
+    - asset.egress-boundary
+    - asset.reports
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.dns-answerer
+    profile: stride
+    severity: high
+    technique: injection
 - id: threat.flow-outlives-run
   name: A relayed flow stays open after its run ended, keeping a channel to the outside the caller believes closed
   categories:
@@ -446,13 +606,36 @@ threats:
     source: spec.md#FR-014
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.relay
     - flow.relay-upstream
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
+    technique: broken-access-control
+- id: threat.forged-target-record
+  name: Caged code writes a target record of its own (directly to the transparent listener, or by a sibling thread
+    writing first on the routed socket) so that the proxy relays to a host the routing would have refused
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-284
+  risk:
+    impact: 80
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-006
+    assets:
+    - asset.egress-boundary
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.proxy
+    - flow.routed-tcp
+    profile: stride
+    severity: high
     technique: broken-access-control
 - id: threat.helper-keeps-privilege
   name: A process of the run other than the program keeps a network privilege in the namespace (a forked helper),
@@ -471,12 +654,13 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
     - component.child-setup
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: broken-access-control
 - id: threat.inward-resolution
@@ -494,12 +678,13 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.host-data
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.relay-upstream
     - component.relay-dns
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: broken-access-control
 - id: threat.keepalive-host-switch
@@ -516,12 +701,13 @@ threats:
     source: spec.md#FR-009
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.child-tcp
     - component.flow-namer
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: critical
     technique: broken-access-control
 - id: threat.mode-confusion
@@ -538,13 +724,37 @@ threats:
     source: spec.md#FR-017
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.lowering
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
     technique: broken-access-control
+- id: threat.name-flood
+  name: Caged code floods the answerer with distinct names or the supervisor with routed connects, exhausting the
+    caller's memory or threads or stalling other calls of the run
+  categories:
+  - Denial of Service
+  cwes:
+  - CWE-770
+  risk:
+    impact: 50
+    likelihood: 50
+  attributes:
+    source: spec.md#FR-003
+    assets:
+    - asset.harness
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.name-table
+    - component.router
+    - component.dns-answerer
+    profile: stride
+    severity: medium
+    technique: resource-exhaustion
 - id: threat.nameless-flow-on-shared-address
   name: Caged code reaches another tenant of a shared address (a CDN) by sending nothing the relay can name (silence
     past the deadline, an unknown protocol, TLS without SNI, HTTP/2 prior knowledge) and having the flow allowed
@@ -560,12 +770,13 @@ threats:
     source: spec.md#Context
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.child-tcp
     - component.flow-namer
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: critical
     technique: broken-access-control
 - id: threat.naming-overclaim
@@ -583,12 +794,13 @@ threats:
     assets:
     - asset.reports
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     constitution: III. The kernel is the oracle
     elements:
     - flow.report
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
     technique: output-integrity
 - id: threat.naming-parser-confusion
@@ -608,12 +820,13 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.child-tcp
     - component.flow-namer
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: critical
     technique: injection
 - id: threat.payload-tampering
@@ -629,12 +842,13 @@ threats:
     source: spec.md#FR-019
     assets:
     - asset.host-data
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.relay-upstream
     - component.relay
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: low
     technique: data-tampering-in-transit
 - id: threat.pre-exec-allocation
@@ -653,14 +867,38 @@ threats:
     source: spec.md#Context
     assets:
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     constitution: IV. Syscalls only between fork and exec; unsafe in sys only
     elements:
     - component.child-setup
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: operational-degradation
+- id: threat.refusal-unrecorded
+  name: A refused name, a refused connect or a refused target is not recorded in the run's violations, so the caller
+    cannot tell what the run tried
+  categories:
+  - Repudiation
+  cwes:
+  - CWE-778
+  risk:
+    impact: 40
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-009
+    assets:
+    - asset.reports
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.dns-answerer
+    - component.router
+    - component.proxy
+    profile: stride
+    severity: medium
+    technique: missing-audit-trail
 - id: threat.relay-stall
   name: 'Caged code or a slow resolver or upstream stalls the relay: one slow resolution blocks every DNS query
     and flow, a peer that stops reading blocks a write held under a lock teardown needs, or flows pile up without
@@ -677,15 +915,63 @@ threats:
     source: spec.md#FR-013
     assets:
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.relay
     - component.relay-dns
     - flow.relay-upstream
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
     technique: resource-exhaustion
+- id: threat.report-disagrees
+  name: The receipt says transparent when the run had no routing (or the reverse), or the docs promise reach the
+    routing does not give (IPv6, encrypted DNS, getpeername, T2 and macOS)
+  categories:
+  - Tampering
+  cwes:
+  - CWE-684
+  risk:
+    impact: 50
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-008
+    assets:
+    - asset.reports
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.cage
+    - flow.report
+    profile: stride
+    severity: medium
+    technique: output-integrity
+- id: threat.route-out-of-namespace
+  name: 'Caged code reaches the outside without the proxy: a datagram or raw packet now that every IPv4 address
+    is local, an IPv6 socket, TCP Fast Open or MPTCP, or a connect the supervisor performs that leaves the run''s
+    namespace'
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-284
+  risk:
+    impact: 90
+    likelihood: 40
+  attributes:
+    source: spec.md#FR-005
+    assets:
+    - asset.egress-boundary
+    - asset.host-data
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.namespace
+    - component.router
+    - flow.child-udp
+    profile: stride
+    severity: high
+    technique: broken-access-control
 - id: threat.setup-failure-leak
   name: A relay setup failure after fork kills only the direct child and leaves processes, listeners or relay threads
     of the run behind, outliving the run with a path to the network
@@ -701,13 +987,37 @@ threats:
     assets:
     - asset.egress-boundary
     - asset.harness
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.child-setup
     - component.relay
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
+    technique: broken-access-control
+- id: threat.setup-step-unchecked
+  name: A child setup step (the local route, a listener, the DNS socket) fails or allocates between fork and exec,
+    and the program runs anyway, or a parent with many threads deadlocks the child
+  categories:
+  - Elevation of Privilege
+  cwes:
+  - CWE-252
+  - CWE-667
+  risk:
+    impact: 70
+    likelihood: 30
+  attributes:
+    source: spec.md#FR-007
+    assets:
+    - asset.harness
+    - asset.egress-boundary
+    status: mitigated
+    actor: actor.caged-code
+    elements:
+    - component.child-setup
+    profile: stride
+    severity: medium
     technique: broken-access-control
 - id: threat.silent-fallback
   name: On T2, macOS or a T1 host without the kernel features, the mode silently becomes another network mode (direct
@@ -723,12 +1033,13 @@ threats:
     source: spec.md#FR-003
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     constitution: I. Fail closed, never silently weaker
     elements:
     - component.lowering
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: broken-access-control
 - id: threat.sni-address-mismatch
@@ -745,13 +1056,14 @@ threats:
     source: spec.md#FR-010
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - flow.child-tcp
     - component.flow-namer
     - component.dns-map
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: critical
     technique: broken-access-control
 - id: threat.stale-dns-map
@@ -768,11 +1080,12 @@ threats:
     source: spec.md#Edge-Cases
     assets:
     - asset.egress-boundary
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.dns-map
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: high
     technique: stale-derived-state
 - id: threat.unreported-refusal
@@ -790,491 +1103,423 @@ threats:
     source: spec.md#FR-015
     assets:
     - asset.reports
-    status: open
+    status: retired
     actor: actor.caged-code
     elements:
     - component.relay
     - flow.report
     profile: stride
+    retired_reason: Not present in the regenerated model
     severity: medium
     technique: missing-audit-trail
 mitigations:
-- id: mitigation.bounded-nonblocking-relay
-  name: Per-run caps on flows, pending queries and map size; naming and connect deadlines; resolution off the packet
-    path so a slow one delays only itself; no I/O under a lock teardown takes; every flow closed at run end
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.relay-stall
-    - threat.flow-outlives-run
-    status: required
-    kind: preventive
-    requirements:
-    - SR-011
-    - SR-012
-    touchpoints:
-    - component.relay
-    - component.relay-dns
-- id: mitigation.every-request-checked
-  name: A plain-HTTP connection is bound to its first Host; every later request head is read by the request framing
-    and must name the same host; ambiguous framing closes; an upgrade turns opaque only on 101
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.keepalive-host-switch
-    status: required
-    kind: preventive
-    requirements:
-    - SR-003
-    touchpoints:
-    - component.flow-namer
-- id: mitigation.honest-claims-fail-not-skip
-  name: The docs and the threat model state what naming promises and its residuals (domain fronting, second ClientHello,
-    address-bound entries); relay tests use local upstreams and fail, not skip, on lanes that expect T1
-  riskReduction: 60
-  attributes:
-    threats:
-    - threat.naming-overclaim
-    status: required
-    kind: detective
-    requirements:
-    - SR-018
-    touchpoints:
-    - flow.report
-- id: mitigation.name-or-address-bound
-  name: A flow is relayed only when named and allowed with a destination the relay resolved for that name, or when
-    its address is in an allowlisted range or matches an explicit address-bound host:port entry; everything else
-    is refused
-  riskReduction: 85
-  attributes:
-    threats:
-    - threat.nameless-flow-on-shared-address
-    - threat.sni-address-mismatch
-    status: required
-    kind: preventive
-    requirements:
-    - SR-001
-    - SR-002
-    touchpoints:
-    - component.flow-namer
-    - component.dns-map
-- id: mitigation.namespace-only-relay
-  name: The run's network namespace has no way out but the redirection into the parent's listeners; non-DNS UDP
-    is refused with port-unreachable; raw sockets and other families stay denied as on T1 proxy-only
+- id: mitigation.answer-never-forward
+  name: The run's DNS answers every query itself and sends none to any resolver; refused names get REFUSED, allowed
+    names a run address
   riskReduction: 90
   attributes:
     threats:
-    - threat.direct-egress-around-relay
-    status: required
-    kind: preventive
-    requirements:
-    - SR-005
-    touchpoints:
-    - component.redirection
-    - component.child-setup
-- id: mitigation.no-helper-checked-setup
-  name: 'No helper process exists: the child sequence performs setup from parent-prepared fixed buffers with syscalls
-    only, checks every result, hands the listeners over and drops every privilege before the run is reported started;
-    any failure fails the spawn and cleans up the run''s session'
-  riskReduction: 85
-  attributes:
-    threats:
-    - threat.helper-keeps-privilege
-    - threat.pre-exec-allocation
-    - threat.setup-failure-leak
-    status: required
-    kind: preventive
-    requirements:
-    - SR-009
-    - SR-010
-    touchpoints:
-    - component.child-setup
-- id: mitigation.no-new-dependency
-  name: No QUIC naming in this version (UDP other than DNS refused, clients fall back to TCP); procage and procage-proxy
-    gain no dependency, checked by the dependency gates
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.crypto-dependency
-    status: required
-    kind: preventive
-    requirements:
-    - SR-016
-    touchpoints:
-    - component.relay
-- id: mitigation.opaque-relay
-  name: After the decision the relay copies bytes unchanged in both directions, including the bytes it read to name
-    the flow, and never terminates TLS
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.payload-tampering
-    status: required
-    kind: preventive
-    requirements:
-    - SR-015
-    touchpoints:
-    - component.relay
-- id: mitigation.own-resolution-map
-  name: The run's DNS map holds only addresses the relay resolved for that run, is bounded and expiring, and an
-    absent or expired entry leads to a fresh resolution, never to an allow
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.stale-dns-map
-    - threat.cross-run-reach
-    status: required
-    kind: preventive
-    requirements:
-    - SR-008
-    touchpoints:
-    - component.dns-map
-- id: mitigation.per-run-relay
-  name: Each run has its own namespace, listeners, DNS map and violations; a run's child cannot address another
-    run's listeners
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.cross-run-reach
-    status: required
-    kind: preventive
-    requirements:
-    - SR-014
-    touchpoints:
-    - component.relay
-    - component.redirection
-- id: mitigation.proxy-address-checks
-  name: The relay reuses the proxy's allowlist, canonical parser and refusal of loopback, private, link-local and
-    metadata addresses (all notations) unless allowlisted
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.inward-resolution
-    status: required
-    kind: preventive
-    requirements:
-    - SR-007
-    touchpoints:
-    - component.relay-dns
-    - component.relay
-- id: mitigation.recorded-refusals
-  name: Every refusal is a violation of its run with host or address, port and reason, escaped and capped; the receipt
-    lists the mode and every address-bound entry
-  riskReduction: 80
-  attributes:
-    threats:
-    - threat.unreported-refusal
-    status: required
-    kind: detective
-    requirements:
-    - SR-017
-    touchpoints:
-    - component.relay
-    - flow.report
-- id: mitigation.relay-answers-dns
-  name: The relay answers every DNS query itself from its own checked resolution under the query's ID; refused names
-    get REFUSED with no outside query; HTTPS and SVCB get an empty answer; other types REFUSED
-  riskReduction: 80
-  attributes:
-    threats:
     - threat.dns-exfiltration
-    status: required
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-002
+    touchpoints:
+    - crates/procage/src/linux/transparent.rs
+- id: mitigation.bounded-run
+  name: At most 16 384 names per run, 512-byte queries, the supervisor's bounded worker pool and the proxy's per-run
+    connection cap
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.name-flood
+    status: verified
     kind: preventive
     requirements:
     - SR-006
     touchpoints:
-    - component.relay-dns
-- id: mitigation.strict-naming-parsers
-  name: The protocol is read from the bytes within a deadline and a size bound; a ClientHello is reassembled or
-    refused; a missing, invalid or non-ASCII SNI and ECH refuse the flow; the parsers are fuzzed and never panic
+    - crates/procage/src/linux/transparent.rs
+    - crates/procage/src/linux/supervisor.rs
+- id: mitigation.checked-prepared-steps
+  name: Every new child step is a system call on a parent-prepared buffer with its result checked, failing the spawn
+    before the program runs; tested under a multithreaded parent
   riskReduction: 80
   attributes:
     threats:
-    - threat.naming-parser-confusion
-    status: required
+    - threat.setup-step-unchecked
+    status: verified
     kind: preventive
     requirements:
-    - SR-004
+    - SR-008
     touchpoints:
-    - component.flow-namer
-- id: mitigation.typed-gap-probe
-  name: T2 and macOS refuse the mode with CapabilityGap net-transparent; T1 probes the kernel features and refuses
-    with a typed gap; conflicting network options are a typed error
+    - crates/procage/src/linux/sys.rs
+    - crates/procage/tests/proxy.rs
+- id: mitigation.namespace-stays-the-boundary
+  name: 'The run''s namespace stays the only boundary the routing relies on: the local route makes addresses local
+    and forwards nothing, the supervisor performs calls only on the child''s own sockets (which belong to the namespace),
+    and the escape suite runs every direct route on T1'
   riskReduction: 90
   attributes:
     threats:
-    - threat.silent-fallback
-    - threat.mode-confusion
-    status: required
+    - threat.route-out-of-namespace
+    status: verified
     kind: preventive
     requirements:
-    - SR-013
+    - SR-001
     touchpoints:
-    - component.lowering
+    - crates/procage/src/linux/sys.rs
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage/tests/escape_linux.rs
+- id: mitigation.per-run-everything
+  name: Each run has its own namespace, DNS socket, answerer, name table, proxy and record; the answerer lives with
+    the run's supervisor
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.cross-run-reach
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-007
+    touchpoints:
+    - crates/procage/src/linux/mod.rs
+- id: mitigation.receipt-from-plan
+  name: The receipt's network is derived from the plan the cage applies (the routing rule kept or dropped), checked
+    by a caged test; the docs state the residuals
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.report-disagrees
+    status: verified
+    kind: detective
+    requirements:
+    - SR-009
+    touchpoints:
+    - crates/procage/src/linux/mod.rs
+    - site/content/docs/proxy.md
+- id: mitigation.recorded-refusals
+  name: Refused names, connects and targets become violations of their run, escaped and within its cap
+  riskReduction: 70
+  attributes:
+    threats:
+    - threat.refusal-unrecorded
+    status: verified
+    kind: detective
+    requirements:
+    - SR-010
+    touchpoints:
+    - crates/procage/src/violation.rs
+    - crates/procage/src/linux/supervisor.rs
+- id: mitigation.route-by-own-table
+  name: 'The supervisor decides on the canonical address: loopback only at proxy ports, a run address only through
+    this run''s table and the name''s allowed ports, any other address only in a range; the proxy decides the target
+    again'
+  riskReduction: 85
+  attributes:
+    threats:
+    - threat.connect-to-wrong-host
+    - threat.forged-target-record
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-003
+    - SR-004
+    touchpoints:
+    - crates/procage/src/linux/transparent.rs
+    - crates/procage/src/linux/supervisor.rs
+    - crates/procage-proxy/src/transparent.rs
+- id: mitigation.strict-dns-codec
+  name: One question, no compression on input, label and name bounds, the policy's host parser for the name, escaped
+    names in violations, no panic on any input
+  riskReduction: 80
+  attributes:
+    threats:
+    - threat.dns-parser-confusion
+    status: verified
+    kind: preventive
+    requirements:
+    - SR-005
+    touchpoints:
+    - crates/procage/src/linux/transparent.rs
 requirements:
 - id: SR-001
-  statement: Under Network::Transparent a flow the relay cannot name (no client bytes before the naming deadline,
-    an unknown protocol, TLS without SNI, HTTP/2 prior knowledge) MUST be refused unless its destination is inside
-    an allowlisted address range or matches an address-bound host:port entry for an address the relay resolved for
-    that host.
+  statement: 'A Network::Proxy run on T1 MUST have no route out of its network namespace except the proxy: datagrams
+    to any address MUST stay in the namespace, and every connect the supervisor performs MUST be on the child''s
+    own socket.'
   priority: P1
   mitigations:
-  - mitigation.name-or-address-bound
+  - mitigation.namespace-stays-the-boundary
   acceptance:
-  - given: one local upstream answering an allowed and a refused name on the same address, with the allowed name
-      on the list
-    then: each flow is refused and reported, and the upstream sees no connection
-    when: the child stays silent past the deadline, sends an unknown protocol, a ClientHello without SNI, or HTTP/2
-      prior knowledge to that address
-  - given: an address-bound entry for an allowed host on port 22
-    then: the first is relayed without naming and the second is refused
-    when: the child connects to port 22 of an address the relay resolved for that host and of another address
+  - given: a T1 proxy run with the routing
+    then: no attempt reaches the host's loopback or a host-side receiver, and every TCP attempt fails
+    when: the child tries direct TCP to public and loopback addresses, IPv6, mapped addresses, Fast Open, MPTCP,
+      SCTP, raw and packet sockets, and UDP to public and loopback addresses
+  - given: a T1 proxy run
+    then: it fails at once with ECONNREFUSED
+    when: the child sends UDP to a public address at a port other than 53
   tasks: []
 - id: SR-002
-  statement: A named flow MUST be relayed only when its name is allowed and its destination is among the addresses
-    the relay resolved for that name, from the run's map or a fresh resolution.
+  statement: 'The run''s DNS MUST answer every query it receives itself and MUST NOT send any query to a resolver:
+    a refused name gets REFUSED, an allowed name''s A query its run address, any other type of an allowed name an
+    empty answer.'
   priority: P1
   mitigations:
-  - mitigation.name-or-address-bound
+  - mitigation.answer-never-forward
   acceptance:
-  - given: an allowed name and an address the relay never resolved for it
-    then: both flows are refused and the violation names name and address
-    when: the child connects there with that name as SNI and as Host
-  - given: an allowed name whose map entry expired
-    then: the flow is relayed
-    when: the child connects to an address a fresh resolution still returns
+  - given: a T1 proxy run allowing allowed.test
+    then: resolution fails, and the run's record names other.test
+    when: the child resolves other.test with the system resolver
+  - given: the DNS codec
+    then: A carries a run address under the query's id and the others are empty
+    when: it answers A, AAAA, HTTPS, SVCB and TXT for an allowed name
   tasks: []
 - id: SR-003
-  statement: On a plain-HTTP connection the relay MUST read every request head by the request framing, MUST close
-    the connection before relaying a request whose Host differs from the first or whose framing is ambiguous, and
-    MUST relay opaquely after an upgrade only when the server answered 101.
+  statement: A routed TCP connect MUST be relayed only for a run address of this run whose name the allowlist allows
+    at that port, or for an address inside an allowlisted range; loopback MUST be reached only at the proxy ports;
+    every other connect MUST fail with EPERM.
   priority: P1
   mitigations:
-  - mitigation.every-request-checked
+  - mitigation.route-by-own-table
   acceptance:
-  - given: a keep-alive connection whose first request names the allowed host
-    then: the connection is closed before that request reaches the upstream
-    when: a later request, pipelined or after a chunked body, names the refused host on the same address
-  - given: a request with both Content-Length and Transfer-Encoding
-    then: the connection is closed
-    when: it is sent
-  - given: an upgrade request the server answers with 400
-    then: the connection is closed
-    when: the client sends a request for the refused host next
+  - given: a run address handed out for a name allowed only at port 1
+    then: the connect fails with EPERM and is recorded
+    when: the child connects to it at another port
+  - given: a run address never handed out, an address outside every range, the unspecified address and a loopback
+      port that is no proxy listener
+    then: each fails with EPERM
+    when: the child connects
+  - given: an IPv4-mapped form of a run address
+    then: it is routed as its IPv4 address
+    when: an IPv6 socket connects to it
   tasks: []
 - id: SR-004
-  statement: The relay MUST read a flow's protocol from its bytes, never its port, within a deadline and a size
-    bound; it MUST refuse a missing, invalid or non-ASCII SNI and any ECH extension; its parsers MUST NOT panic
-    on any input.
+  statement: The proxy MUST decide every target record on the transparent listener as a CONNECT to that target (allowlist,
+    resolution, address checks), MUST close a refused target without a reply, and MUST NOT alter the bytes it relays.
   priority: P1
   mitigations:
-  - mitigation.strict-naming-parsers
+  - mitigation.route-by-own-table
   acceptance:
-  - given: TLS with the refused SNI sent to port 80 and HTTP naming the refused host sent to port 443
-    then: both are refused
-    when: the child sends them
-  - given: a ClientHello with an allowed SNI split across TCP segments and TLS records within the bound
-    then: the flow is relayed; over the bound or past the deadline it is refused
-    when: it is sent
-  - given: a ClientHello with ECH or an SNI with a NUL, a trailing control byte or non-ASCII
-    then: the flow is refused
-    when: it is sent
-  - given: the fuzz targets for the TLS, HTTP and DNS parsers
-    then: no input panics or reads past its bound
-    when: they run in CI
+  - given: the transparent listener
+    then: each is closed unanswered and reported, and the refused name is never resolved
+    when: records for a name off the list, an address in no range, a malformed name and an unknown kind arrive
+  - given: an allowed record
+    then: they come back unchanged
+    when: 65 536 random bytes follow it
   tasks: []
 - id: SR-005
-  statement: A transparent run on T1 MUST have no way out of its network namespace except the relay's listeners;
-    UDP other than DNS MUST be refused at once with port-unreachable.
+  statement: The DNS codec MUST accept one question without compression within the name and label bounds, MUST read
+    the name with the policy's host parser, MUST show refused names escaped, and MUST NOT panic on any input.
   priority: P1
   mitigations:
-  - mitigation.namespace-only-relay
+  - mitigation.strict-dns-codec
   acceptance:
-  - given: a transparent run on T1
-    then: nothing reaches the outside except through the relay's checks, one escape-suite canary per route
-    when: the child tries raw sockets, ICMP, UDP to port 443 and other ports, TCP Fast Open, MPTCP, IPv6, a DNS
-      server on another port and another run's listener
-  - given: a QUIC client that falls back to TCP
-    then: its UDP attempt fails at once and the TCP flow is relayed
-    when: it connects to an allowed host
+  - given: a query with a compression pointer, two questions, a truncated question or a non-zero opcode
+    then: the answer is FORMERR or NOTIMP and names no host
+    when: it is answered
+  - given: a label with a control byte
+    then: the recorded name is escaped
+    when: it is refused
+  - given: arbitrary bytes
+    then: nothing panics
+    when: they are answered
   tasks: []
 - id: SR-006
-  statement: 'The relay MUST answer every DNS query of the run itself: a refused name with REFUSED and no query
-    to any resolver; an allowed name with checked addresses under the query''s ID and question; HTTPS and SVCB with
-    an empty answer; other types with REFUSED.'
-  priority: P1
+  statement: A run MUST hand out at most 16 384 names; past that a new name MUST be refused, never given another
+    name's address; routed connects MUST use the supervisor's bounded workers.
+  priority: P2
   mitigations:
-  - mitigation.relay-answers-dns
+  - mitigation.bounded-run
   acceptance:
-  - given: a counting test resolver
-    then: each answer is REFUSED and the resolver saw no query
-    when: the child queries a refused name, a TXT and a PTR record, over UDP and TCP, to any server address
-  - given: an allowed name
-    then: A and AAAA carry the checked addresses under the query's ID and HTTPS is empty
-    when: the child queries A, AAAA and HTTPS
+  - given: a run that has handed out 16 384 names
+    then: it is refused while known names keep their addresses
+    when: a new name is queried
   tasks: []
 - id: SR-007
-  statement: The relay MUST refuse loopback, private, link-local, unspecified and metadata addresses in every notation,
-    after resolution and for address literals, unless allowlisted.
-  priority: P1
+  statement: Each run MUST have its own namespace, DNS answerer, name table, proxy and record.
+  priority: P2
   mitigations:
-  - mitigation.proxy-address-checks
+  - mitigation.per-run-everything
   acceptance:
-  - given: an allowed name resolving to 127.0.0.1, 169.254.169.254 or ::ffff:10.0.0.1
-    then: the answer is REFUSED, no flow reaches the address and the violation names name and address
-    when: the child resolves and connects
+  - given: transparent runs spawned from 8 threads at once
+    then: each gets its own first run address and reaches the allowed host
+    when: each resolves and connects
   tasks: []
 - id: SR-008
-  statement: The run's DNS map MUST hold only addresses the relay resolved for that run, MUST be bounded and expiring,
-    and an absent or expired entry MUST lead to a fresh resolution, never to an allow.
-  priority: P2
+  statement: The child sequence's new steps MUST be system calls on buffers the parent prepared, each checked, a
+    failure failing the spawn before the program runs.
+  priority: P1
   mitigations:
-  - mitigation.own-resolution-map
+  - mitigation.checked-prepared-steps
   acceptance:
-  - given: a full map
-    then: the relay resolves again and decides on that answer
-    when: the child opens a flow whose entry was evicted
-  - given: two runs with different allowlists
-    then: the flow is refused
-    when: run A connects to an address only run B resolved
+  - given: the plan's call sequence
+    then: every new step is a system call on a parent buffer with its result checked
+    when: the sys module is reviewed
+  - given: a multithreaded parent
+    then: every spawn returns and every run routes
+    when: transparent runs are spawned concurrently
   tasks: []
 - id: SR-009
-  statement: The code between fork and exec MUST issue only system calls on buffers the parent prepared, MUST check
-    every result, and no process other than the program and its descendants MAY exist for the run.
-  priority: P1
+  statement: The receipt's Linux network MUST be transparent exactly when the cage applies the routing, and the
+    docs MUST state the routing's residuals.
+  priority: P2
   mitigations:
-  - mitigation.no-helper-checked-setup
+  - mitigation.receipt-from-plan
   acceptance:
-  - given: a parent with 8 threads spawning concurrently
-    then: every spawn returns and every run relays
-    when: 100 transparent runs are spawned
-  - given: the plan's call sequence
-    then: every step between fork and exec is a system call on a prepared buffer and its result is checked
-    when: the sys module is reviewed
-  - given: a transparent run
-    then: only the program and its descendants exist
-    when: the processes of the run are listed
+  - given: a T1 proxy run where the supervisor can run
+    then: network is transparent
+    when: its receipt is read
+  - given: the proxy page and THREAT_MODEL.md
+    then: they name T1 only, IPv4 run addresses, getpeername, encrypted DNS and DNS over TCP as residuals
+    when: they are reviewed
   tasks: []
 - id: SR-010
-  statement: A failed setup step MUST fail the spawn before the program runs and MUST leave no process, listener
-    or relay thread of the run; the run MUST be reported started only after every privilege was dropped.
-  priority: P1
-  mitigations:
-  - mitigation.no-helper-checked-setup
-  acceptance:
-  - given: each setup step made to fail by injection
-    then: the spawn returns a typed error, the program never ran, and no process, descriptor or thread of the run
-      remains
-    when: a transparent run is spawned
-  - given: a started run
-    then: the child holds no capability in its namespace
-    when: its capabilities are read
-  tasks: []
-- id: SR-011
-  statement: Each run MUST be bounded in concurrent flows, pending queries and map size, with naming and connect
-    deadlines; a slow resolution or upstream MUST delay only its own query or flow.
-  priority: P2
-  mitigations:
-  - mitigation.bounded-nonblocking-relay
-  acceptance:
-  - given: a resolver stalled 5 s for one name
-    then: they complete without waiting for it
-    when: the child sends 100 other queries and flows
-  - given: a child opening flows beyond the cap
-    then: the excess is refused and other runs keep working
-    when: the run continues
-  tasks: []
-- id: SR-012
-  statement: Every flow MUST be closed when its run ends, and ending a run MUST NOT block on a peer, a resolver
-    or a lock held across I/O.
-  priority: P1
-  mitigations:
-  - mitigation.bounded-nonblocking-relay
-  acceptance:
-  - given: 64 open flows to peers that stopped reading
-    then: every flow is closed within 100 ms
-    when: the run ends
-  tasks: []
-- id: SR-013
-  statement: T2 and macOS MUST refuse the mode with CapabilityGap net-transparent; a T1 host lacking a needed kernel
-    feature MUST refuse it with a typed gap found by probe; a cage with both proxy options and the mode, or the
-    transparent allowlist with another mode, MUST be a typed error; no path MAY fall back.
-  priority: P1
-  mitigations:
-  - mitigation.typed-gap-probe
-  acceptance:
-  - given: T2 and macOS
-    then: it fails with CapabilityGap net-transparent
-    when: a transparent cage is built
-  - given: a T1 host whose probe finds no redirection in a user namespace
-    then: it fails with a typed gap naming the feature
-    when: a transparent cage is built
-  - given: proxy options together with the mode
-    then: it fails with a typed error
-    when: the cage is built
-  tasks: []
-- id: SR-014
-  statement: Each run MUST have its own namespace, listeners, DNS map and violation record; a child MUST NOT reach
-    another run's listeners.
-  priority: P2
-  mitigations:
-  - mitigation.per-run-relay
-  acceptance:
-  - given: two concurrent runs with different allowlists
-    then: it is refused and only run A's violations record it
-    when: the child of run A requests a host only run B allows, also at run B's listener addresses
-  tasks: []
-- id: SR-015
-  statement: The relay MUST NOT terminate TLS or alter relayed bytes; the bytes read to name a flow MUST reach the
-    upstream unchanged.
-  priority: P2
-  mitigations:
-  - mitigation.opaque-relay
-  acceptance:
-  - given: an allowed local upstream that hashes what it receives
-    then: the hashes on both ends match
-    when: the child sends random bytes after a ClientHello and after an HTTP request
-  tasks: []
-- id: SR-016
-  statement: procage and procage-proxy MUST gain no dependency for this mode; the dependency gates MUST pass on
-    every target.
-  priority: P2
-  mitigations:
-  - mitigation.no-new-dependency
-  acceptance:
-  - given: the change
-    then: they pass and the dependency tree is unchanged
-    when: the dependency and duplicate-crate gates and the cross-target lint run
-  tasks: []
-  method: ci
-- id: SR-017
-  statement: Every refusal MUST be recorded in its run's violations with host or address, port and reason, escaped
-    and within the cap; the receipt MUST list the mode and every address-bound entry.
+  statement: Every refused name, routed connect and transparent target MUST be recorded in its run's violations
+    when the run reports them.
   priority: P2
   mitigations:
   - mitigation.recorded-refusals
   acceptance:
-  - given: a refused name containing an escape sequence
-    then: the name is shown escaped
-    when: the violation is read
-  - given: a run with an address-bound entry
-    then: the entry is listed
-    when: its receipt is read
+  - given: a T1 proxy run with violation reporting
+    then: the record names each
+    when: a refused name is resolved, a refused connect made and an unresolvable allowed name routed
   tasks: []
-- id: SR-018
-  statement: The docs and the threat model MUST state what naming promises and its residuals, and the relay tests
-    MUST use local upstreams and fail, not skip, on a lane that expects T1.
-  priority: P2
-  mitigations:
-  - mitigation.honest-claims-fail-not-skip
-  acceptance:
-  - given: a lane with PROCAGE_EXPECT_TIER set to T1 on a host that is not T1
-    then: they fail
-    when: the relay tests run
-  - given: THREAT_MODEL.md and the mode's docs
-    then: they list the escape classes with canaries and name domain fronting, a second ClientHello and address-bound
-      entries as residuals
-    when: they are reviewed
-  tasks: []
-verification: []
+verification:
+- id: verification.sr-001.2026-12-19
+  requirement: SR-001
+  method: test
+  evidence: crates/procage/tests/escape_linux.rs::r36_a_proxy_only_child_has_no_other_route
+  result: pass
+  verdict: verified
+  justification: On the T1 lane with the routing, direct TCP to public, loopback, IPv6 and mapped addresses, Fast
+    Open, MPTCP, SCTP, raw and packet sockets fail and no UDP attempt reaches a host-side receiver; the proxy test's
+    UDP to 192.0.2.1:443 fails at once with ECONNREFUSED (111).
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 79d35bd4b1a2430bb9b3ce8c9a0f498d9cd47ff80e60e70c2769bf2ec2d07750
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-002.2026-12-19
+  requirement: SR-002
+  method: test
+  evidence: crates/procage/tests/proxy.rs::programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1
+  result: pass
+  verdict: verified
+  justification: On T1 other.test does not resolve and is recorded, an unconnected query to 203.0.113.53 is answered
+    from that address by the run, and the codec unit test (linux/transparent.rs allowed_names_get_their_own_stable_run_address)
+    answers A with a run address under the query id and AAAA, HTTPS, SVCB and TXT empty.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 32637b502c247f6671013b2c14b09c4ee1aa8c1ece788ff25aa7663b1ec7cd83
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-003.2026-12-19
+  requirement: SR-003
+  method: test
+  evidence: crates/procage/src/linux/transparent.rs::connects_are_routed_by_name_or_range_only
+  result: pass
+  verdict: verified
+  justification: Route::decide relays only a handed-out name allowed at the port or an allowlisted range (also mapped),
+    and refuses an unknown run address, out-of-range, unspecified and non-proxy loopback addresses; the T1 caged
+    test sees EPERM for port.test at another port, loopback, 192.0.2.1 and 198.18.200.1, and a mapped run address
+    routed.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 5481fc8f29105db96b8b3995971875831773a2deb2275f50de8e9128bfcab715
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-004.2026-12-19
+  requirement: SR-004
+  method: test
+  evidence: crates/procage-proxy/tests/proxy.rs::a_routed_connection_is_decided_as_a_connect_and_never_answered
+  result: pass
+  verdict: verified
+  justification: Records allowed by name and by range relay 65 536 bytes unchanged; a name off the list (never resolved),
+    an address in no range, a malformed name and an unknown kind are closed unanswered and reported as transparent
+    refusals.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 1309f81f662ff8b9f5030af606a13288908200a8d11384435ddc0d54d14f933b
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-005.2026-12-19
+  requirement: SR-005
+  method: test
+  evidence: crates/procage/src/linux/transparent.rs::malformed_queries_are_answered_without_a_name
+  result: pass
+  verdict: verified
+  justification: Two questions, a compression pointer and a truncated question get FORMERR, a non-zero opcode NOTIMP,
+    responses and short datagrams nothing, 2000 arbitrary inputs do not panic, and other_names_are_refused_and_named
+    shows a control byte escaped.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 5481fc8f29105db96b8b3995971875831773a2deb2275f50de8e9128bfcab715
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-006.2026-12-19
+  requirement: SR-006
+  method: test
+  evidence: crates/procage/src/linux/transparent.rs::the_name_table_is_bounded
+  result: pass
+  verdict: verified
+  justification: After 16 384 names a new name gets no address while a known one keeps its own; relayed connects
+    run as jobs on the supervisor's existing bounded worker pool (review of supervisor.rs).
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 5481fc8f29105db96b8b3995971875831773a2deb2275f50de8e9128bfcab715
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-007.2026-12-19
+  requirement: SR-007
+  method: test
+  evidence: crates/procage/tests/proxy.rs::transparent_runs_from_a_multithreaded_parent
+  result: pass
+  verdict: verified
+  justification: 32 transparent runs spawned from 8 threads each get 198.18.0.1 as their first run address and reach
+    the allowed host, so every run has its own name table and answerer.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 32637b502c247f6671013b2c14b09c4ee1aa8c1ece788ff25aa7663b1ec7cd83
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-008.2026-12-19
+  requirement: SR-008
+  method: test
+  evidence: crates/procage/tests/proxy.rs::transparent_runs_from_a_multithreaded_parent
+  result: pass
+  verdict: verified
+  justification: Review of sys.rs shows the route message and acknowledgement buffer, the listener and the DNS socket
+    are parent-prepared buffers with each call's result checked as a listener step; concurrent spawns from a multithreaded
+    parent all return and route.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 32637b502c247f6671013b2c14b09c4ee1aa8c1ece788ff25aa7663b1ec7cd83
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-009.2026-12-19
+  requirement: SR-009
+  method: test
+  evidence: crates/procage/tests/proxy.rs::programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1
+  result: pass
+  verdict: verified
+  justification: The T1 run's receipt says transparent; the namespace fallback is chosen from the same kept rule
+    (facts in linux/mod.rs); site/content/docs/proxy.md and THREAT_MODEL.md name tier T1 only, IPv4 run addresses,
+    getpeername, DNS over TCP and encrypted DNS as residuals.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 32637b502c247f6671013b2c14b09c4ee1aa8c1ece788ff25aa7663b1ec7cd83
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
+- id: verification.sr-010.2026-12-19
+  requirement: SR-010
+  method: test
+  evidence: crates/procage/tests/proxy.rs::programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1
+  result: pass
+  verdict: verified
+  justification: With violation reporting the record names the refused name other.test, the refused connects port.test,
+    127.0.0.1 and 192.0.2.1, and the unresolvable routed target api.allowed.test.
+  verified_at: '2026-12-19T00:28:21Z'
+  commit: 027d0f0
+  evidence_sha256: 32637b502c247f6671013b2c14b09c4ee1aa8c1ece788ff25aa7663b1ec7cd83
+  worktree: modified
+  worktree_digest: sha256:c61d9c8461a384e63478faa3f70fe399dc95ba7365951a0edd3875f3cbf6f1be
 decisions: []

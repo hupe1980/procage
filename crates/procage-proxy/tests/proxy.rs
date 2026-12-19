@@ -72,6 +72,10 @@ fn serve(proxy: &Proxy) -> Served {
     let listeners = vec![
         (Protocol::Http, TcpListener::bind("127.0.0.1:0").unwrap()),
         (Protocol::Socks5, TcpListener::bind("127.0.0.1:0").unwrap()),
+        (
+            Protocol::Transparent,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+        ),
     ];
     let run = proxy
         .serve(listeners, move |r| sink.lock().unwrap().push(r))
@@ -85,6 +89,9 @@ impl Served {
     }
     fn socks(&self) -> TcpStream {
         connect(self.run.addr(Protocol::Socks5).unwrap().port())
+    }
+    fn transparent(&self) -> TcpStream {
+        connect(self.run.addr(Protocol::Transparent).unwrap().port())
     }
     fn refusals(&self) -> Vec<Refusal> {
         // A refusal is recorded right after the answer is written.
@@ -363,4 +370,66 @@ fn a_proxy_and_its_run_are_unwind_and_thread_safe() {
     check::<Proxy>();
     check::<procage_proxy::Run>();
     check::<Allowlist>();
+}
+
+/// A target record in the SOCKS5 address form, as the supervisor writes it.
+fn record(kind: u8, address: &[u8], port: u16) -> Vec<u8> {
+    let mut r = vec![kind];
+    if kind == 3 {
+        r.push(u8::try_from(address.len()).unwrap());
+    }
+    r.extend_from_slice(address);
+    r.extend_from_slice(&port.to_be_bytes());
+    r
+}
+
+/// Whether the proxy closed `s` without sending anything.
+fn closed_silently(s: &mut TcpStream) -> bool {
+    let mut byte = [0u8; 1];
+    matches!(s.read(&mut byte), Ok(0) | Err(_))
+}
+
+#[test]
+fn a_routed_connection_is_decided_as_a_connect_and_never_answered() {
+    let port = echo();
+    let script = Script::default()
+        .with("allowed.test", &["127.0.0.1"])
+        .with("evil.test", &["127.0.0.1"]);
+    let served = serve(&allowed(&script));
+    // Allowed by name: the client's bytes follow the record, unchanged.
+    let mut s = served.transparent();
+    s.write_all(&record(3, b"Allowed.Test", port)).unwrap();
+    round_trip(&mut s);
+    // Allowed by range: the address itself.
+    let mut s = served.transparent();
+    s.write_all(&record(1, &[127, 0, 0, 1], port)).unwrap();
+    round_trip(&mut s);
+    assert_eq!(script.queries(), 1);
+    // Refused: a name off the list (never resolved), an address in no
+    // range, a malformed name, an unknown kind; each closed unanswered.
+    for bytes in [
+        record(3, b"evil.test", port),
+        record(1, &[10, 0, 0, 1], port),
+        record(3, b"allowed.test\0.evil.test", port),
+        vec![9, 1, 2, 3],
+    ] {
+        let mut s = served.transparent();
+        s.write_all(&bytes).unwrap();
+        assert!(closed_silently(&mut s), "{bytes:?}");
+    }
+    assert_eq!(script.queries(), 1, "a refused name is never resolved");
+    let refusals = served.refusals();
+    assert_eq!(refusals.len(), 4, "{refusals:?}");
+    assert!(refusals.iter().all(|r| r.protocol == Protocol::Transparent));
+    assert_eq!(
+        (refusals[0].host.as_str(), refusals[0].reason.clone()),
+        ("evil.test", Reason::NotAllowed)
+    );
+    assert_eq!(
+        (refusals[1].host.as_str(), refusals[1].reason.clone()),
+        ("10.0.0.1", Reason::NotAllowed)
+    );
+    assert!(matches!(refusals[2].reason, Reason::Malformed(_)));
+    assert!(matches!(refusals[3].reason, Reason::Malformed(_)));
+    assert_eq!(Protocol::Transparent.to_string(), "transparent");
 }
