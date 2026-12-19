@@ -318,7 +318,7 @@ linux tier="T2":
     @echo "==> gate: linux ({{tier}})"
     docker run --rm --user 65534:65534 \
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
-        -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=1 -e PROCAGE_EXPECT_NET_SUPERVISOR=0 \
+        -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=0 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'
 
