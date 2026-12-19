@@ -1,6 +1,6 @@
 {
   "name": "procage",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Sandbox child processes from Node.js: run commands in macOS Seatbelt or Linux Landlock, seccomp and namespaces, for AI agents, MCP servers and build tools",
   "license": "(MIT OR Apache-2.0)",
   "author": "hupe1980",
