@@ -59,14 +59,14 @@ backed by a caged test on a real kernel, never by the profile text alone.
 
 | Record | Change | State |
 |---|---|---|
-| [052-base-v4](052-base-v4/spec.md) | Base V4: quiet records for developer tools on macOS 27.2 and later | Specified |
-| [053-trust-handoff-v2](053-trust-handoff-v2/spec.md) | Redirected repository metadata, repository-shaped directories, hook managers (R-39, R-40) | Specified |
-| [054-spawn-path](054-spawn-path/spec.md) | A fast and bounded spawn path: bounded compile cache, proxied spawns without recompiles, pidfds | Specified |
+| [052-base-v4](052-base-v4/spec.md) | Base V4: quiet records for developer tools on macOS 27.2 and later | Implemented; the release gate waits for a CI run and a macOS 27.3 measurement |
+| [053-trust-handoff-v2](053-trust-handoff-v2/spec.md) | Redirected repository metadata, repository-shaped directories, hook managers (R-39, R-40) | Implemented |
+| [054-spawn-path](054-spawn-path/spec.md) | A fast and bounded spawn path: bounded compile cache, proxied spawns without recompiles, pidfds | Implemented; the proxied bound waits for an idle-host measurement |
 | [055-api-1](055-api-1/spec.md) | The API that 1.0 freezes: one-shot output, one spawn shape, the proxy stated once, errors with hints | Implemented |
-| [056-t2-egress](056-t2-egress/spec.md) | Allowlisted egress and loopback on Linux tier T2, through the seccomp supervisor | Specified |
-| [057-binding-parity](057-binding-parity/spec.md) | Python and Node.js: proxy, streams, suggest, explain, a new terminal | Specified |
-| [058-transparent-egress](058-transparent-egress/spec.md) | Allowlisted egress for programs that ignore proxy settings (Linux T1) | Specified |
-| [059-cli](059-cli/spec.md) | The `procage` command and a published JSON Schema | Specified |
+| [056-t2-egress](056-t2-egress/spec.md) | Allowlisted egress and loopback on Linux tier T2, through the seccomp supervisor | Implemented |
+| [057-binding-parity](057-binding-parity/spec.md) | Python and Node.js: proxy, streams, suggest, explain, a new terminal | Implemented; three CI requirements wait for a CI run |
+| [058-transparent-egress](058-transparent-egress/spec.md) | Allowlisted egress for programs that ignore proxy settings (Linux T1) | Implemented |
+| [059-cli](059-cli/spec.md) | The `procage` command and a published JSON Schema | Implemented; two requirements wait for CI and the first release |
 | [050-windows](050-windows/spec.md) | A native Windows backend on the per-container process security environment | Specified, planned and tasked; implementation waits for a consumer that cannot use WSL2 |
 
 ### Done
