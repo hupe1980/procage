@@ -95,7 +95,10 @@ shims). Every replacement is listed under Changed and Removed.
   its digest, plan, `explain` and receipts. The presets accept
   `grant-tmpdir` (on Linux the run's own temporary directory is the one
   place the `trust-handoff` names are not denied), so `agent_readonly`
-  builds on macOS and both Linux tiers without options.
+  builds on macOS and both Linux tiers (T2 from Landlock ABI 6) without
+  options.
+- `Signals::SelfAndChildren` on Linux tier T1 below Landlock ABI 6: the
+  program runs in a PID namespace of the run's own (was a gap).
 - `CageError::hint` and `SpawnError::hint`: what to do, with remedies
   that lift a protection marked; `{:#}` prints the message, one line per
   item, and the hint. Capability-gap hints name the exact option.

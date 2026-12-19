@@ -27,7 +27,8 @@ print!("{}", String::from_utf8_lossy(&out.stdout));
 
 The child reads the workspace and starts in it, writes nowhere and reaches
 no network; its output also holds what the sandbox denied and a receipt.
-It runs as it is on macOS and both Linux tiers. An error says what to do:
+It runs as it is on macOS and both Linux tiers (on T2 from Linux 6.12:
+older kernels cannot keep its signals within the run there). An error says what to do:
 print it with `{e:#}`. A writable workspace (`agent_workspace`) on Linux
 needs your consent to the spawn snapshot (the error names the option); see
 [fitting a policy](https://hupe1980.github.io/procage/docs/fitting/).

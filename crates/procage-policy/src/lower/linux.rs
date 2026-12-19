@@ -325,7 +325,7 @@ pub(super) fn lower(
         user: true,
         mount: true,
         net: true,
-        // No PID namespace: it would need a reaper and a fresh /proc.
+        // Only for `Signals::SelfAndChildren` below Landlock ABI 6 (below).
         pid: false,
         ipc: true,
         uts: true,
@@ -478,7 +478,12 @@ pub(super) fn lower(
                     Condition::SocketFamilyExcept(families),
                 ));
                 seccomp.push(supervise(Syscall::Connect));
-                landlock.handled_net = net_handled;
+                // UDP (ABI 10+): datagrams to port 53 only, so a resolver
+                // that sends unconnected (musl) reaches the run's DNS; its
+                // connected sockets are the supervisor's. Binding stays
+                // unhandled: a first send or an explicit `bind` to port 0
+                // binds, and the namespace holds no other endpoint.
+                landlock.handled_net = AccessNet(net_handled.0 & !AccessNet::BIND_UDP.0);
                 if net_handled.0 & AccessNet::CONNECT_TCP.0 != 0 {
                     for &port in &ports {
                         landlock.net_rules.push(NetRule {
@@ -486,6 +491,12 @@ pub(super) fn lower(
                             access: AccessNet::CONNECT_TCP,
                         });
                     }
+                }
+                if net_handled.0 & AccessNet::CONNECT_SEND_UDP.0 != 0 {
+                    landlock.net_rules.push(NetRule {
+                        port: Port::new(53).unwrap_or_else(|_| unreachable!("not 0")),
+                        access: AccessNet::CONNECT_SEND_UDP,
+                    });
                 }
             }
             LinuxNetwork::ProxyBridge { ports }
@@ -627,16 +638,23 @@ pub(super) fn lower(
         }
     }
     match policy.process.signals {
-        // Landlock's signal scope (ABI 6); there is no PID namespace.
+        // Landlock's signal scope (ABI 6). Below it, T1 runs the program in
+        // a PID namespace of the run's own, under an init of procage's: no
+        // process outside it can be named (`kill`, process groups,
+        // `pidfd_open`), and `pidfd_send_signal` refuses a process outside
+        // it. T2 has no namespace.
         Signals::SelfAndChildren => {
-            let outcome = if abi >= 6 {
+            let outcome = if abi >= 6 || t1 {
                 Outcome::Exact
             } else {
                 Outcome::Unsupported
             };
-            ledger.outcome(Construct::SignalsSelfAndChildren, outcome, None, "");
-            if abi >= 6 {
-                landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
+            if ledger.outcome(Construct::SignalsSelfAndChildren, outcome, None, "") {
+                if abi >= 6 {
+                    landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
+                } else if let Some(ns) = namespaces.as_mut() {
+                    ns.pid = true;
+                }
             }
         }
         // The kernel's own permission check decides.

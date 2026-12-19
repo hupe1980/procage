@@ -936,6 +936,20 @@ impl Cage {
                 "Cage::exec leaves no parent to supervise the network".into(),
             )]);
         }
+        // The calling process cannot enter a PID namespace: only its
+        // children would.
+        if self.plan.namespaces.is_some_and(|ns| ns.pid) {
+            return SpawnError::Gaps(vec![procage_policy::CapabilityGap {
+                construct: Construct::SignalsSelfAndChildren,
+                target: self.target(),
+                kind: procage_policy::GapKind::Unsupported,
+                subject: Some(
+                    "Cage::exec cannot start the run's PID namespace, which keeps signals \
+                     within the run below Landlock ABI 6"
+                        .into(),
+                ),
+            }]);
+        }
         let threads = sys::thread_count();
         if self.plan.namespaces.is_some() && threads > 1 {
             return SpawnError::Unsupported(Unsupported::ExecThreads { threads });
@@ -1041,8 +1055,9 @@ impl Cage {
                 covers.dedup();
                 let (uid, gid) = sys::ids();
                 let net = if ns.net { libc::CLONE_NEWNET } else { 0 };
+                let pid = if ns.pid { libc::CLONE_NEWPID } else { 0 };
                 Some(sys::Isolate {
-                    flags: probe::T1_NAMESPACES | net,
+                    flags: probe::T1_NAMESPACES | net | pid,
                     uid_map: spawn::id_map(uid),
                     gid_map: spawn::id_map(gid),
                     mounts: spawn::mounts(&self.plan, &self.declared, &covers)?.into(),
@@ -1653,6 +1668,13 @@ pub mod testing {
             libc::SYS_kill,
             [libc::c_long::from(pid), libc::c_long::from(signal), 0, 0, 0],
         )
+    }
+
+    /// The errno of `pidfd_send_signal` with signal 0 to `pid`, through a
+    /// process file descriptor (`pidfd`) or the process's `/proc/<pid>`
+    /// directory (`proc`); 0 if it was allowed.
+    pub fn pidfd_signal_errno(pid: u32, through: &str) -> i32 {
+        sys::pidfd_signal_errno(pid, through == "proc")
     }
 
     /// The errno of emptying the file at `path` by `route` (0 if the call

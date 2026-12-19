@@ -544,18 +544,28 @@ fn signals_need_abi_6_unless_the_caller_chooses_same_user() {
             tier,
             landlock_abi: abi,
         };
-        assert_eq!(
-            refused_construct(linux_plan(&p, target(5))),
-            [Construct::SignalsSelfAndChildren]
-        );
-        assert!(
-            linux_plan(&p, target(6)).unwrap().landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0
-        );
+        // T1 below ABI 6: a PID namespace of the run's own.
+        if tier == Tier::T1 {
+            for abi in [1, 5] {
+                let plan = linux_plan(&p, target(abi)).unwrap();
+                assert!(plan.namespaces.is_some_and(|ns| ns.pid), "ABI {abi}");
+                assert_eq!(plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0, 0);
+            }
+        } else {
+            assert_eq!(
+                refused_construct(linux_plan(&p, target(5))),
+                [Construct::SignalsSelfAndChildren]
+            );
+        }
+        let at6 = linux_plan(&p, target(6)).unwrap();
+        assert!(at6.landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0);
+        assert!(at6.namespaces.is_none_or(|ns| !ns.pid));
         let mut q = p.clone();
         q.process.signals = Signals::SameUser;
         for abi in [1, 5, 8] {
             let plan = linux_plan(&q, target(abi)).unwrap();
             assert_eq!(plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0, 0);
+            assert!(plan.namespaces.is_none_or(|ns| !ns.pid));
             assert!(
                 !plan
                     .seccomp

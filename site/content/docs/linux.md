@@ -48,7 +48,7 @@ Both tiers accept Landlock ABI 1 (Linux 5.13) and later. What an older ABI canno
 | 2 | 5.19 | Debian 12 (6.1) | Files cannot move or link between directories: such a move fails with `EXDEV` |
 | 3 | 6.2 | Ubuntu 22.04 HWE, 23.10 | Landlock cannot deny truncation, so procage refuses `truncate` by path and `open` with `O_TRUNC` without write access *everywhere*, also inside writable paths (truncate through a descriptor opened for writing instead), and `openat2` fails with `ENOSYS`. |
 | 4 | 6.7 | Ubuntu 24.04 (6.8) | No TCP rules: with the network off seccomp still refuses IP sockets, but a TCP socket the caller hands over can connect (tier T2) |
-| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: `Signals::SelfAndChildren` is a gap. Abstract Unix sockets are not scoped |
+| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: `Signals::SelfAndChildren` is a gap on T2; tier T1 runs the program in a PID namespace of the run's own instead (not with `Cage::exec`). Abstract Unix sockets are not scoped |
 | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is approximated on T1 and refused on T2 |
 | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send |
 
@@ -111,7 +111,7 @@ A denied file access fails with "Permission denied". On T1 a protected subtree i
 
 ## Limits
 
-- No PID namespace or private `/proc`: keeping signals within the run needs Landlock ABI 6, and reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets).
+- No private `/proc`, and on T2 no PID namespace: keeping signals within the run there needs Landlock ABI 6 (T1 below it runs the program in a PID namespace of the run's own, under an init of procage's; its children end with it), and reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets).
 - With `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run.
 - Loopback networking is TCP only: UDP sockets are refused. Programs that ignore the proxy variables reach the network only on T1. Loopback networking, and proxy-only networking on T2 (which needs a [proxy of the cage's own](@/docs/proxy.md)), need [`pidfd_getfd`](#loopback-and-proxy-only-networking): a gap where the parent may not take the child's descriptors.
 - Protect, and hide inside a writable tree, are gaps on T2; glob rules are gaps on both tiers.

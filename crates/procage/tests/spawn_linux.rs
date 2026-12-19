@@ -34,6 +34,7 @@ use procage::{
 
 const EACCES: i32 = 13;
 const EPERM: i32 = 1;
+const ESRCH: i32 = 3;
 const EROFS: i32 = 30;
 const EBUSY: i32 = 16;
 
@@ -259,6 +260,14 @@ fn op(spec: &str) -> String {
         }
         "kill" => {
             return match testing::kill_errno(arg.parse().unwrap(), 0) {
+                0 => "ok".into(),
+                e => e.to_string(),
+            };
+        }
+        // `pidfd:<pid>|<pidfd or proc>`: signal 0 through a pidfd.
+        "pidfd" => {
+            let (pid, through) = arg.split_once('|').unwrap();
+            return match testing::pidfd_signal_errno(pid.parse().unwrap(), through) {
                 0 => "ok".into(),
                 e => e.to_string(),
             };
@@ -1640,14 +1649,21 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
         }
         let capped = options(tier).with_landlock_abi(5.min(kernel));
         match Cage::with_options(&child_policy(with(Signals::SelfAndChildren)), &capped) {
-            Err(CageError::Lower(LowerError::Gaps(gaps))) => {
+            // T1: the run's own PID namespace, in which no outside process
+            // has a pid.
+            Ok(cage) if tier == Tier::T1 => {
+                assert!(cage.plan().namespaces.is_some_and(|ns| ns.pid));
+                let got = run_in(&cage, &action, &SpawnArgs::new());
+                assert_eq!(got, ESRCH.to_string(), "{tier} ABI 5");
+            }
+            Err(CageError::Lower(LowerError::Gaps(gaps))) if tier == Tier::T2 => {
                 assert!(
                     gaps.iter()
                         .any(|g| g.construct == Construct::SignalsSelfAndChildren),
                     "{gaps:?}"
                 );
             }
-            other => panic!("{tier}: expected the signal gap, got {other:?}"),
+            other => panic!("{tier}: expected the PID namespace or the gap, got {other:?}"),
         }
         let cage = Cage::with_options(&child_policy(with(Signals::SameUser)), &capped).unwrap();
         assert_eq!(
@@ -1662,6 +1678,117 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
     );
     let _ = sleeper.kill();
     let _ = sleeper.wait();
+}
+
+/// Tier T1 below Landlock ABI 6 keeps `SelfAndChildren` with a PID
+/// namespace of the run's own: a process outside it cannot be signalled
+/// by pid, by process group, by `pidfd_open` or through its `/proc`
+/// directory; the program signals itself and its children; the run ends
+/// as the program did (its exit code, or the signal that ended it); the
+/// program's children do not outlive it; `Cage::exec` is a gap.
+#[test]
+fn t1_below_abi_6_keeps_signals_within_the_run() {
+    if host_tier() != Tier::T1 {
+        println!("not tier T1");
+        return;
+    }
+    let mut stranger = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = stranger.id();
+    let kernel = probe().landlock_abi.min(procage::linux::BACKEND_MAX_ABI);
+    let capped = options(Tier::T1).with_landlock_abi(5.min(kernel));
+    let mut p = base();
+    p.process.fork = true;
+    p.process.signals = Signals::SelfAndChildren;
+    let cage = Cage::with_options(&child_policy(p), &capped).unwrap();
+    assert!(cage.plan().namespaces.is_some_and(|ns| ns.pid));
+    for (action, want) in [
+        (format!("kill:{pid}"), ESRCH.to_string()),
+        // Refused: no such process in the namespace, outside the caller's
+        // namespace, not opened, or (an outer seccomp profile) no pidfds.
+        (format!("pidfd:{pid}|pidfd"), "refused".into()),
+        (format!("pidfd:{pid}|proc"), "refused".into()),
+    ] {
+        let got = run_in(&cage, &action, &SpawnArgs::new());
+        let got = if action.starts_with("pidfd:") && got != "ok" {
+            "refused".to_string()
+        } else {
+            got
+        };
+        assert_eq!(got, want, "{action}");
+    }
+    // The test's own process group, which the stranger is in.
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let group = stat
+        .rsplit_once(") ")
+        .unwrap()
+        .1
+        .split(' ')
+        .nth(2)
+        .unwrap()
+        .to_string();
+    let script = format!(
+        "kill -0 -{group} 2>/dev/null && echo group-reached || echo group-refused; \
+         kill -0 {pid} 2>/dev/null && echo pid-reached || echo pid-refused; \
+         kill -0 $$ && echo self-ok; \
+         sleep 30 & c=$!; kill -0 $c && echo child-ok; kill -TERM $c; wait $c; echo child=$?"
+    );
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", &script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(20));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "group-refused",
+            "pid-refused",
+            "self-ok",
+            "child-ok",
+            "child=143",
+        ],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stranger.try_wait().unwrap().is_none(), "the stranger lives");
+    // The run ends as the program did.
+    use std::os::unix::process::ExitStatusExt;
+    for (script, code, signal) in [("exit 7", Some(7), None), ("kill -TERM $$", None, Some(15))] {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        let status = cage.spawn(&mut cmd).unwrap().wait().unwrap();
+        assert_eq!((status.code(), status.signal()), (code, signal), "{script}");
+    }
+    // A child that outlives the program is gone with it: no live process
+    // is left in the run's session.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "sleep 30 & exit 0"]);
+    let mut child = cage.spawn(&mut cmd).unwrap();
+    let program = child.id();
+    child.wait().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let orphans = std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| {
+            std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| {
+                let rest = s.rsplit_once(") ").map_or("", |(_, r)| r);
+                let f: Vec<&str> = rest.split(' ').collect();
+                f.first() != Some(&"Z") && f.get(3) == Some(&program.to_string().as_str())
+            })
+        })
+        .count();
+    assert_eq!(orphans, 0, "a process of the run outlived its program");
+    // The calling process cannot enter a namespace: `Cage::exec` refuses.
+    match cage.exec(&mut Command::new("/bin/true"), &SpawnArgs::new()) {
+        SpawnError::Gaps(gaps) => {
+            assert_eq!(gaps[0].construct, Construct::SignalsSelfAndChildren)
+        }
+        other => panic!("{other:?}"),
+    }
+    let _ = stranger.kill();
+    let _ = stranger.wait();
 }
 
 // ---- Fitting a policy to the host ----
@@ -1744,7 +1871,8 @@ fn a_fitted_cage_gives_up_only_what_was_named() {
         .expect("the signal scope is relaxed below ABI 6");
     if kernel >= 6 {
         assert_eq!(signals.lift.landlock_abi, Some(6), "{signals}");
-        assert!(!signals.lift.tier1, "{signals}");
+        // T1 keeps signals within the run with a PID namespace.
+        assert!(signals.lift.tier1, "{signals}");
     }
     let without = Relax::new()
         .leave_out_protect()

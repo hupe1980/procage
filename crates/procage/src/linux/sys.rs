@@ -1213,6 +1213,204 @@ fn mark_others(keep: &[c_int]) -> Result<(), i32> {
     Ok(())
 }
 
+/// `fork` as the raw system call: the C library's runs `atfork` handlers,
+/// which may take locks a thread of the parent held. Every argument but
+/// the exit signal is zero, so the order of the others (which differs by
+/// architecture) does not matter.
+fn raw_fork() -> Result<libc::pid_t, i32> {
+    let flags = c_long::from(libc::SIGCHLD);
+    // SAFETY: clone without a new stack, like fork; the child continues on
+    // a copy of this stack.
+    let rc = unsafe { libc::syscall(libc::SYS_clone, flags, 0, 0, 0, 0) };
+    Ok(libc::pid_t::try_from(check(rc)?).unwrap_or(0))
+}
+
+/// Closes every descriptor but `keep`.
+fn close_all_but(keep: c_int) {
+    let keep = u32::try_from(keep).unwrap_or(0);
+    let done =
+        (keep == 0 || close_range(0, keep - 1, 0) == 0) && close_range(keep + 1, u32::MAX, 0) == 0;
+    if !done {
+        let max =
+            getrlimit(libc::RLIMIT_NOFILE as c_int).map_or(1024, |(soft, _)| soft.min(1 << 20));
+        for fd in 0..c_int::try_from(max).unwrap_or(c_int::MAX) {
+            if u32::try_from(fd).ok() != Some(keep) {
+                // SAFETY: close on an integer descriptor.
+                unsafe { libc::close(fd) };
+            }
+        }
+    }
+}
+
+/// The calling process's pid as `/proc` (the caller's PID namespace) names
+/// it, from the `/proc/self` link.
+fn proc_self_pid() -> Result<libc::pid_t, i32> {
+    let mut buf = [0u8; 16];
+    // SAFETY: readlinkat writes at most `buf.len()` bytes into `buf`.
+    let n = unsafe {
+        libc::readlinkat(
+            libc::AT_FDCWD,
+            c"/proc/self".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    let n = usize::try_from(n).map_err(|_| errno())?;
+    let mut pid: libc::pid_t = 0;
+    for &b in buf.get(..n).ok_or(libc::EPROTO)? {
+        if !b.is_ascii_digit() {
+            return Err(libc::EPROTO);
+        }
+        pid = pid
+            .checked_mul(10)
+            .and_then(|p| p.checked_add(libc::pid_t::from(b - b'0')))
+            .ok_or(libc::EPROTO)?;
+    }
+    if n == 0 || pid == 0 {
+        return Err(libc::EPROTO);
+    }
+    Ok(pid)
+}
+
+/// Tier T1 with a PID namespace (`Signals::SelfAndChildren` below Landlock
+/// ABI 6), right after `unshare`: the calling process (the spawned child)
+/// stays outside the namespace and waits; its child is the namespace's
+/// init, which waits for the program; the init's child returns here and
+/// runs the rest of the sequence and the program. When the program exits,
+/// the init reports its wait status through a pipe and exits, which kills
+/// every process left in the namespace, and the waiter exits as the
+/// program did. Neither the waiter nor the init ever returns; a failure
+/// before the program's process exists is returned by the init (std reports
+/// it to the parent), and the waiter, finding no status, kills itself.
+/// System calls only.
+fn enter_pid_namespace() -> Result<(), i32> {
+    let mut ends = [-1 as c_int; 2];
+    // SAFETY: pipe2 fills two descriptors on this frame.
+    check_int(unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) })?;
+    let [read, write] = ends;
+    if raw_fork()? > 0 {
+        waiter(read)
+    }
+    // The init: killed with the waiter; a waiter already gone (its end of
+    // the pipe closed) fails the spawn.
+    prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as c_ulong)?;
+    let mut alive = libc::pollfd {
+        fd: write,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: poll reads and writes one struct on this frame.
+    if unsafe { libc::poll(&raw mut alive, 1, 0) } != 0 {
+        return Err(libc::ESRCH);
+    }
+    // SAFETY: closing a descriptor this sequence created.
+    unsafe { libc::close(read) };
+    let program = raw_fork()?;
+    if program > 0 {
+        init(write, program)
+    }
+    // SAFETY: closing a descriptor this sequence created.
+    unsafe { libc::close(write) };
+    Ok(())
+}
+
+/// The namespace's init: reaps every process the namespace hands it and,
+/// once `program` exited, writes its wait status to `report` and exits.
+fn init(report: c_int, program: libc::pid_t) -> ! {
+    close_all_but(report);
+    let mut status: c_int = libc::SIGKILL;
+    loop {
+        let mut got: c_int = 0;
+        // SAFETY: wait4 writes one int on this frame.
+        let pid = unsafe { libc::wait4(-1, &raw mut got, 0, std::ptr::null_mut()) };
+        if pid == program {
+            status = got;
+            break;
+        }
+        if pid < 0 && errno() != libc::EINTR {
+            break;
+        }
+    }
+    let bytes = status.to_ne_bytes();
+    // SAFETY: write four bytes from this frame, then leave without running
+    // any destructor.
+    unsafe {
+        libc::write(report, bytes.as_ptr().cast(), bytes.len());
+        libc::_exit(0)
+    }
+}
+
+/// The spawned child once the program runs in a PID namespace: waits for
+/// the init's report and exits as the program did (by the same signal or
+/// with the same code); without a report, by `SIGKILL`. Signals to the
+/// process group (the terminal's, `killpg`) reach the program itself, so
+/// the waiter ignores every signal it can; `SIGKILL` ends it, and the run
+/// with it.
+fn waiter(report: c_int) -> ! {
+    close_all_but(report);
+    for sig in 1..SIGNALS {
+        if matches!(
+            sig,
+            libc::SIGKILL | libc::SIGSTOP | libc::SIGCHLD | libc::SIGCONT
+        ) {
+            continue;
+        }
+        // SAFETY: an all-zero sigaction is a valid value to fill in.
+        let mut ignore: libc::sigaction = unsafe { std::mem::zeroed() };
+        ignore.sa_sigaction = libc::SIG_IGN;
+        // SAFETY: sigaction reads a struct on this frame.
+        unsafe { libc::sigaction(sig, &raw const ignore, std::ptr::null_mut()) };
+    }
+    let mut bytes = [0u8; 4];
+    let mut got = 0;
+    while got < bytes.len() {
+        // SAFETY: read into the rest of the buffer on this frame.
+        let n = unsafe { libc::read(report, bytes[got..].as_mut_ptr().cast(), bytes.len() - got) };
+        match usize::try_from(n) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(_) if errno() == libc::EINTR => {}
+            Err(_) => break,
+        }
+    }
+    let status = c_int::from_ne_bytes(bytes);
+    let (code, sig) = if got < bytes.len() {
+        (1, libc::SIGKILL)
+    } else if libc::WIFEXITED(status) {
+        (libc::WEXITSTATUS(status), 0)
+    } else {
+        let sig = libc::WTERMSIG(status);
+        (128 + sig, sig)
+    };
+    if sig > 0 {
+        let none = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: an all-zero sigaction is a valid value to fill in.
+        let mut default: libc::sigaction = unsafe { std::mem::zeroed() };
+        default.sa_sigaction = libc::SIG_DFL;
+        let unblock: u64 = 1 << (sig - 1);
+        // SAFETY: setrlimit, sigaction and rt_sigprocmask read values on
+        // this frame; kill and getpid take integers. No core file: the
+        // program's own was written (or not) as its limits said.
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_CORE, &raw const none);
+            libc::sigaction(sig, &raw const default, std::ptr::null_mut());
+            libc::syscall(
+                libc::SYS_rt_sigprocmask,
+                libc::SIG_UNBLOCK,
+                &raw const unblock,
+                std::ptr::null_mut::<u64>(),
+                8usize,
+            );
+            libc::kill(libc::getpid(), sig);
+        }
+    }
+    // SAFETY: leave without running any destructor.
+    unsafe { libc::_exit(code) }
+}
+
 impl ChildPlan {
     /// The child sequence: system calls only.
     fn run(&mut self) -> std::io::Result<()> {
@@ -1239,8 +1437,11 @@ impl ChildPlan {
             let rc = unsafe { libc::ioctl(0, libc::TIOCSCTTY as _, 0) };
             check_int(rc).map_err(|e| fail(steps::SESSION, e))?;
         }
-        let parent = self.parent;
-        let death = move || -> std::io::Result<()> {
+        // In a PID namespace the program's parent is the namespace's init.
+        let mut parent = self.parent;
+        // The program's pid as the parent names it.
+        let mut own_pid = None;
+        let death = |parent: libc::pid_t| -> std::io::Result<()> {
             prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as c_ulong)
                 .map_err(|e| fail(steps::LIFETIME, e))?;
             // SAFETY: getppid takes no arguments.
@@ -1249,7 +1450,7 @@ impl ChildPlan {
             }
             Ok(())
         };
-        death()?;
+        death(parent)?;
         let t1 = self.isolate.is_some();
         if let Some(iso) = &self.isolate {
             // SAFETY: unshare with integer flags; the child is
@@ -1260,6 +1461,11 @@ impl ChildPlan {
                 .and_then(|()| write_file(c"/proc/self/uid_map", &iso.uid_map))
                 .and_then(|()| write_file(c"/proc/self/gid_map", &iso.gid_map))
                 .map_err(|e| fail(steps::ID_MAP, e))?;
+            if iso.flags & libc::CLONE_NEWPID != 0 {
+                enter_pid_namespace().map_err(|e| fail(steps::NAMESPACES, e))?;
+                own_pid = Some(proc_self_pid().map_err(|e| fail(steps::NAMESPACES, e))?);
+                parent = 1;
+            }
             mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
                 .map_err(|e| fail(steps::MOUNTS, e))?;
             for m in iso.mounts.iter() {
@@ -1283,7 +1489,7 @@ impl ChildPlan {
         // A new user namespace grants capabilities, which clears the death
         // signal; set it again.
         if t1 {
-            death()?;
+            death(parent)?;
         }
         for &(resource, soft, hard) in &self.limits {
             let limit = libc::rlimit {
@@ -1326,7 +1532,8 @@ impl ChildPlan {
                         let mut message = [0u8; HAND_OVER_LEN];
                         message[0] = 1;
                         // SAFETY: getpid takes no arguments.
-                        message[1..5].copy_from_slice(&unsafe { libc::getpid() }.to_le_bytes());
+                        let pid = own_pid.unwrap_or_else(|| unsafe { libc::getpid() });
+                        message[1..5].copy_from_slice(&pid.to_le_bytes());
                         let at = message.as_ptr() as u64;
                         message[5..].copy_from_slice(&at.to_le_bytes());
                         let sent = if notify.exec {
@@ -1393,7 +1600,9 @@ impl ChildPlan {
         let mut plan = self;
         let (installed, spent) = crate::unix::Installed::new();
         // SAFETY: `run` issues only system calls (sigaction, setsid or setpgid, prctl,
-        // getppid, unshare, open/write/close on /proc/self, mount, openat2,
+        // getppid, unshare, open/write/close on /proc/self, with a PID
+        // namespace readlinkat, pipe2, clone, poll, close_range or close,
+        // wait4, write, read, setrlimit, rt_sigprocmask, kill and _exit, mount, openat2,
         // fstat, open_tree, mount_setattr, fsopen, fsconfig, fsmount,
         // move_mount and close, with a proxy socket/ioctl/bind/listen/sendmsg/close,
         // capset, setrlimit, close_range or fcntl, getrlimit,
@@ -1752,6 +1961,42 @@ pub(crate) fn tty_ioctl_errno(fd: c_int, byte: Option<u8>) -> i32 {
         }
     };
     if rc == -1 { errno() } else { 0 }
+}
+
+/// [`pidfd_signal_errno`](super::testing::pidfd_signal_errno).
+pub(crate) fn pidfd_signal_errno(pid: u32, proc_dir: bool) -> i32 {
+    let fd = if proc_dir {
+        let Ok(path) = CString::new(format!("/proc/{pid}")) else {
+            return libc::EINVAL;
+        };
+        // SAFETY: open with a NUL-terminated path.
+        unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        }
+    } else {
+        // SAFETY: pidfd_open with integer arguments.
+        unsafe { libc::syscall(libc::SYS_pidfd_open, c_long::from(pid as i32), 0) as c_int }
+    };
+    if fd < 0 {
+        return errno();
+    }
+    // SAFETY: pidfd_send_signal on a descriptor we opened, without info.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd,
+            0,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    let result = if rc < 0 { errno() } else { 0 };
+    // SAFETY: closing the descriptor opened above.
+    unsafe { libc::close(fd) };
+    result
 }
 
 /// Sends one byte on the UDP socket `fd` to `127.0.0.1:port`; the errno,

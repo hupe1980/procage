@@ -178,7 +178,7 @@ fn lifts_come_from_lowering() {
     assert_eq!(
         lift_of(Construct::SignalsSelfAndChildren),
         Lift {
-            tier1: false,
+            tier1: true,
             tier1_with_snapshot: false,
             landlock_abi: Some(6)
         }
@@ -237,7 +237,7 @@ fn a_relaxed_gap_reads_as_one_sentence() {
     assert_eq!(
         r.to_string(),
         "signals-self-and-children on Linux T2 (Landlock ABI 5): signals reach every process of \
-         the user; Landlock ABI 6 would enforce it"
+         the user; tier T1 (user namespaces) or Landlock ABI 6 would enforce it"
     );
 }
 

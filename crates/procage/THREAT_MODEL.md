@@ -59,9 +59,10 @@ It does **not**:
   supervisor (`Cage::exec`, an enclosing listener); both are approximations
   the caller accepts by name (`exec-program`, `exec-never`), R-38;
 - hide or protect a path inside a writable tree on Linux tier T2;
-- keep Linux signals within the run below Landlock ABI 6, or stop an IP
+- keep Linux signals within the run on tier T2 below Landlock ABI 6, or stop an IP
   socket the caller hands over from connecting on tier T2 below ABI 4;
-- give Linux children a PID namespace, UDP on loopback, loopback or
+- give Linux children a PID namespace (except on tier T1 below Landlock
+  ABI 6, for `Signals::SelfAndChildren`), UDP on loopback, loopback or
   proxy-only networking where the parent may not take the child's sockets
   (`pidfd_getfd` refused: a typed gap), or Unix-socket rules on tier T2
   below Landlock ABI 9 (tier T1 masks the listening sockets outside the allowed paths at

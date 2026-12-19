@@ -3587,7 +3587,8 @@ fn r38_the_program_holds_no_supervisor_descriptor() {
     }
 }
 
-/// The read-only preset builds a cage on both tiers without options:
+/// The read-only preset builds a cage on both tiers without options
+/// (on T2 from Landlock ABI 6; below it, signals are its one gap there):
 /// the trust-handoff class holds exactly outside the run's own temporary
 /// directory (a handoff name in the workspace and outside it is refused),
 /// the named approximation is what it says (a handoff name inside
@@ -3600,6 +3601,16 @@ fn readonly_preset_needs_no_option_and_names_its_approximation() {
     let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
     p.fs.push(rule(Access::Exec, exe.parent().unwrap()));
     for tier in tiers() {
+        // On T2 below Landlock ABI 6 nothing keeps signals within the run:
+        // the preset's one gap; the rest holds with signals to the same
+        // user. T1 runs the program in a PID namespace of the run's own.
+        let mut p = p.clone();
+        if abi() < 6 && tier == Tier::T2 {
+            let gaps = refused(&p, &CageOptions::default().with_tier(tier));
+            let want = [(Construct::SignalsSelfAndChildren, GapKind::Unsupported)];
+            assert_eq!(gaps, want, "{tier}");
+            p.process.signals = procage::policy::Signals::SameUser;
+        }
         let cage = Cage::with_options(&p, &CageOptions::default().with_tier(tier))
             .unwrap_or_else(|e| panic!("{tier}: {e:#}"));
         let denied = in_cage(

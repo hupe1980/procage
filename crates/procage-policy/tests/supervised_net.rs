@@ -91,6 +91,33 @@ fn t2_proxy_is_supervised() {
     assert!(rule(&plan, Syscall::Listen).is_empty());
 }
 
+/// T1 `Network::Proxy` from ABI 10: UDP sends reach port 53 only (the
+/// run's DNS, for resolvers that send unconnected); UDP binds are not
+/// handled, so a first send can bind its ephemeral port.
+#[test]
+fn t1_proxy_sends_udp_to_the_run_dns_only() {
+    let mut p = Policy::default();
+    p.net = proxy();
+    for abi in [8, 9, 10, 11] {
+        let plan = plan(&p, linux(Tier::T1, abi)).unwrap();
+        let handled = plan.landlock.handled_net.0;
+        assert_eq!(handled & AccessNet::BIND_UDP.0, 0, "ABI {abi}");
+        let udp: Vec<u16> = plan
+            .landlock
+            .net_rules
+            .iter()
+            .filter(|r| r.access.0 & AccessNet::CONNECT_SEND_UDP.0 != 0)
+            .map(|r| r.port.get())
+            .collect();
+        if abi >= 10 {
+            assert_ne!(handled & AccessNet::CONNECT_SEND_UDP.0, 0, "ABI {abi}");
+            assert_eq!(udp, [53], "ABI {abi}");
+        } else {
+            assert!(udp.is_empty(), "ABI {abi}");
+        }
+    }
+}
+
 #[test]
 fn loopback_is_supervised_on_both_tiers_without_a_namespace() {
     let ports = Ports::List([Port::new(5432).unwrap()].into());
