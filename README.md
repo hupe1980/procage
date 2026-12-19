@@ -60,8 +60,8 @@ const policy = Policy.preset("agent_readonly", { workspace: "/path/to/project" }
 const done = await run(policy, ["make"]);
 ```
 
-From the shell (`cargo install procage --features cli`; optional, the
-library needs no helper binary):
+From the shell (`brew install hupe1980/tap/procage` or `cargo install
+procage --features cli`; optional, the library needs no helper binary):
 
 ```sh
 procage run --preset agent_readonly --workspace . -- make

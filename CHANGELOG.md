@@ -55,7 +55,9 @@ shims). Every replacement is listed under Changed and Removed.
   shows each denial with the narrowest change that would allow it (never
   applied); `--receipt` and `--report` write JSON. `check`, `explain`,
   `diff`, `lower`, `preset` and `schema` answer from the library. It reads
-  no configuration file and no environment variable.
+  no configuration file and no environment variable. Also on Homebrew
+  (`brew install hupe1980/tap/procage`; macOS on Apple silicon, Linux
+  x86_64 and arm64), and as static binaries on the GitHub release.
 - **A JSON Schema of the policy format** (draft 2020-12, format version
   2): `procage schema`, published at
   <https://hupe1980.github.io/procage/schema/policy.json>. Name it with

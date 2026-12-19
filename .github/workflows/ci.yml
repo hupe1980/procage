@@ -25,7 +25,7 @@ env:
 
 jobs:
   gates:
-    name: gates (fmt, lint, doc, deny, msrv, no-std, semver, features, planning paths, workflows)
+    name: gates (fmt, lint, doc, deny, msrv, no-std, semver, features, planning paths, workflows, formula)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -41,7 +41,7 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: just,cargo-deny,cargo-semver-checks
-      - run: just fmt-check lint doc deny msrv no-std semver features planning-paths workflows readme
+      - run: just fmt-check lint doc deny msrv no-std semver features planning-paths workflows formula readme
       - name: The macOS backend (lint and docs, cross-checked)
         run: |
           cargo clippy --workspace --all-targets --all-features --target aarch64-apple-darwin -- -D warnings

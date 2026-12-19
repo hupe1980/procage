@@ -11,7 +11,7 @@ default:
     @just --list --unsorted
 
 # Every local quality gate, in order; stops at the first failure.
-ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows versions readme examples
+ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows formula versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
 ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-t1 linux-no-pidfd
@@ -248,6 +248,31 @@ workflows:
         fail "the README's lane table and ci.yml name different runners"
     fi
     exit $status
+
+# The Homebrew formula renders from a release's checksums.txt (fake sums
+# here), names every archive, and is refused when a checksum is missing.
+formula:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> gate: formula"
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    version=$(cargo pkgid -p procage | sed 's/.*[#@]//')
+    i=0
+    for archive in procage-darwin-aarch64 procage-linux-aarch64 procage-linux-x86_64; do
+        i=$((i + 1))
+        printf '%064d  %s.tar.gz\n' "$i" "$archive" >> "$dir/checksums.txt"
+    done
+    packaging/homebrew/formula.sh "$version" "$dir/checksums.txt" > "$dir/procage.rb"
+    for archive in procage-darwin-aarch64 procage-linux-aarch64 procage-linux-x86_64; do
+        grep -q "releases/download/v$version/$archive.tar.gz" "$dir/procage.rb" \
+            || { echo "the formula does not name $archive" >&2; exit 1; }
+    done
+    if command -v ruby >/dev/null; then ruby -c "$dir/procage.rb" >/dev/null; fi
+    sed -i.bak '/linux-x86_64/d' "$dir/checksums.txt"
+    if packaging/homebrew/formula.sh "$version" "$dir/checksums.txt" >/dev/null 2>&1; then
+        echo "formula.sh rendered without every checksum" >&2; exit 1
+    fi
 
 # The landing page and documentation (Zola): link check and build.
 site:

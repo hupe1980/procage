@@ -77,7 +77,7 @@ console.log(done.stdout, done.violations);
 ### Command line
 
 ```sh
-cargo install procage --features cli
+brew install hupe1980/tap/procage
 ```
 
 ```sh
