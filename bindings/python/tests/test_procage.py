@@ -440,15 +440,16 @@ def denials(n: int, outside: str, pause: float = 0) -> str:
     """A shell script that is denied `n` distinct operations, `pause`
     seconds apart: reads outside the workspace on macOS, leaving the run's
     session from `n` processes on Linux (refused system calls are what
-    Linux reports)."""
+    Linux reports). Programs by path: a search of the caller's `PATH` would
+    be denied too."""
     steps = []
     for i in range(n):
         if MACOS:
-            steps.append(f"cat '{outside}/f{i}' 2>/dev/null")
+            steps.append(f"/bin/cat '{outside}/f{i}' 2>/dev/null")
         else:
             steps.append(f"{PYTHON3} -c 'import os\ntry: os.setsid()\nexcept OSError: pass'")
         if pause and i + 1 < n:
-            steps.append(f"sleep {pause}")
+            steps.append(f"/bin/sleep {pause}")
     return "; ".join(steps) + "; true"
 
 
@@ -509,14 +510,21 @@ class Proxy(unittest.TestCase):
         self.policy = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1"])
 
     def proxied(self, **kw) -> procage.Cage | None:
-        """The proxied cage, or `None` on Linux T2, where the proxy is a
-        capability gap (asserted)."""
-        if tier() == "T2":
-            with self.assertRaises(procage.CapabilityGapError) as caught:
-                cage(self.policy, **kw)
-            self.assertIn("net-proxy", [g["construct"] for g in caught.exception.gaps])
-            return None
-        return cage(self.policy, **kw)
+        """The proxied cage, or `None` on Linux T2 where a seccomp profile
+        refuses `pidfd_getfd` and the proxy is a capability gap (asserted).
+        `PROCAGE_EXPECT_NET_SUPERVISOR` (`0` or `1`) pins which."""
+        if tier() != "T2":
+            return cage(self.policy, **kw)
+        try:
+            c: procage.Cage | None = cage(self.policy, **kw)
+        except procage.CapabilityGapError as e:
+            gaps = [g for g in e.gaps if g["construct"] == "net-proxy"]
+            self.assertTrue(gaps and "pidfd" in (gaps[0]["subject"] or ""), e.gaps)
+            c = None
+        expected = os.environ.get("PROCAGE_EXPECT_NET_SUPERVISOR")
+        if expected is not None:
+            self.assertEqual(c is not None, expected == "1", "NET SUPERVISOR MISMATCH")
+        return c
 
     def fetch(self, c: procage.Cage, url: str, **kw) -> procage.Completed:
         return procage.run(c, [need(PYTHON3), "-c", FETCH, url], cwd=self.ws, timeout=60, text=True, **kw)
@@ -548,8 +556,7 @@ class Proxy(unittest.TestCase):
 
     def test_the_receipt_shows_and_digests_the_allowlist(self) -> None:
         other = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1", "10.9.9.9"])
-        if tier() == "T2":
-            self.proxied()
+        if self.proxied() is None:
             return
         receipts = [
             procage.run(cage(p, policy_in_receipt=True), ["/usr/bin/true"], cwd=self.ws).receipt

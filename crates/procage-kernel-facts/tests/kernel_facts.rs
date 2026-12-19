@@ -354,7 +354,7 @@ mod macos {
         },
         Fact {
             id: "KF-M31",
-            statement: "a quiet system-info deny filtered by info-type silences only that type: the vfs.disk-space query statfs makes is refused (its figure rounded) without a log line, and with a quiet rule of another type it is logged",
+            statement: "a quiet system-info deny filtered by info-type silences only that type: from macOS 27 the vfs.disk-space query statfs makes is refused (its figure rounded) without a log line, and with a quiet rule of another type it is logged; before 27 statfs makes no such query (its figure exact, nothing logged)",
             kind: Kind::Enforcement,
             tiers: &[],
             slow: false,
@@ -400,14 +400,17 @@ mod macos {
     /// macOS 26, `EPERM` before (measured on 15.8.2). procage never relies
     /// on it: it refuses to nest before applying.
     fn identical_errno(c: &Ctx) -> &'static str {
+        if major(c) < 26 { "1" } else { "0" }
+    }
+
+    /// The running macOS major release; `u32::MAX` if unknown.
+    fn major(c: &Ctx) -> u32 {
         let os = c.step(&["osinfo"]);
-        let major = os
-            .obs
+        os.obs
             .get("product")
             .and_then(|p| p.split('.').next())
             .and_then(|m| m.parse::<u32>().ok())
-            .unwrap_or(u32::MAX);
-        if major < 26 { "1" } else { "0" }
+            .unwrap_or(u32::MAX)
     }
 
     fn m05(c: &Ctx) -> Check {
@@ -920,6 +923,10 @@ mod macos {
                 }
             }
         });
+        // Before macOS 27 statfs makes no free-space query (measured on
+        // 26.6: the figure is exact under a deny default).
+        let queried = major(c) >= 27;
+        let rounded = if queried { "1" } else { "0" };
         let result = (|| {
             let dir = scratch()?;
             // Runs the step with a quiet rule of `kind`; the messages up to
@@ -932,7 +939,7 @@ mod macos {
                     &s,
                     &[
                         ("statfs_errno", "0"),
-                        ("free_rounded", "1"),
+                        ("free_rounded", rounded),
                         ("default_errno", "1"),
                     ],
                 )?;
@@ -953,7 +960,7 @@ mod macos {
                     .any(|m| m.contains("system-info vfs.disk-space"))
             };
             let mut summary = Vec::new();
-            for (kind, want) in [("vfs.disk-space", false), ("net.link.addr", true)] {
+            for (kind, want) in [("vfs.disk-space", false), ("net.link.addr", queried)] {
                 let mut got = None;
                 for attempt in 0..20 {
                     if let Some(r) = run(kind, attempt)? {

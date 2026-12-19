@@ -346,9 +346,71 @@ fn child_entry() {
             std::thread::sleep(Duration::from_secs(30));
             return;
         }
+        "parent-fds" => parent_fds(),
+        "handover" => handover(),
         ops => ops.split(';').map(op).collect::<Vec<_>>().join(" "),
     };
     println!("procage-result: {result}");
+}
+
+/// The descriptors open in this process.
+fn open_fds() -> usize {
+    std::fs::read_dir("/proc/self/fd").unwrap().count()
+}
+
+/// Uncaged: runs each network setting's cage many times on the tier of
+/// `PROCAGE_TIER` and reports, per setting, the descriptors this process
+/// holds after the runs beyond those it held after the first.
+fn parent_fds() -> String {
+    let tier = match std::env::var("PROCAGE_TIER").as_deref() {
+        Ok("T1") => Tier::T1,
+        _ => Tier::T2,
+    };
+    let mut nets = vec![
+        ("none", Network::None),
+        ("all", Network::All),
+        ("loopback", Network::Loopback(procage::policy::Ports::Any)),
+    ];
+    nets.push((
+        "proxy",
+        Network::Proxy(procage::policy::Allowlist::new(["example.invalid"]).unwrap()),
+    ));
+    let mut report = Vec::new();
+    for (name, net) in nets {
+        let mut p = base();
+        p.net = net;
+        let Ok(cage) = Cage::with_options(&p, &options(tier)) else {
+            report.push(format!("{name}=gap"));
+            continue;
+        };
+        let once = || {
+            let mut cmd = Command::new("/bin/true");
+            match cage.spawn(&mut cmd) {
+                Ok(mut child) => {
+                    child.wait().unwrap();
+                    true
+                }
+                Err(_) => false,
+            }
+        };
+        if !once() {
+            report.push(format!("{name}=gap"));
+            continue;
+        }
+        let before = open_fds();
+        for _ in 0..50 {
+            assert!(once(), "{name}");
+        }
+        // A run's threads close what they hold as they end.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut after = open_fds();
+        while after > before && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            after = open_fds();
+        }
+        report.push(format!("{name}={}", after.saturating_sub(before)));
+    }
+    report.join(" ")
 }
 
 // ---- A Linux harness spawns a caged child ----
@@ -832,8 +894,21 @@ fn base_v1_runs_ordinary_programs() {
     }
 }
 
+/// Runs in a helper process (`handover`): descriptors without close-on-exec
+/// in the test process would reach every other test's uncaged children.
 #[test]
 fn descriptors_reach_the_child_only_when_handed_over() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+        .env("PROCAGE_CHILD", "handover")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(result(&out), "handed-over");
+}
+
+/// Uncaged: the body of `descriptors_reach_the_child_only_when_handed_over`.
+fn handover() -> String {
     use std::os::fd::{AsFd, AsRawFd};
     let dir = scratch("us4-fd");
     std::fs::write(dir.join("secret"), "s").unwrap();
@@ -861,6 +936,7 @@ fn descriptors_reach_the_child_only_when_handed_over() {
             .unwrap();
         assert_eq!(result(&finish(child, Duration::from_secs(10))), "open=true");
     }
+    "handed-over".into()
 }
 
 /// A caller's ignored signals do not reach the caged child, except the
@@ -921,6 +997,26 @@ fn a_run_outlives_the_thread_that_spawned_it() {
         .unwrap();
         let status = child.wait().unwrap();
         assert_eq!(status.code(), Some(7), "{tier}: {status:?}");
+    }
+}
+
+/// Ending a run closes every descriptor it opened in the caller: after
+/// many runs on each network setting the caller holds what it held before.
+#[test]
+fn runs_leave_no_descriptor_behind_in_the_caller() {
+    for tier in tiers() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+            .env("PROCAGE_CHILD", "parent-fds")
+            .env("PROCAGE_TIER", tier.to_string())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let r = result(&out);
+        for entry in r.split(' ') {
+            let (_, left) = entry.split_once('=').unwrap_or(("", "?"));
+            assert!(left == "0" || left == "gap", "{tier}: {r}");
+        }
     }
 }
 
@@ -2433,6 +2529,19 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
 
 // ---- Ending runs: only the run's processes, without polling ----
 
+/// Sentinel processes, killed if a test fails before it ends them: an hour
+/// of sleep must not outlive the test binary.
+struct Sentinels(Vec<std::process::Child>);
+
+impl Drop for Sentinels {
+    fn drop(&mut self) {
+        for s in &mut self.0 {
+            let _ = s.kill();
+            let _ = s.wait();
+        }
+    }
+}
+
 /// Ending runs whose descendants come and go never signals another
 /// process: sentinels (same user, started while runs end) all survive the
 /// runs and die only of the test's own `SIGTERM`. `PROCAGE_STRESS` sets the
@@ -2453,11 +2562,11 @@ fn ending_runs_signals_no_stranger() {
         let churn = {
             let stop = stop.clone();
             std::thread::spawn(move || {
-                let mut sentinels = Vec::new();
+                let mut sentinels = Sentinels(Vec::new());
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let _ = Command::new("/bin/true").status();
-                    if sentinels.len() < 200 {
-                        sentinels.push(
+                    if sentinels.0.len() < 200 {
+                        sentinels.0.push(
                             // Longer than any run count takes: a sentinel
                             // must not end on its own.
                             Command::new("/bin/sleep")
@@ -2484,9 +2593,9 @@ fn ending_runs_signals_no_stranger() {
             child.kill().unwrap();
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let sentinels = churn.join().unwrap();
-        assert!(!sentinels.is_empty());
-        for mut s in sentinels {
+        let mut sentinels = churn.join().unwrap();
+        assert!(!sentinels.0.is_empty());
+        while let Some(mut s) = sentinels.0.pop() {
             let pid = s.id();
             Command::new("/bin/sh")
                 .args(["-c", &format!("kill -TERM {pid}")])

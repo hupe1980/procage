@@ -2448,7 +2448,8 @@ fn v4_shrinks_developer_tool_records() {
 }
 
 /// Under V4 the free-space query is refused without a report, while V3
-/// reports it; `/bin/ls` leaves an empty record.
+/// reports it (from macOS 27; before, `df` makes no such query, KF-M31);
+/// `/bin/ls` leaves an empty record.
 #[test]
 fn v4_quiets_the_free_space_query() {
     let _guard = violation_lock();
@@ -2463,7 +2464,17 @@ fn v4_quiets_the_free_space_query() {
             .iter()
             .any(|v| v.operation == "system-info" && v.target.as_deref() == Some("vfs.disk-space"))
     };
-    assert!(disk_space(Base::V3), "V3 reports the free-space query");
+    let queried = macos_release()
+        .0
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok())
+        .is_none_or(|m| m >= 27);
+    assert_eq!(
+        disk_space(Base::V3),
+        queried,
+        "V3 reports the free-space query from 27"
+    );
     assert!(!disk_space(Base::V4), "V4 must not report it");
     let cage = reporting(&developer_policy(Base::V4, &work));
     let record = violations_of(&cage, &work, "/bin/ls >/dev/null");

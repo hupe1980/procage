@@ -607,13 +607,23 @@ mod tests {
             .serve(vec![(Protocol::Http, listener)], |_| {})
             .unwrap();
         assert!(run.close());
-        // The listener lives on in `keep`; nobody serves it.
-        let mut client = TcpStream::connect(addr).unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
-        let mut byte = [0u8; 1];
-        assert!(client.read(&mut byte).is_err());
+        // On Linux the stop shut the listening socket down, so the
+        // connection is refused even though `keep` holds it open.
+        #[cfg(target_os = "linux")]
+        {
+            let err = TcpStream::connect(addr).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+        }
+        // Elsewhere the listener lives on in `keep`; nobody serves it.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            let mut byte = [0u8; 1];
+            assert!(client.read(&mut byte).is_err());
+        }
         drop(keep);
     }
 }

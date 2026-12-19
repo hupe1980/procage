@@ -366,7 +366,7 @@ the macOS version, the build and the ten largest remaining entries.
   - Mitigates: `threat.quiet-hides-attack` via `mitigation.quiet-list-rules`
   - Given the V4 quiet list, when compared with every hard-deny and data-class rule and the excluded roots, then no target is shared and no entry is an unfiltered operation
   - Given clang under base V4, when the record is read, then com.apple.lsd.modifydb is reported as service handoff
-- **SR-003** (P2): The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info denial of a type the quiet rule does not name is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole.
+- **SR-003** (P2): The info-type filter MUST be proven on every macOS lane before V4 relies on it: it compiles, the vfs.disk-space query is refused without a report, and a system-info denial of a type the quiet rule does not name is still reported; otherwise V4 MUST NOT carry the free-space rule and MUST NOT quiet system-info as a whole. (Amendment: before macOS 27 statfs makes no such query; there the lane proves the filter compiles and the figure stays exact, and the rule is inert.)
   - Mitigates: `threat.info-type-misread` via `mitigation.info-type-fact`
   - Given a quiet deny of system-info for info-type vfs.disk-space, when a caged process queries free space with statfs, then the figure is rounded and no log line names the query
   - Given a quiet deny of system-info for info-type net.link.addr, when a caged process queries free space with statfs, then the query is refused and logged as system-info vfs.disk-space

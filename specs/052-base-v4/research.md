@@ -119,7 +119,7 @@ count is printed, not bounded.
 
 | Release | Where | Status |
 |---|---|---|
-| 26.6 | CI `macos-26` lane | the lane runs the V4 test, KF-M31 and the escape suite on V4 on the next push; release gate |
+| 26.6 | CI `macos-26` lane | statfs makes no free-space query (the figure stays exact under a deny default, nothing logged): V4's info-type rule compiles and is inert, so KF-M31 and the caged test expect no query before 27 (amendment); the rest of the lane is the release gate |
 | 27.0 (or the newest image) | CI `xcode-27` lane | as above; the lane prints `sw_vers` |
 | 27.2.1 (26B131) | local | measured (R1, R3, R5) |
 | 27.3 (26C62) | local | not measured: the development host still runs 27.2.1; release gate, with the consent finding |

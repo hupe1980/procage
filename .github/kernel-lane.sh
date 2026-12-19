@@ -49,6 +49,13 @@ if [ "$(id -u)" -eq 0 ]; then
     HOME=$(getent passwd "$PROCAGE_LANE_USER" | cut -d: -f6)
 fi
 
+# QEMU's 9p file server needs a host descriptor per file the guest holds
+# open (every running program's binary and libraries), beside about 400 of
+# its own: at 1,024 the spawn suites' hundreds of concurrent processes
+# exhaust it, and every later open in the guest fails with EMFILE.
+ulimit -n 1048576 2>/dev/null || ulimit -n "$(ulimit -Hn)"
+echo "open files (QEMU): $(ulimit -n)"
+
 failed=""
 for k in "$@"; do
     tag=${k%=*}

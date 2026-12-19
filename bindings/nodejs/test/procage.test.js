@@ -383,8 +383,9 @@ function withNet(policy, net) {
 function denials(n, outside, pause = 0) {
   const steps = [];
   for (let i = 0; i < n; i++) {
-    steps.push(MACOS ? `cat '${outside}/f${i}' 2>/dev/null` : "setsid true 2>/dev/null");
-    if (pause && i + 1 < n) steps.push(`sleep ${pause}`);
+    // Programs by path: a search of the caller's PATH would be denied too.
+    steps.push(MACOS ? `/bin/cat '${outside}/f${i}' 2>/dev/null` : "setsid true 2>/dev/null");
+    if (pause && i + 1 < n) steps.push(`/bin/sleep ${pause}`);
   }
   return steps.join("; ") + "; true";
 }
@@ -417,13 +418,24 @@ describe("proxy", () => {
   const ws = workspace();
   const policy = withNode(preset(ws)).withProxy(["127.0.0.1"]);
 
-  /** The proxied cage, or null on Linux T2, where the proxy is a capability gap (asserted). */
+  /**
+   * The proxied cage, or null on Linux T2 where a seccomp profile refuses pidfd_getfd and the proxy is a
+   * capability gap (asserted). PROCAGE_EXPECT_NET_SUPERVISOR (0 or 1) pins which.
+   */
   function proxied(p, options = {}) {
-    if (tier() === "T2") {
-      assert.throws(() => cage(p, options), (e) => e instanceof CapabilityGapError && e.gaps.some((g) => g.construct === "net-proxy"));
-      return null;
+    if (tier() !== "T2") return cage(p, options);
+    let c = null;
+    try {
+      c = cage(p, options);
+    } catch (e) {
+      assert.ok(
+        e instanceof CapabilityGapError && e.gaps.some((g) => g.construct === "net-proxy" && /pidfd/.test(g.subject ?? "")),
+        e,
+      );
     }
-    return cage(p, options);
+    const expected = process.env.PROCAGE_EXPECT_NET_SUPERVISOR;
+    if (expected !== undefined) assert.equal(c !== null, expected === "1", "NET SUPERVISOR MISMATCH");
+    return c;
   }
 
   it("reaches only the allowlisted upstream", async () => {
