@@ -1,5 +1,6 @@
-//! `unsafe` code exists only in `src/macos/sys.rs` and `src/linux/sys.rs`, and every use there has a
-//! `// SAFETY:` comment in the comment block directly above it.
+//! `unsafe` code exists only in `src/macos/sys.rs`, `src/linux/sys.rs` and the command's
+//! `src/bin/procage/sys.rs`, and every use there has a `// SAFETY:` comment in the comment block
+//! directly above it.
 
 use std::path::{Path, PathBuf};
 
@@ -14,15 +15,27 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Lines that use `unsafe` as a keyword (not in comments or lint names).
+/// Lines that use `unsafe` as a keyword (not in comments, lint names or
+/// prose such as the command's help): the word followed by what only the
+/// keyword is followed by (a block, `fn`, `impl`, `extern`, `trait`, or an
+/// attribute's parenthesis).
 fn unsafe_lines(text: &str) -> Vec<usize> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let keyword = |code: &str, at: usize| {
+        let rest = code[at + "unsafe".len()..].trim_start();
+        !code[..at].ends_with(word)
+            && (rest.is_empty()
+                || rest.starts_with(['{', '('])
+                || ["fn", "impl", "extern", "trait"]
+                    .iter()
+                    .any(|k| rest.strip_prefix(k).is_some_and(|r| !r.starts_with(word))))
+    };
     text.lines()
         .enumerate()
         .filter(|(_, line)| {
             let code = line.split("//").next().unwrap_or("");
-            code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|word| word == "unsafe")
-                && !code.contains("unsafe_code")
+            code.match_indices("unsafe")
+                .any(|(at, _)| keyword(code, at))
         })
         .map(|(i, _)| i)
         .collect()
@@ -31,7 +44,11 @@ fn unsafe_lines(text: &str) -> Vec<usize> {
 #[test]
 fn unsafe_is_confined_to_the_sys_modules_with_safety_comments() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sys = [root.join("src/macos/sys.rs"), root.join("src/linux/sys.rs")];
+    let sys = [
+        root.join("src/macos/sys.rs"),
+        root.join("src/linux/sys.rs"),
+        root.join("src/bin/procage/sys.rs"),
+    ];
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     let mut problems = Vec::new();
@@ -70,5 +87,14 @@ fn unsafe_is_confined_to_the_sys_modules_with_safety_comments() {
 #[test]
 fn the_scanner_finds_what_it_must() {
     assert_eq!(unsafe_lines("let x = unsafe { f() };"), [0]);
+    assert_eq!(
+        unsafe_lines("unsafe fn f() {}\nunsafe impl Send for S {}"),
+        [0, 1]
+    );
+    assert_eq!(
+        unsafe_lines("unsafe extern \"C\" {}\n#[unsafe(no_mangle)]"),
+        [0, 1]
+    );
     assert!(unsafe_lines("#![allow(unsafe_code)]\n// unsafe in a comment").is_empty());
+    assert!(unsafe_lines("    invalid policy, an unsafe report path)").is_empty());
 }

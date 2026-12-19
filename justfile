@@ -41,6 +41,7 @@ test:
     cargo test --workspace
     cargo test -p procage-policy --all-features
     cargo test -p procage --features tokio,proxy --lib --test tokio --test proxy
+    cargo test -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema
 
 # Spawn latency against a plain spawn and sandbox-exec or bwrap; run outside any sandbox.
 bench *ARGS:
@@ -91,11 +92,11 @@ package-docs:
     echo "==> gate: package-docs"
     cargo package -p procage --allow-dirty --list | grep -qx THREAT_MODEL.md \
         || { echo "THREAT_MODEL.md is not in the package" >&2; exit 1; }
-    for file in schema/policy.json schema/policy-v2.json README.md; do
-        cargo package -p procage-cli --allow-dirty --list | grep -qx "$file" \
-            || { echo "procage-cli: $file is not in the package" >&2; exit 1; }
+    for file in schema/policy.json schema/policy-v2.json src/bin/procage/main.rs; do
+        cargo package -p procage --allow-dirty --list | grep -qx "$file" \
+            || { echo "$file is not in the package" >&2; exit 1; }
     done
-    cargo package -p procage -p procage-policy -p procage-proxy -p procage-cli --allow-dirty --no-verify --quiet
+    cargo package -p procage -p procage-policy -p procage-proxy --allow-dirty --no-verify --quiet
     version=$(cargo pkgid -p procage | sed 's/.*[#@]//')
     policy=$(cargo pkgid -p procage-policy | sed 's/.*[#@]//')
     proxy=$(cargo pkgid -p procage-proxy | sed 's/.*[#@]//')
@@ -144,15 +145,17 @@ features:
         cargo check -q -p procage $features
         cargo check -q -p procage $features --target aarch64-unknown-linux-gnu
     done
-    # The command adds serde_json to the library's graph and nothing else;
-    # the schema validator is a test dependency only.
-    extra=$(comm -13 <(cargo tree -p procage -e normal --target all --prefix none | sed 's/ (\*)//' | sort -u) \
-        <(cargo tree -p procage-cli -e normal --target all --prefix none | sed 's/ (\*)//' | sort -u) \
-        | awk '{print $1}' | grep -vx -e procage-cli -e serde_json || true)
+    # The command (feature cli) adds no crate to the library's graph; the
+    # schema validator is a test dependency only.
+    extra=$(comm -3 <(cargo tree -p procage -e normal --target all --prefix none | sed 's/ (\*)//' | sort -u) \
+        <(cargo tree -p procage -e normal --target all --prefix none --features cli | sed 's/ (\*)//' | sort -u) || true)
     if [[ -n "$extra" ]]; then
-        echo "procage-cli adds crates to the library's graph: $extra" >&2; exit 1
+        echo "the cli feature changes the library's graph: $extra" >&2; exit 1
     fi
-    cargo check -q -p procage-cli --target aarch64-unknown-linux-gnu
+    if cargo tree -p procage -e normal --target all --prefix none --no-default-features --features cli | grep -E '^(boon|tokio|mio) '; then
+        echo "the cli feature depends on a test or async crate" >&2; exit 1
+    fi
+    cargo check -q -p procage --features cli --bin procage --target aarch64-unknown-linux-gnu
     # Without the proxy feature a proxy policy builds no cage.
     cargo test -q --locked -p procage --no-default-features --test portable
 
@@ -306,7 +309,7 @@ linux tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=0 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'
 
 # The supervised network (loopback, and proxy-only on T2) in a container under Docker's
 # default seccomp profile with CAP_SYS_PTRACE, which lets that profile allow pidfd_getfd.
@@ -381,4 +384,4 @@ linux-t1 tier="T1":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage-cli && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'

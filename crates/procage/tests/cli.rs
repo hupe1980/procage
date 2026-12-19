@@ -1,6 +1,7 @@
 //! The command's analysis subcommands, help, usage and exit codes (spec
 //! 059). The caged runs are in `run.rs`.
 
+#[path = "cli/support.rs"]
 mod support;
 
 use std::io::Write;
@@ -21,7 +22,7 @@ fn json_out(out: &std::process::Output) -> Value {
 
 #[test]
 fn help_texts_match_the_golden_files() {
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/golden");
     let bless = std::env::var_os("PROCAGE_CLI_BLESS").is_some();
     for (name, args) in [
         ("procage", vec!["--help"]),

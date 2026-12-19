@@ -60,13 +60,17 @@ const policy = Policy.preset("agent_readonly", { workspace: "/path/to/project" }
 const done = await run(policy, ["make"]);
 ```
 
-From the shell (`cargo install procage-cli`; optional, the library needs
-no helper binary):
+From the shell (`cargo install procage --features cli`; optional, the
+library needs no helper binary):
 
 ```sh
 procage run --preset agent_readonly --workspace . -- make
 procage check policy.json --target linux-t2   # what a host cannot enforce, and why
 ```
+
+The command is a thin front end: every answer is the library's, and it
+reads no configuration file and no environment variable. Every command,
+option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli/).
 
 📖 [Documentation](https://hupe1980.github.io/procage) ·
 📚 [API](https://docs.rs/procage) ·

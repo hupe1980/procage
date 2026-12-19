@@ -6,9 +6,9 @@ use crate::args::{Arg, Args, Usage};
 use crate::out::{self, Failure};
 
 /// Format version 2.
-pub const POLICY_V2: &str = include_str!("../schema/policy-v2.json");
+pub const POLICY_V2: &str = include_str!("../../../schema/policy-v2.json");
 /// Any version this build reads.
-pub const POLICY: &str = include_str!("../schema/policy.json");
+pub const POLICY: &str = include_str!("../../../schema/policy.json");
 
 /// The version schemas this build reads, by format version.
 pub const VERSIONS: &[(u32, &str)] = &[(2, POLICY_V2)];

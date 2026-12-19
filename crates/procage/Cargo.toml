@@ -12,13 +12,22 @@ readme = "../../README.md"
 authors.workspace = true
 keywords = ["sandbox", "seatbelt", "landlock", "seccomp", "ai-agents"]
 categories = ["security", "os::macos-apis", "os::linux-apis", "os::unix-apis"]
-include = ["/src", "/THREAT_MODEL.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
+include = ["/src", "/schema", "/THREAT_MODEL.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]
 # Each backend is built for its own OS: render both.
 default-target = "aarch64-apple-darwin"
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
 features = ["tokio", "proxy"]
+
+# The `procage` command (`cargo install procage --features cli`). The
+# binary's name is the library's: documenting it would overwrite the
+# library's docs. The command is documented by its help and the site.
+[[bin]]
+name = "procage"
+path = "src/bin/procage/main.rs"
+required-features = ["cli"]
+doc = false
 
 # Helpers run single-threaded, so the exec tests have their own `main`.
 [[test]]
@@ -44,6 +53,24 @@ required-features = ["proxy"]
 name = "tokio"
 path = "tests/tokio.rs"
 required-features = ["tokio"]
+
+# The command's analysis subcommands, help and exit codes; needs the feature.
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+required-features = ["cli"]
+
+# The command's caged runs on a real kernel; needs the feature.
+[[test]]
+name = "cli_run"
+path = "tests/cli_run.rs"
+required-features = ["cli"]
+
+# The policy JSON Schema against the library's reader; needs the feature.
+[[test]]
+name = "cli_schema"
+path = "tests/cli_schema.rs"
+required-features = ["cli"]
 
 # The async example; needs the feature.
 [[example]]
@@ -74,8 +101,13 @@ default = ["proxy"]
 tokio = ["dep:tokio", "dep:futures-core"]
 # The egress proxy a `Network::Proxy` policy's runs reach the network through.
 proxy = ["dep:procage-proxy"]
+# The `procage` command. It adds no crate to the library's graph: it runs
+# proxy policies, so it needs the proxy.
+cli = ["proxy"]
 
 [dev-dependencies]
+# The JSON Schema 2020-12 validator for the command's schema tests only.
+boon = "0.6"
 tokio = { version = "1.47", default-features = false, features = ["rt-multi-thread", "io-util", "time", "process", "sync"] }
 
 # The workspace set, except that unsafe code is denied rather than forbidden so

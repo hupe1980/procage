@@ -2,7 +2,7 @@
 
 > procage runs child processes in an OS sandbox from Rust, Python, Node.js or the shell: Seatbelt on macOS (without sandbox-exec), Landlock, seccomp and namespaces on Linux. One deny-by-default policy, enforced as written or refused with the reason. No root, no helper binary. Built for AI agent tool calls, MCP servers and build scripts.
 
-Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm install procage` (Node.js 22.12+), `cargo install procage-cli` (the `procage` command). Platforms: macOS (Apple silicon) and Linux 5.13+. Pre-1.0.
+Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm install procage` (Node.js 22.12+), `cargo install procage --features cli` (the `procage` command). Platforms: macOS (Apple silicon) and Linux 5.13+. Pre-1.0.
 
 ## Start
 

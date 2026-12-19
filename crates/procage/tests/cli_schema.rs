@@ -84,17 +84,18 @@ fn every_preset() -> Vec<(String, Policy)> {
 }
 
 fn fixtures(kind: &str) -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = std::fs::read_dir(dir().join("tests/fixtures").join(kind))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .map(|p| {
-            (
-                p.file_name().unwrap().to_string_lossy().into_owned(),
-                read_json(&p),
-            )
-        })
-        .collect();
+    let mut out: Vec<(String, Value)> =
+        std::fs::read_dir(dir().join("tests/cli/fixtures").join(kind))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .map(|p| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    read_json(&p),
+                )
+            })
+            .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(!out.is_empty(), "no {kind} fixtures");
     out
@@ -324,7 +325,7 @@ fn the_site_serves_the_same_files() {
         assert_eq!(
             std::fs::read(&site).unwrap_or_else(|e| panic!("{}: {e}", site.display())),
             std::fs::read(dir().join("schema").join(name)).unwrap(),
-            "{name}: site/static/schema differs from crates/procage-cli/schema"
+            "{name}: site/static/schema differs from crates/procage/schema"
         );
     }
     assert_eq!(v2()["$id"], json!(V2_ID));

@@ -12,7 +12,7 @@ nav = "Command line"
 `procage` is a thin front end to the library: every answer it prints is the library's. It is optional; the library and the Python and Node.js packages never use it.
 
 ```sh
-cargo install procage-cli      # installs `procage` (macOS and Linux)
+cargo install procage --features cli   # installs `procage` (macOS and Linux)
 ```
 
 It reads no configuration file and no environment variable, so a command line means the same thing on every machine.

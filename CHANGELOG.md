@@ -48,8 +48,9 @@ shims). Every replacement is listed under Changed and Removed.
 
 ### Added
 
-- **The `procage` command** (crate `procage-cli`, `cargo install
-  procage-cli`; optional): `run` cages a command, passes its exit status
+- **The `procage` command** (in the `procage` crate behind the `cli`
+  feature, `cargo install procage --features cli`; optional, adds no crate
+  to the library's dependencies): `run` cages a command, passes its exit status
   through (125, 126, 127 when it could not start), forwards signals and
   shows each denial with the narrowest change that would allow it (never
   applied); `--receipt` and `--report` write JSON. `check`, `explain`,

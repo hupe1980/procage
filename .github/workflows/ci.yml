@@ -97,7 +97,7 @@ jobs:
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
       - name: The procage command (caged runs, the schema against the reader)
-        run: cargo test --locked -p procage-cli
+        run: cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: just
@@ -184,7 +184,7 @@ jobs:
         env:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
       - name: The procage command (caged runs, the schema against the reader)
-        run: cargo test --locked -p procage-cli
+        run: cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema
       # The examples build here; the README's quick start also runs here
       # (verbatim, no option, on both tiers), the others run on macOS.
       - name: Examples build, and the quick start runs

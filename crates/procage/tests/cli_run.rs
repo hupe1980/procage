@@ -3,6 +3,7 @@
 //! their escaping (spec 059, SR-001 to SR-008). These fail, never skip,
 //! inside another sandbox.
 
+#[path = "cli/support.rs"]
 mod support;
 
 use std::os::unix::fs::{PermissionsExt, symlink};
