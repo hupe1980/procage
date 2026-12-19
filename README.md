@@ -177,9 +177,7 @@ use a microVM where such an escape is unacceptable.
 
 The [threat model](crates/procage/THREAT_MODEL.md) lists every known escape
 class and its status. A class counts as handled only when caged canaries on
-a real kernel show the refusal. Every change is specified and
-threat-modelled in the open: see the
-[design records](https://github.com/hupe1980/procage/blob/main/specs/README.md).
+a real kernel show the refusal.
 
 ## 🛠️ Development
 

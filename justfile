@@ -199,24 +199,11 @@ planning-paths:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "==> gate: planning-paths"
-    status=0
-    # The crates never cite planning files.
-    if grep -rnE '(concepts|specs|\.specify)/' crates Cargo.toml deny.toml; then
-        echo "planning paths in the crates" >&2; status=1
+    published=(crates bindings site Cargo.toml deny.toml README.md SECURITY.md CHANGELOG.md)
+    [[ -d .github ]] && published+=(.github)
+    if grep -rnIE --exclude-dir=target --exclude-dir=node_modules '(concepts|specs|\.specify)[/]' "${published[@]}"; then
+        echo "planning paths cited in the published tree" >&2; exit 1
     fi
-    # README, SECURITY, the site and CI may link the design records, never private notes.
-    others=(README.md SECURITY.md site justfile)
-    [[ -d .github ]] && others+=(.github)
-    if grep -rnE 'concepts[/]' "${others[@]}"; then
-        echo "private notes cited in the published tree" >&2; status=1
-    fi
-    # The design records stand alone: no private note, consumer, local path or e-mail.
-    records=(specs .specify/memory)
-    pattern='concepts|D-[0-9]{3}|Q-[0-9]{2}\b|F-[0-9]{2}\b|research/0|[Rr]oadmap|speccoder|ordex|\bbilling\b|\bsepa\b|/Users/|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}'
-    if [[ -d specs ]] && grep -rnE --exclude='incoming-*' "$pattern" "${records[@]}"; then
-        echo "private references in the design records" >&2; status=1
-    fi
-    exit $status
 
 # The workflows hold least privilege, and the README's lane table names
 # exactly the runners CI uses.
