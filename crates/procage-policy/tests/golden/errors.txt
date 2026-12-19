@@ -91,9 +91,6 @@ HostError::Label
 HostError::Number
   plain: numeric host that is no address
 
-AllowlistError::Empty
-  plain: the allowlist is empty
-
 AllowlistError::TooWide
   plain: allowlist entry *.com would allow too much
 

@@ -235,7 +235,6 @@ fn golden() {
     g.all(
         "AllowlistError",
         variants!(AllowlistError;
-            Empty => [AllowlistError::Empty],
             TooWide => [AllowlistError::TooWide("*.com".to_string())],
             Invalid => [AllowlistError::Invalid {
                 entry: "a..b".to_string(),

@@ -692,12 +692,12 @@ fn flows_waiting_for_a_decision_hold_the_run_s_connections() {
         let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(5));
         Ok(false)
     });
+    let mut limits = Limits::default();
+    limits.connections = 2;
+    limits.timeout = Duration::from_secs(5);
     let proxy = Proxy::new(Allowlist::new(Vec::<String>::new()).unwrap())
         .with_decider(decider)
-        .with_limits(Limits {
-            connections: 2,
-            timeout: Duration::from_secs(5),
-        });
+        .with_limits(limits);
     let served = serve(&proxy);
     let mut first = served.http();
     write!(first, "CONNECT a.test:443 HTTP/1.1\r\n\r\n").unwrap();

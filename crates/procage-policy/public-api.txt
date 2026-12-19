@@ -2242,7 +2242,6 @@ impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::name::Tag
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::name::Tag
 pub mod procage_policy::net
 #[non_exhaustive] pub enum procage_policy::net::AllowlistError
-pub procage_policy::net::AllowlistError::Empty
 pub procage_policy::net::AllowlistError::Invalid
 pub procage_policy::net::AllowlistError::Invalid::entry: alloc::string::String
 pub procage_policy::net::AllowlistError::Invalid::reason: alloc::string::String
@@ -3720,7 +3719,6 @@ impl core::marker::UnsafeUnpin for procage_policy::policy::Access
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::policy::Access
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::policy::Access
 #[non_exhaustive] pub enum procage_policy::AllowlistError
-pub procage_policy::AllowlistError::Empty
 pub procage_policy::AllowlistError::Invalid
 pub procage_policy::AllowlistError::Invalid::entry: alloc::string::String
 pub procage_policy::AllowlistError::Invalid::reason: alloc::string::String

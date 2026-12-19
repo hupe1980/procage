@@ -100,6 +100,8 @@ fn reasons() -> Vec<(&'static str, Reason)> {
         Unresolved => [Reason::Unresolved],
         Malformed => [Reason::Malformed("no Host header".to_string())],
         Busy => [Reason::Busy],
+        Denied => [Reason::Denied],
+        Undecided => [Reason::Undecided("the decider timed out".to_string())],
     )
 }
 
