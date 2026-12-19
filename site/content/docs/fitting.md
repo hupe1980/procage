@@ -51,7 +51,7 @@ Each `Relaxed` holds:
 
 - `gap`: the `CapabilityGap` the host reported (construct, target, subject path);
 - `relaxation`: the change made;
-- `lift`: what would make the construct enforceable: tier T1 (user namespaces), a newer Landlock ABI, or either. On macOS, where gaps are rare, the lift is unknown.
+- `lift`: what would make the construct enforceable: tier T1 (user namespaces), a newer Landlock ABI, or either. `tier1_with_snapshot` says tier T1 enforces it only with the spawn snapshot accepted (`LowerOptions::accept_spawn_snapshot`), as for a hard-deny class under a writable tree, which T1 keeps out with masks made at spawn: "tier T1 (user namespaces) with the spawn snapshot accepted would enforce it". On macOS, where gaps are rare, the lift is unknown.
 
 Its `Display` is one line for your user. Show it: a relaxation is a weaker sandbox. Relaxations are also recorded in each [receipt](@/docs/receipts.md).
 

@@ -237,6 +237,7 @@ fn a_fit_relaxation_is_listed_with_its_lift() {
             r.lift,
             procage::ReceiptLift {
                 tier1: true,
+                tier1_with_snapshot: false,
                 landlock_abi: None
             }
         );

@@ -434,12 +434,9 @@ impl Cage {
             cmd.env(k, v);
         }
         let args = bound(grants);
-        // Linux ends a child with the thread that spawned it: spawn on the
-        // process's long-lived spawner, so a run outlives a short-lived
-        // Python thread that started it.
-        let cage = self.inner.clone();
+        let cage = &self.inner;
         let child = py
-            .detach(move || common::on_spawner(move || cage.spawn_with(&mut cmd, &args)))
+            .detach(move || cage.spawn_with(&mut cmd, &args))
             .map_err(|e| spawn_error(py, e))?;
         Ok(Run {
             pid: child.id(),

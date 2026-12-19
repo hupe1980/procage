@@ -322,6 +322,30 @@ fn child_entry() {
         }
         "outer-env" => outer_env(),
         "cleared-env" => cleared_env(),
+        "thread-spawn" => {
+            // Uncaged: spawns a caged sleeper from a thread that exits,
+            // reports whether the run outlived the thread, then waits to be
+            // killed.
+            let tier = match std::env::var("PROCAGE_TIER").as_deref() {
+                Ok("T1") => Tier::T1,
+                _ => Tier::T2,
+            };
+            let cage = Cage::with_options(&base(), &options(tier)).unwrap();
+            let child = std::thread::spawn(move || {
+                let mut cmd = Command::new("/bin/sleep");
+                cmd.arg("30");
+                cage.spawn(&mut cmd).unwrap()
+            })
+            .join()
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let pid = child.id();
+            println!("procage-result: {pid} {}", testing::alive(pid));
+            // Kept: dropping the handle would end the run.
+            std::mem::forget(child);
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         ops => ops.split(';').map(op).collect::<Vec<_>>().join(" "),
     };
     println!("procage-result: {result}");
@@ -878,6 +902,61 @@ fn gone_within(pid: u32, timeout: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     false
+}
+
+/// The parent-death signal belongs to the thread that forked: a run
+/// spawned from a thread that exits right after must still run to its end.
+#[test]
+fn a_run_outlives_the_thread_that_spawned_it() {
+    for tier in tiers() {
+        let mut p = base();
+        p.process.fork = true;
+        let cage = Cage::with_options(&p, &options(tier)).unwrap();
+        let mut child = std::thread::spawn(move || {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 0.3; exit 7"]);
+            cage.spawn(&mut cmd).unwrap()
+        })
+        .join()
+        .unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(7), "{tier}: {status:?}");
+    }
+}
+
+/// A run spawned from a short-lived thread still dies with its parent
+/// process.
+#[test]
+fn a_run_spawned_from_a_thread_dies_with_the_process() {
+    use std::io::BufRead;
+    for tier in tiers() {
+        let mut helper = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+            .env("PROCAGE_CHILD", "thread-spawn")
+            .env("PROCAGE_TIER", tier.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let line = std::io::BufReader::new(helper.stdout.take().unwrap())
+            .lines()
+            .find_map(|l| {
+                l.ok()
+                    .and_then(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
+            })
+            .expect("the helper reports its run");
+        let (pid, alive) = line.split_once(' ').unwrap();
+        let pid: u32 = pid.parse().unwrap();
+        assert_eq!(alive, "true", "{tier}: the run died with the thread");
+        assert!(testing::alive(pid), "{tier}");
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+        assert!(
+            gone_within(pid, Duration::from_secs(2)),
+            "{tier}: the run outlived its parent process"
+        );
+    }
 }
 
 #[test]
@@ -1712,6 +1791,63 @@ fn a_refused_call_suggests_its_class_waiver() {
         assert_ne!(line, EPERM.to_string(), "{tier:?}: still refused");
         assert!(by_op(&record, "ptrace").is_empty(), "{tier:?} {record:#?}");
     }
+}
+
+/// A suggestion for a file not created yet is usable on Linux: the literal
+/// write rule creates the file empty (mode 0600) at spawn and grants
+/// exactly it; its neighbour stays refused. A dangling link at the name is
+/// not followed: the spawn fails and its target is not created.
+#[test]
+fn a_suggested_grant_on_a_missing_file_is_usable() {
+    use procage::{DeniedBy, Suggestion, Violation, ViolationKind, suggest};
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("suggest-missing");
+    let literal = || CageOptions::default().with_lower(masked().allow(Construct::FsLiteral));
+    for tier in tiers() {
+        let file = d.join(format!("new-{tier}"));
+        let other = d.join(format!("other-{tier}"));
+        let p = base();
+        let denial = Violation::new(
+            ViolationKind::Write,
+            Some(file.to_str().unwrap().into()),
+            DeniedBy::NotGranted,
+        );
+        let s = suggest(&p, &denial).expect("a grant");
+        assert_eq!(
+            s,
+            Suggestion::Allow(FsRule::new(Access::Write, FsTarget::Literal(abs(&file))))
+        );
+        let cage = Cage::with_options(
+            &child_policy(for_tier(s.apply(&p), tier)),
+            &literal().with_tier(tier),
+        )
+        .unwrap();
+        let ops = format!("write:{};write:{}", file.display(), other.display());
+        assert_eq!(
+            run_in(&cage, &ops, &SpawnArgs::new()),
+            format!("ok {EACCES}"),
+            "{tier}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"x", "{tier}");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{tier}: {mode:o}");
+        assert!(!other.exists(), "{tier}");
+    }
+    let target = d.join("target");
+    let link = d.join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut p = base();
+    p.fs.push(FsRule::new(Access::Write, FsTarget::Literal(abs(&link))));
+    let cage = Cage::with_options(
+        &child_policy(for_tier(p, Tier::T2)),
+        &literal().with_tier(Tier::T2),
+    )
+    .unwrap();
+    let err = cage
+        .spawn(&mut child_command("write:/dev/null"))
+        .unwrap_err();
+    assert!(matches!(err, SpawnError::Path { .. }), "{err}");
+    assert!(!target.exists(), "the link was followed");
 }
 
 /// The receiver yields while the child runs, the record stays open

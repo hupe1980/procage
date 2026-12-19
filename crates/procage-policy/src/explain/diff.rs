@@ -188,7 +188,7 @@ fn linux_keys(policy: &Policy, plan: &LinuxPlan) -> Vec<(Key, Decider)> {
     let mut out = Vec::new();
     for rule in &plan.landlock.rules {
         let paths = match &rule.target {
-            RuleTarget::Path(p) | RuleTarget::PathIfExists(p) => {
+            RuleTarget::Path(p) | RuleTarget::WriteFile(p) | RuleTarget::PathIfExists(p) => {
                 PathSet::Subpath(p.as_bytes().to_vec())
             }
             RuleTarget::Grant(g) => PathSet::Grant(g.clone()),

@@ -446,33 +446,23 @@ impl Proc {
             Err(e) => Err(e),
         }
     }
+}
 
-    /// Waits for the process, blocking. A tokio child is waited for without
-    /// being reaped (tokio keeps its status: it may not be waited for
-    /// twice), then collected; only the end of a run calls this, after the
-    /// run's processes were killed.
-    pub(crate) fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
-        match self {
-            Proc::Std(c) => c.wait(),
-            #[cfg(feature = "tokio")]
-            Proc::Tokio(c) => loop {
-                if let Some(status) = c.try_wait()? {
-                    return Ok(status);
-                }
-                let Some(pid) = c.id() else {
-                    continue;
-                };
-                let Ok(pid) = libc::pid_t::try_from(pid) else {
-                    return Err(io::Error::other("pid out of range"));
-                };
-                // ECHILD: reaped meanwhile; `try_wait` gives its status.
-                match crate::backend::wait_exit(pid) {
-                    Ok(()) => {}
-                    Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {}
-                    Err(e) => return Err(e),
-                }
-            },
+/// Reaps a killed process that did not exit in time, off the caller's
+/// thread: ending a run never blocks without a bound. A std child is
+/// waited for on a thread of its own; a tokio child is reaped by tokio
+/// once dropped. Without a thread the process stays a zombie.
+pub(crate) fn reap_later(proc: Proc) {
+    match proc {
+        Proc::Std(mut child) => {
+            let _ = std::thread::Builder::new()
+                .name("procage-reaper".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
         }
+        #[cfg(feature = "tokio")]
+        Proc::Tokio(child) => drop(child),
     }
 }
 

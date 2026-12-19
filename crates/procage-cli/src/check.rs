@@ -154,7 +154,10 @@ pub fn gap_lines(policy: &Policy, gaps: &[CapabilityGap], consent: &Consent) -> 
             s.push_str(&format!("      accept: {}\n", accept.join(" or ")));
         }
         if let Some(lift) = target::lift_of(policy, gap, &options) {
-            s.push_str(&format!("      lift: {lift}\n"));
+            s.push_str(&format!(
+                "      lift: {}\n",
+                target::command_terms(&lift.to_string())
+            ));
         }
     }
     s

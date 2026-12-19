@@ -207,12 +207,18 @@ fn relax_one(policy: &mut Policy, gap: &CapabilityGap, r: Relaxation) -> bool {
     }
 }
 
-/// What would make a gap enforceable on Linux: tier T1 (user namespaces), a
-/// newer Landlock ABI, or either. Neither means unknown.
+/// What would make a gap enforceable on Linux: tier T1 (user namespaces),
+/// possibly only with the spawn snapshot accepted, a newer Landlock ABI, or
+/// either. Neither means unknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Lift {
     /// Tier T1 at the same ABI lifts it.
     pub tier1: bool,
+    /// Tier T1 lifts it only with the spawn snapshot accepted
+    /// ([`LowerOptions::accept_spawn_snapshot`]), as for a hard-deny class
+    /// under a writable tree, which T1 keeps out through its masks at
+    /// spawn. Implies `tier1`.
+    pub tier1_with_snapshot: bool,
     /// The lowest Landlock ABI on the same tier that lifts it.
     pub landlock_abi: Option<u8>,
 }
@@ -226,12 +232,14 @@ impl Lift {
 
 impl fmt::Display for Lift {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let t1 = if self.tier1_with_snapshot {
+            "tier T1 (user namespaces) with the spawn snapshot accepted"
+        } else {
+            "tier T1 (user namespaces)"
+        };
         match (self.tier1, self.landlock_abi) {
-            (true, Some(abi)) => write!(
-                f,
-                "tier T1 (user namespaces) or Landlock ABI {abi} would enforce it"
-            ),
-            (true, None) => f.write_str("tier T1 (user namespaces) would enforce it"),
+            (true, Some(abi)) => write!(f, "{t1} or Landlock ABI {abi} would enforce it"),
+            (true, None) => write!(f, "{t1} would enforce it"),
             (false, Some(abi)) => write!(f, "Landlock ABI {abi} would enforce it"),
             (false, None) => f.write_str("no tier or kernel procage knows would enforce it"),
         }
@@ -249,9 +257,10 @@ fn still(policy: &Policy, gap: &CapabilityGap, target: Target, options: &LowerOp
     }
 }
 
-/// What lifts `gap`, found by lowering `policy` for tier T1 and for newer
-/// Landlock ABIs up to `max_abi`. A gap lowering does not report (found at
-/// spawn) has an unknown lift.
+/// What lifts `gap`, found by lowering `policy` for tier T1 (with
+/// `options`, and failing that with the spawn snapshot accepted too) and
+/// for newer Landlock ABIs up to `max_abi`. A gap lowering does not report
+/// (found at spawn) has an unknown lift.
 pub fn lift(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions, max_abi: u8) -> Lift {
     let Target::Linux { tier, landlock_abi } = gap.target else {
         return Lift::default();
@@ -259,16 +268,19 @@ pub fn lift(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions, max_ab
     if !still(policy, gap, gap.target, options) {
         return Lift::default();
     }
-    let tier1 = tier == Tier::T2
-        && !still(
-            policy,
-            gap,
-            Target::Linux {
-                tier: Tier::T1,
-                landlock_abi,
-            },
-            options,
-        );
+    let t1 = Target::Linux {
+        tier: Tier::T1,
+        landlock_abi,
+    };
+    let (tier1, tier1_with_snapshot) = if tier != Tier::T2 {
+        (false, false)
+    } else if !still(policy, gap, t1, options) {
+        (true, false)
+    } else {
+        let snapshot = options.clone().accept_spawn_snapshot();
+        let lifts = snapshot != *options && !still(policy, gap, t1, &snapshot);
+        (lifts, lifts)
+    };
     let landlock_abi = (landlock_abi.saturating_add(1)..=max_abi).find(|&abi| {
         !still(
             policy,
@@ -282,6 +294,7 @@ pub fn lift(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions, max_ab
     });
     Lift {
         tier1,
+        tier1_with_snapshot,
         landlock_abi,
     }
 }

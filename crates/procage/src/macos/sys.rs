@@ -340,6 +340,17 @@ pub(crate) fn setpgid_self() -> Result<(), i32> {
     }
 }
 
+/// Moves the calling process into process group `pgid` of its session;
+/// 0 or the errno (for procage's tests: a child that leaves its group).
+pub(crate) fn join_group(pgid: libc::pid_t) -> i32 {
+    // SAFETY: a plain system call.
+    if unsafe { libc::setpgid(0, pgid) } == 0 {
+        0
+    } else {
+        errno()
+    }
+}
+
 /// `setrlimit(resource, {cur, max})`.
 pub(crate) fn setrlimit(resource: c_int, cur: u64, max: u64) -> Result<(), i32> {
     let lim = libc::rlimit {
@@ -832,35 +843,6 @@ pub(crate) fn wait_exit_for(pid: libc::pid_t, limit: std::time::Duration) -> std
             Some(libc::ESRCH) => return Ok(true),
             Some(libc::EINTR) => {}
             _ => return Err(e),
-        }
-    }
-}
-
-/// Waits until the child `pid` has exited, without reaping it
-/// (`waitid` with `WNOWAIT`): whoever owns its status collects it after.
-#[cfg(feature = "tokio")]
-pub(crate) fn wait_exit(pid: libc::pid_t) -> std::io::Result<()> {
-    let Ok(id) = libc::id_t::try_from(pid) else {
-        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
-    };
-    loop {
-        // SAFETY: an all-zero `siginfo_t` is valid.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a valid out-pointer for the call.
-        let rc = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                id,
-                &raw mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if rc == 0 {
-            return Ok(());
-        }
-        let e = std::io::Error::last_os_error();
-        if e.kind() != std::io::ErrorKind::Interrupted {
-            return Err(e);
         }
     }
 }

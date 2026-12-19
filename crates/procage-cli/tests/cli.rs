@@ -165,6 +165,11 @@ fn check_names_each_gap_with_the_argument_that_accepts_it() {
         t.contains("tier T1 (user namespaces) would enforce it"),
         "{t}"
     );
+    // The library's lift, in the command's terms.
+    assert!(
+        t.contains("tier T1 (user namespaces) with --accept spawn-snapshot would enforce it"),
+        "{t}"
+    );
     let out = args(&["--json"]);
     assert_eq!(out.status.code(), Some(1));
     let doc = json_out(&out);
@@ -181,7 +186,7 @@ fn check_names_each_gap_with_the_argument_that_accepts_it() {
     assert_eq!(protect["subject"], "/w/.git");
     assert_eq!(protect["accept"], json!(["--relax leave-out-protect"]));
     assert_eq!(protect["lift"]["tier1"], true);
-    assert_eq!(protect["lift"]["tier1_accept"], json!([]));
+    assert_eq!(protect["lift"]["tier1_with_snapshot"], false);
     // A hard-deny class under a writable tree: T1 enforces it only with the
     // spawn snapshot accepted, and the lift says so.
     let handoff = doc["gaps"]
@@ -192,10 +197,7 @@ fn check_names_each_gap_with_the_argument_that_accepts_it() {
         .unwrap();
     assert_eq!(handoff["accept"], json!(["--relax waive:trust-handoff"]));
     assert_eq!(handoff["lift"]["tier1"], true);
-    assert_eq!(
-        handoff["lift"]["tier1_accept"],
-        json!(["--accept spawn-snapshot"])
-    );
+    assert_eq!(handoff["lift"]["tier1_with_snapshot"], true);
     let out = args(&[
         "--relax",
         "leave-out-protect",

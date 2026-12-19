@@ -176,12 +176,13 @@ threatspec:
     sha256: 7e47c2db7e2a7161e424921855dc6191a2dedfc20ed8a315105e15f33ea67368
   - path: spec.md
     sections:
+      'Amendment 2026-12-19: the library''s lift': 0065e02d143f2b8e
       Assumptions: bc5b78570546fc0e
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: e6fc585595ca7ed8
       Clarifications › Session 2026-12-18 (plan): 003c586aff4f2284
       Context: 2d19e4494328c79a
-      'Feature Specification: A `procage` command — try, debug and script a policy without writing code; a published JSON Schema': 586a2993c9f7ccd5
+      'Feature Specification: A `procage` command — try, debug and script a policy without writing code; a published JSON Schema': 68b133b51ffa86d2
       Requirements: e3b0c44298fc1c14
       Requirements › Functional Requirements: 131aea5397dec610
       Requirements › Key Entities: a2a7b8e9da9c9073
@@ -194,7 +195,7 @@ threatspec:
       'User Scenarios & Testing › User Story 3 - Ask why, and what a change allows (Priority: P2)': f80eb0ff00f3d119
       'User Scenarios & Testing › User Story 4 - An editor checks a policy as it is written (Priority: P2)': 3597ebaaaba54b73
       'User Scenarios & Testing › User Story 5 - Cage a command from any language (Priority: P3)': 0be269a421add69f
-    sha256: 3431e5d641844b7316312cd42403dd789ab4cddac7af0fc1bb8e69f23674234e
+    sha256: 948d3200bf1b7dcb881ea3636b5473dda51ad29fe595a555a95780bcf12adde3
   surfaces:
   - external-input
   - persistent-store

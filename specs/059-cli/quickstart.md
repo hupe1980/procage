@@ -21,7 +21,7 @@ tiers), `just ci`.
 - The commands above behave as the contract says: `check` exits 0 on the
   host and 1 on `linux-t2:11` (the trust-handoff class under the writable
   workspace, with `--relax waive:trust-handoff` and a lift of "tier T1
-  with --accept spawn-snapshot"); the `run` write outside the workspace
+  (user namespaces) with --accept spawn-snapshot"); the `run` write outside the workspace
   is denied, reported with its suggestion, and the shell's status (1) is
   passed through; `explain` of the not-yet-existing hook answers for the
   path once created, denied by the trust-handoff class.

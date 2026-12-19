@@ -240,7 +240,7 @@ pub(crate) fn decide(
     let reached = |p: &Path| {
         plan.landlock.rules.iter().any(|r| {
             r.access.contains(AccessFs::RESOLVE_UNIX)
-                && matches!(&r.target, RuleTarget::Path(a) | RuleTarget::PathIfExists(a) if p.starts_with(to_path(a)))
+                && matches!(&r.target, RuleTarget::Path(a) | RuleTarget::WriteFile(a) | RuleTarget::PathIfExists(a) if p.starts_with(to_path(a)))
         })
     };
     for f in findings {

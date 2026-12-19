@@ -43,6 +43,11 @@ impl Cage {
             return Err(SpawnError::NoRuntime);
         }
         let launch = self.launch(command.as_std_mut(), args)?;
+        // On Linux, forked on a thread of the run's own: the parent-death
+        // signal belongs to the thread that forks.
+        #[cfg(target_os = "linux")]
+        let spawned = crate::backend::spawner::spawn_tokio(command);
+        #[cfg(not(target_os = "linux"))]
         let spawned = command.spawn();
         launch.release(command.as_std_mut());
         match spawned {

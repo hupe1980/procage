@@ -577,6 +577,22 @@ fn child_entry() {
             return;
         }
         "sleeper-exit" => format!("{}", testing::spawn_sleeper(false).unwrap()),
+        "join-group" => {
+            // Leaves its own process group for a sleeper's: the group the
+            // run's end kills is then empty.
+            use std::os::unix::process::CommandExt;
+            let mut sleeper = Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let rc = testing::join_group(sleeper.id());
+            println!("procage-result: {rc} {}", sleeper.id());
+            // Outlives the sleeper: only a kill ends it.
+            let _ = sleeper.wait();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         "tmpdir" => {
             let dir = std::env::var("TMPDIR").unwrap_or_default();
             let wrote = std::fs::write(Path::new(&dir).join("f"), "x").is_ok();
@@ -792,6 +808,41 @@ fn dropping_the_handle_kills_every_descendant() {
             "descendant {pid} survived"
         );
     }
+}
+
+/// A child that joined another process group of its session is still
+/// killed, and dropping its handle returns at once: the run's end kills
+/// the child by pid, not only through its group. (Killed only through the
+/// group, the child lived on and the drop blocked in `wait4`; the bounded
+/// wait alone would return after five seconds.)
+#[test]
+fn a_child_that_left_its_group_is_still_ended() {
+    // In the caller's session the child leads only its group, so it may
+    // leave it (a session leader may not).
+    let mut p = forking_policy();
+    p.tty = Tty::Inherit;
+    let (child, line) = start("join-group", p);
+    let (rc, sleeper) = line.split_once(' ').unwrap();
+    assert_eq!(rc, "0", "setpgid");
+    let sleeper: u32 = sleeper.parse().unwrap();
+    let leader = child.id();
+    let (done, dropped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(child);
+        let _ = done.send(());
+    });
+    assert!(
+        dropped.recv_timeout(Duration::from_secs(3)).is_ok(),
+        "dropping the handle blocked"
+    );
+    assert!(
+        gone_within(leader, Duration::from_secs(1)),
+        "the child survived"
+    );
+    assert!(
+        gone_within(sleeper, Duration::from_secs(1)),
+        "its descendant survived"
+    );
 }
 
 #[test]

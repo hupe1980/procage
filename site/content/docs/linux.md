@@ -35,7 +35,7 @@ A `Cage` lowers the policy for the tier and the kernel's Landlock ABI; a constru
 
 If any step fails, the target never runs and `SpawnError::Apply` names the step. The child holds no capabilities, not even in its bounding set.
 
-The parent-death signal belongs to the thread that spawned the child, not to the process: when that thread exits, the run is killed. Spawn from a thread that lives as long as the run (the main thread, a long-lived worker or async runtime thread). The Python and Node.js packages spawn on one process-wide thread of their own for this reason.
+The parent-death signal belongs to the thread that forks the child, not to the process: were that thread to exit, the kernel would kill the run. So each spawn (`spawn`, `spawn_async`, the Python and Node.js packages) forks on a thread of the run's own, started by the calling thread, which lives until the child has exited; the calling thread waits for the fork. A run therefore outlives the thread that started it (a pool worker, a Python thread, tokio's blocking threads) and still dies with the process. Started by the calling thread, the run's thread passes on what a fork there would have: that thread's seccomp filters, Landlock domain, `no_new_privs`, credentials and namespaces.
 
 ## Landlock ABIs
 

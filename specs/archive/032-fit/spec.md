@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-01
 
-**Status**: Shipped in 0.1.0 (2026-11-01)
+**Status**: Shipped in 0.1.0 (2026-11-01); amended 2026-12-19 (the lift of a class under a writable tree)
 
 **Input**: User description: "Keep going. Research it. We want a great DX." Need reported by a consumer harness: fitting a profile to the host.
 
@@ -164,3 +164,18 @@ The crate docs show fitting with relaxations and printing the list.
 - Lowering stays pure and deterministic, so re-lowering is a faithful
   oracle for "what lifts this gap" (data-class gaps found at spawn from the
   home directories are not reproduced by lowering; their lift is unknown).
+
+## Amendment 2026-12-19: tier T1 with the spawn snapshot
+
+Found in use: on Linux T2 the lift of a hard-deny class under a writable
+tree said no tier or kernel would enforce it, because lowering for tier T1
+with the caller's options still reports the class as a spawn-snapshot
+approximation. Tier T1 does enforce it once that approximation is
+accepted. The lift now lowers for tier T1 a second time with the spawn
+snapshot accepted (`LowerOptions::accept_spawn_snapshot`) and says so:
+`Lift::tier1_with_snapshot` (and `ReceiptLift::tier1_with_snapshot`),
+displayed as "tier T1 (user namespaces) with the spawn snapshot accepted
+would enforce it". SR-003 holds unchanged: the lift is still derived by
+lowering. The socket classes, whose gaps come from the host at spawn, are
+lifted the same way. Tested in `procage-policy` (`tests/fit.rs`), and the
+command's check now prints the library's answer.

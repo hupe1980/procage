@@ -290,12 +290,6 @@ impl BulkLister {
     }
 }
 
-/// Waits until the child `pid` has exited, without reaping it.
-#[cfg(feature = "tokio")]
-pub(crate) fn wait_exit(pid: libc::pid_t) -> io::Result<()> {
-    sys::wait_exit(pid)
-}
-
 fn libsandbox() -> Result<&'static sys::Libsandbox, Unsupported> {
     sys::Libsandbox::get().map_err(|symbol| Unsupported::Symbol {
         symbol,
@@ -1090,6 +1084,12 @@ pub mod testing {
     /// Whether the calling process leads its own process group.
     pub fn is_group_leader() -> bool {
         sys::is_group_leader()
+    }
+
+    /// Moves the calling process into process group `pgid` of its
+    /// session: 0 or the errno.
+    pub fn join_group(pgid: u32) -> i32 {
+        libc::pid_t::try_from(pgid).map_or(libc::EINVAL, sys::join_group)
     }
 
     /// Contends for dyld's locks until `stop` is set.

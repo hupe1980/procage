@@ -132,9 +132,32 @@ threatspec:
   - agent
   sources:
   - path: plan.md
+    sections:
+      Complexity Tracking: 903ea500e7ccf842
+      Constitution Check: 3c8ba91c09b785c1
+      'Implementation Plan: Fitting a policy to the host': b4251037e4eab638
+      Project Structure: 632ed75ae2c9fc65
+      Summary: d2c9aa98af72093f
+      Technical Context: 91df046484254d1c
     sha256: 826b72eafa7b43e77be289946f98e303335ad8605cdf8ffbc3801babf483dfee
   - path: spec.md
-    sha256: 50a1eaa4c5aa2b0c6504e4307e902f2d7c66a2c6833becc71a0d61e899a544a5
+    sections:
+      'Amendment 2026-12-19: tier T1 with the spawn snapshot': d12ea86c105a335d
+      Assumptions: 4cca05027b43b9df
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-11-01: 09ff536d7384bdac
+      Context: 126ec4bfeb16cca8
+      'Feature Specification: Fitting a policy to the host': 83cdc2316d3d26e5
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: b321d5223b231935
+      Success Criteria: e3b0c44298fc1c14
+      Success Criteria › Measurable Outcomes: f3c8475a78e66f09
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: 6b2622a545ec1a17
+      'User Scenarios & Testing › User Story 1 - A harness runs on more hosts in one call (Priority: P1)': 584a53a121208c6b
+      'User Scenarios & Testing › User Story 2 - The harness can say what would lift each limit (Priority: P1)': 53fa1f79cf898965
+      'User Scenarios & Testing › User Story 3 - Docs show the pattern (Priority: P2)': ba6c42e0728070b5
+    sha256: fd55a908e84ffa281226a09d49a4bbdab37d24885317a432662ffac7acf5e346
   surfaces:
   - external-input
   version: '0.1'

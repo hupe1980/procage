@@ -132,9 +132,35 @@ threatspec:
   - agent
   sources:
   - path: plan.md
+    sections:
+      Constitution Check: 812112fcc76a3dbc
+      Decisions (implementation): 96ba8d5ee743c86d
+      Design: e3b0c44298fc1c14
+      Design › Derivation (`procage::suggest(&Policy, &Violation) -> Option<Suggestion>`): feddfab1c3774083
+      Design › Records: fbaefc317d03617d
+      Design › Types (`procage-policy`, new module `suggest`): d588611f6af483b8
+      'Implementation Plan: Grant on denial': 3564c0ae35c83333
+      Tests (the kernel is the oracle): 9b699205457c9b05
     sha256: 763f75fd505e82b0441791091bd5a88ae7bc58bceaf0fbf49c61f6349d69b538
   - path: spec.md
-    sha256: b95214930b86261968234f42b4005d878019abdad0a5abc09660fc17e4cd6917
+    sections:
+      'Amendment 2026-12-19: a grant for a file not yet created, on Linux': 180817d7896a5eff
+      Assumptions: 55590762485cda47
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-11-01: 06a92e578e48abd8
+      Clarifications › Session 2026-11-03: be13608dc71b3c91
+      Context: e3309db3194f90d0
+      'Feature Specification: Grant on denial': b0182c1c036957ad
+      Out of Scope: f7b96e0ddaa0f9d9
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: d4bae68ff0e73cf2
+      Requirements › Key Entities: 88eba8d033d2c62f
+      Success Criteria: 66a7d1488d68e84b
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: e80df21d3fe52eea
+      'User Scenarios & Testing › User Story 1 - A denial becomes an approvable suggestion (Priority: P1)': 02e47b99154c1305
+      'User Scenarios & Testing › User Story 2 - Approvals are explicit and recorded (Priority: P2)': 60b22c6eaf0c4674
+    sha256: 8c8a25acc9ca54a5f621698907ac15cc60e6fe699e82b5dd494b46028200e2f3
   surfaces:
   - external-input
   - authorization

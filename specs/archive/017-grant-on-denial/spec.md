@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-01
 
-**Status**: Shipped in 0.5.0 (2026-11-03)
+**Status**: Shipped in 0.5.0 (2026-11-03); amended 2026-12-19 (a missing file's grant is usable on Linux)
 
 **Input**: When a caged command is denied something it legitimately needs, the user should be able to allow it — once, for the session, or permanently — without rewriting the policy by hand. Other agent sandboxes ask for "elevated permissions with a reason" or offer "sandbox expansion". procage already reports typed violations and offers named relaxations; it should turn one into the other, safely.
 
@@ -160,3 +160,17 @@ operation succeed, and nothing else changes in the plan.
 
 - Mid-run grants (until the kernels support them safely).
 - Any approval UI or storage.
+
+## Amendment 2026-12-19: a grant for a file not yet created, on Linux
+
+Found in use: a suggestion for a file the child tried to create gave a
+literal write rule, and on Linux the next spawn failed (`No such file or
+directory`): a literal rule binds to the file's inode at spawn. FR-002
+stands (no parent directory, subpath or glob). The Linux lowering now
+marks a literal write rule's target as a file to create
+(`RuleTarget::WriteFile`): when it is missing and its directory exists,
+the spawn creates it empty first (mode `0600`, `O_EXCL`, so never through
+a link at its name), and the rule grants exactly that file. Read and exec
+rules, and a missing directory, still fail the spawn. Caged test on T1 and
+T2: the respawn writes the file and its neighbour stays refused; a
+dangling link at the name fails the spawn and its target is not created.

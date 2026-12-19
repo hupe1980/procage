@@ -99,7 +99,7 @@ procage check policy.json --target linux-t2  # another target, without running a
 policy.json: not enforceable as written on linux-t2:11: 1 capability gap(s)
   - hd-trust-handoff on Linux T2 (Landlock ABI 11): not supported: a write rule reaches the class's names, and tier T2 (Landlock without namespaces) cannot deny inside a writable tree. …
       accept: --relax waive:trust-handoff
-      lift: tier T1 (user namespaces) would enforce it with --accept spawn-snapshot
+      lift: tier T1 (user namespaces) with --accept spawn-snapshot would enforce it
 ```
 
 `--target` takes `macos`, `linux-t1` or `linux-t2`, optionally with a Landlock ABI (`linux-t2:6`; default 11, the newest the backend uses). An invalid document exits 2 with the place of the error; `--json` prints one document for tools.

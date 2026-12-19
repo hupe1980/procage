@@ -377,10 +377,16 @@ pub(super) fn lower(
                     construct,
                     Outcome::Approximated,
                     subject,
-                    "bound to the file's inode at spawn; a rename-replace loses the rule",
+                    "bound to the file's inode at spawn; a rename-replace loses the rule; \
+                     a write rule's file missing at spawn is created empty first",
                 ) {
+                    let target = if access == Access::Write {
+                        RuleTarget::WriteFile(p.clone())
+                    } else {
+                        RuleTarget::Path(p.clone())
+                    };
                     landlock.rules.push(LandlockRule {
-                        target: RuleTarget::Path(p.clone()),
+                        target,
                         access: rights(access, handled).intersect(AccessFs::FILE_RIGHTS),
                     });
                 }

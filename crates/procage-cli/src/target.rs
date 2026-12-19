@@ -166,58 +166,29 @@ pub fn accept_args(gap: &CapabilityGap) -> Vec<String> {
     }
 }
 
-/// What lifts `gap`, on a Linux target.
-/// What lifts a gap on a Linux target, and whether tier T1 lifts it only
-/// with the spawn snapshot accepted (as for a hard-deny class under a
-/// writable tree, which T1 enforces through its mount snapshot).
-#[derive(Debug, Clone, Copy)]
-pub struct LiftOf {
-    /// What the library's `lift` found.
-    pub lift: Lift,
-    /// Tier T1 lifts it only with `--accept spawn-snapshot`.
-    pub with_snapshot: bool,
-}
-
-impl std::fmt::Display for LiftOf {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.lift)?;
-        if self.with_snapshot {
-            f.write_str(" with --accept spawn-snapshot")?;
-        }
-        Ok(())
-    }
-}
-
 /// What lifts `gap` (Linux targets only), up to the newest ABI the backend
-/// uses.
-pub fn lift_of(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions) -> Option<LiftOf> {
-    let Target::Linux { tier, .. } = gap.target else {
-        return None;
-    };
-    let mut found = lift(policy, gap, options, DEFAULT_ABI);
-    let mut with_snapshot = false;
-    if !found.tier1 && tier == Tier::T2 {
-        let snapshot = Construct::SPAWN_SNAPSHOT
-            .iter()
-            .fold(options.clone(), |o, &c| o.allow(c));
-        if lift(policy, gap, &snapshot, DEFAULT_ABI).tier1 {
-            found.tier1 = true;
-            with_snapshot = true;
-        }
-    }
-    Some(LiftOf {
-        lift: found,
-        with_snapshot,
-    })
+/// uses: the library's answer.
+pub fn lift_of(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions) -> Option<Lift> {
+    matches!(gap.target, Target::Linux { .. }).then(|| lift(policy, gap, options, DEFAULT_ABI))
+}
+
+/// A lift (or a sentence ending in one) in the command's terms: the
+/// library's words, with the spawn snapshot named by the argument that
+/// accepts it.
+pub fn command_terms(text: &str) -> String {
+    text.replace(
+        "with the spawn snapshot accepted",
+        "with --accept spawn-snapshot",
+    )
 }
 
 /// A lift as JSON; `null` off Linux.
-pub fn lift_json(lift: Option<LiftOf>) -> Value {
+pub fn lift_json(lift: Option<Lift>) -> Value {
     match lift {
         Some(l) => json!({
-            "tier1": l.lift.tier1,
-            "landlock_abi": l.lift.landlock_abi,
-            "tier1_accept": if l.with_snapshot { vec!["--accept spawn-snapshot"] } else { Vec::new() },
+            "tier1": l.tier1,
+            "tier1_with_snapshot": l.tier1_with_snapshot,
+            "landlock_abi": l.landlock_abi,
         }),
         None => Value::Null,
     }
@@ -260,14 +231,10 @@ pub fn fit(
             .relax
             .apply(&mut fitted, &gaps)
             .map_err(Unfit::Gaps)?;
-        relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
-            Relaxed {
-                lift: lift_of(policy, &gap, &options)
-                    .map(|l| l.lift)
-                    .unwrap_or_default(),
-                gap,
-                relaxation,
-            }
+        relaxed.extend(done.into_iter().map(|(gap, relaxation)| Relaxed {
+            lift: lift_of(policy, &gap, &options).unwrap_or_default(),
+            gap,
+            relaxation,
         }));
     }
     match lower(&fitted, target, &options) {
@@ -283,10 +250,7 @@ pub fn relaxed_json(r: &Relaxed) -> Value {
         "construct": r.gap.construct.as_str(),
         "subject": r.gap.subject,
         "relaxation": relax_name(r.relaxation),
-        "lift": lift_json(matches!(r.gap.target, Target::Linux { .. }).then_some(LiftOf {
-            lift: r.lift,
-            with_snapshot: false,
-        })),
+        "lift": lift_json(matches!(r.gap.target, Target::Linux { .. }).then_some(r.lift)),
     })
 }
 

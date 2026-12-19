@@ -271,9 +271,33 @@ All notable changes to procage are listed here. The format follows
   the exec settings and `grant-tmpdir`; it now names it for every
   approximation, as the message says (for example `fs-literal` on Linux,
   `linux-layer` on macOS).
-- Python on Linux: a run started from a thread that then exited was
-  killed with the thread (the parent-death signal is per thread). Both
-  bindings now spawn on one process-wide thread that never exits.
+- Linux: a run spawned from a thread that then exited was killed with
+  the thread (the parent-death signal belongs to the thread that forks).
+  Each spawn, async ones included, now forks on a thread of the run's
+  own, started by the calling thread (so the child still inherits that
+  thread's seccomp filters and Landlock domain), which lives until the
+  child has exited; a run still dies with the process. The Python and
+  Node.js packages' own spawner thread is gone.
+- `policy::lift` (and so `Relaxed`, receipts and the `procage` command's
+  gap lines) said no tier or kernel would enforce a hard-deny class under
+  a writable tree on Linux T2, though tier T1 does with the spawn snapshot
+  accepted. `Lift`
+  and `ReceiptLift` gain `tier1_with_snapshot`; the lift reads "tier T1
+  (user namespaces) with the spawn snapshot accepted would enforce it".
+  The `procage` command's JSON says `tier1_with_snapshot` where it said
+  `tier1_accept`.
+- Linux: `suggest` for a file not yet created gave a literal write rule
+  that failed the next spawn (`No such file or directory`). A literal
+  write rule's file that is missing at spawn while its directory exists
+  is now created empty first (mode `0600`, never through a link at its
+  name), so the rule grants exactly that file and not its directory.
+- Ending a run could block without bound: `kill` and the drop of a
+  handle waited for the child in `wait4`. On macOS a child that joined
+  another process group of its session was not killed at all (only its
+  group was), so the wait never returned. The child is now killed by pid
+  too, the wait is bounded (five seconds; `kill` then fails with
+  `TimedOut` and the run's marker slot is retired), and a drop hands a
+  child still not reaped to a reaper thread.
 - macOS: a detached proxied run's ports went back to the system when its
   listeners closed, so a later bind could hand them to a run the survivor
   could then reach. They now stay bound, unserved, until the process

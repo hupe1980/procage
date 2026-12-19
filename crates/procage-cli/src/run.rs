@@ -556,7 +556,13 @@ fn summary(
         line(&mut s, format!("added by flags: {}", added_text(added)));
     }
     for r in relaxed {
-        line(&mut s, format!("relaxed: {}", escape(&r.to_string())));
+        line(
+            &mut s,
+            format!(
+                "relaxed: {}",
+                escape(&target::command_terms(&r.to_string()))
+            ),
+        );
     }
     if let Some(r) = &outcome.receipt {
         for a in &r.approximations {

@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-31
 
-**Status**: Shipped in 0.1.0 (2026-11-01)
+**Status**: Shipped in 0.1.0 (2026-11-01); amended 2026-12-19 (ending a run kills the child by pid and never blocks without bound)
 
 **Input**: User description: "024-lifetime: Keep double-forked descendants inside the run: Linux session/group lock or PID namespace; macOS research (R-23)."
 
@@ -292,3 +292,16 @@ succeeds; with the default it fails.
   existing hard-deny classes; this feature handles live processes only.
 - Consumers are not changed by this feature; the consumer harness that
   reported the escape is answered by it.
+
+## Amendment 2026-12-19: a bounded end
+
+Found in use (not reproduced as reported): on macOS a run's drop blocked
+in `wait4` while a caged shell stayed in an exiting state. Review found
+one cause on macOS: ending a run killed the child only through its process
+group, so a child that had joined another group of its session lived on
+and the wait never returned. Ending a run now also kills the child by pid
+(as Linux did), waits for it at most five seconds (woken by kqueue or a
+pidfd), and then fails `kill` with `TimedOut`; the drop hands a child
+still not reaped to a reaper thread instead of blocking. A run whose child
+was not reaped in time retires its marker slot (FR-007). Caged test on
+macOS: a child that left its group is killed and the drop returns at once.

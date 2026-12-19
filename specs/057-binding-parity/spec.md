@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-19); SR-004, SR-012 and SR-013 wait for the CI run
+**Status**: Implemented (2026-12-19); SR-004, SR-012 and SR-013 wait for the CI run; amended 2026-12-19 (the spawner thread moved into procage)
 
 **Input**: Agent hosts written in Python and TypeScript use procage through its bindings (specs 020 and 049). The bindings cover presets and the versioned policy format, cages, spawning and one-shot runs, output collected to the end, violations, the receipt and named approximations. What an agent host needs next is only in Rust: allowlisted network through the egress proxy, output and violations as they happen, the narrowest grant for a denial, the answer to "why was this denied" and "what does this change widen", and a terminal of the run's own. An open pull request (#3) adds a Node.js `proxy` option; its review set the conditions such an option must meet. Python 3.15, free-threaded Python and Node.js 26 LTS were released after the bindings shipped.
 
@@ -527,3 +527,13 @@ on Node.js 22.12 and 26, on every platform lane.
 - The transparent relay of the same pull request (needs a record of its
   own), Bun, Deno, browsers, Windows; a separate link-audit call; a
   resolver override for the proxy; Node.js 24 as its own lane.
+
+## Amendment 2026-12-19: the spawner thread moved into procage
+
+SR-015 stands. Its mitigation, one process-wide spawner thread in the
+bindings, moved into procage itself (spec 008's amendment of the same
+date): each Linux spawn forks on a thread of the run's own that lives
+until the child has exited, so a run outlives the thread that started it
+for every caller, Rust included. The
+bindings call `spawn_with` directly and `on_spawner` is gone; the Python
+test of a run started from a thread that has exited still covers SR-015.

@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-30
 
-**Status**: Shipped in 0.1.0 (2026-11-01)
+**Status**: Shipped in 0.1.0 (2026-11-01); amended 2026-12-19 (a thread of the run's own forks each spawn)
 
 **Input**: User description: "008-spawn-linux: Tier probe, T1/T2 plans built in the parent, mounts + Landlock + seccomp in-process, grants via rule fds, netns; must implement the data-driven hard-deny classes `secrets`, `trust-handoff`, `persistence` (T1 masks at spawn; T2 gap when a grant covers them) before Linux spawning ships."
 
@@ -443,3 +443,23 @@ attempt to unmount or remount fails.
   loopback and proxy, unix-socket masking below ABI 9, hide on T2,
   seccomp user notification and violations (M2), cgroups, `Tty::NewPty`
   (022), a cross-platform `Cage` facade (before 0.1.0).
+
+## Amendment 2026-12-19: a thread of the run's own forks it
+
+Found in use: the parent-death signal that ends a run with its caller
+belongs to the *thread* that forked the child, so a run spawned from a
+thread that then exits (a pool worker, a Python thread, tokio's blocking
+threads) was killed with that thread. Each spawn, `spawn_async` included,
+now forks on a thread of the run's own (`linux::spawner`), started by the
+calling thread and living until the child has exited (woken by the
+child's pidfd, or `waitid` with `WNOWAIT`); the calling thread waits for
+the fork. Started by the calling thread, it passes on what a fork there
+would have: that thread's seccomp filters (the reporting tests install an
+outer listener on one thread and still see it), Landlock domain,
+`no_new_privs` and credentials. One process-wide spawner thread was
+considered and rejected: a child would inherit the spawner's thread state
+instead of the caller's, and it is global state. The child sequence is
+unchanged and the child still dies with the process. The bindings' own
+spawner thread (spec 057) is gone. Caged tests on T1 and T2: a run
+outlives the thread that spawned it, and a run spawned from such a thread
+dies when its parent process is killed.

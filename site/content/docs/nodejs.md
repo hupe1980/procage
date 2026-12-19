@@ -48,7 +48,7 @@ The presets let the child run the system's programs (`/usr`, `/bin`, Homebrew). 
 
 ## Suggestions
 
-`suggest(policy, violation)` gives the narrowest change that would allow what a violation reports, or `null` (always for the `secrets` class): `String(s)` is the sentence to show, `s.weakens` marks a change that lifts a protection, `s.apply(policy)` returns the changed policy for the next spawn; running children keep theirs. A violation may be a recorded one or an object with `kind`, `target` and `deniedBy`. On Linux a literal grant needs its path to exist at spawn (see [from a denial to a grant](@/docs/violations.md#from-a-denial-to-a-grant)). The child chooses what it attempts, so show the suggestion as it is and apply it only after the user approves.
+`suggest(policy, violation)` gives the narrowest change that would allow what a violation reports, or `null` (always for the `secrets` class): `String(s)` is the sentence to show, `s.weakens` marks a change that lifts a protection, `s.apply(policy)` returns the changed policy for the next spawn; running children keep theirs. A violation may be a recorded one or an object with `kind`, `target` and `deniedBy`. On Linux a granted file not yet created is created empty at the next spawn, so the grant covers exactly that file (see [from a denial to a grant](@/docs/violations.md#from-a-denial-to-a-grant)). The child chooses what it attempts, so show the suggestion as it is and apply it only after the user approves.
 
 ## Errors
 

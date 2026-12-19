@@ -161,6 +161,30 @@ pub(crate) fn open_path(path: &CStr) -> Result<(OwnedFd, bool), i32> {
     Ok((fd, st.st_mode & libc::S_IFMT == libc::S_IFDIR))
 }
 
+/// Creates `path` as an empty regular file with mode `0600` (less the
+/// umask); `EEXIST` when anything is at the name, a link included.
+pub(crate) fn create_file(path: &CStr) -> Result<(), i32> {
+    // SAFETY: a NUL-terminated path; the descriptor is owned immediately.
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_WRONLY
+                | libc::O_CREAT
+                | libc::O_EXCL
+                | libc::O_NOFOLLOW
+                | libc::O_NOCTTY
+                | libc::O_CLOEXEC,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(errno());
+    }
+    // SAFETY: fd is a fresh descriptor we own; dropping it closes it.
+    drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    Ok(())
+}
+
 /// The device and inode of a planned mount path, taken with `lstat` in the
 /// parent: the child mounts only on the object it planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1331,9 +1355,9 @@ pub(crate) fn pidfd_signal(pidfd: &OwnedFd, signal: c_int) -> Result<(), i32> {
     .map(drop)
 }
 
-/// Waits until the child `pid` has exited, without reaping it
-/// (`waitid` with `WNOWAIT`): whoever owns its status collects it after.
-#[cfg(feature = "tokio")]
+/// Waits until the child `pid` has exited, without reaping it (`waitid`
+/// with `WNOWAIT`): whoever owns its status collects it after. `ECHILD`
+/// once it was reaped.
 pub(crate) fn wait_exit(pid: libc::pid_t) -> std::io::Result<()> {
     let Ok(id) = libc::id_t::try_from(pid) else {
         return Err(std::io::Error::from_raw_os_error(libc::ESRCH));

@@ -239,6 +239,9 @@ pub struct ReceiptRelaxation {
 pub struct ReceiptLift {
     /// Tier T1 (user namespaces) lifts it.
     pub tier1: bool,
+    /// Tier T1 lifts it only with the spawn snapshot accepted.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub tier1_with_snapshot: bool,
     /// The lowest Landlock ABI that lifts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landlock_abi: Option<u8>,
@@ -361,6 +364,7 @@ impl CageFacts {
                 relaxation: r.relaxation.to_string(),
                 lift: ReceiptLift {
                     tier1: r.lift.tier1,
+                    tier1_with_snapshot: r.lift.tier1_with_snapshot,
                     landlock_abi: r.lift.landlock_abi,
                 },
                 subject: include_policy.then(|| r.gap.subject.clone()).flatten(),

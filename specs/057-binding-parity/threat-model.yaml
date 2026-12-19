@@ -146,7 +146,7 @@ threatspec:
     technique: rogue-agent
   exclusions: []
   extends: null
-  generated: '2026-12-18T23:10:24Z'
+  generated: '2026-12-19T00:06:11Z'
   profiles:
   - stride
   - llm
@@ -173,12 +173,13 @@ threatspec:
     sha256: 7c572af01ad36c7db2c4174b2035faa1cbdc71827eaf6dcde3083384e188703d
   - path: spec.md
     sections:
+      'Amendment 2026-12-19: the spawner thread moved into procage': f2ababd66299f3d1
       Assumptions: dd640f18600d2003
       Clarifications: e3b0c44298fc1c14
       Clarifications › Session 2026-12-18: f9aaaad0f5276b71
       Clarifications › Session 2026-12-18 (plan): ef03533e20fcb8cc
       Context: f7f09dee629e2db0
-      'Feature Specification: Binding parity — what agent hosts need, in Python and Node.js': e01b3f945c059b48
+      'Feature Specification: Binding parity — what agent hosts need, in Python and Node.js': 68d53482fc178ff9
       Out of Scope: f6e89cda1f553479
       Requirements: e3b0c44298fc1c14
       Requirements › Functional Requirements: 8c0769a618040862
@@ -192,7 +193,7 @@ threatspec:
       'User Scenarios & Testing › User Story 4 - Why denied, and what a change widens (Priority: P4)': ce3aa3ba0b01c00f
       'User Scenarios & Testing › User Story 5 - A terminal of the run''s own (Priority: P5)': d41b7cf31ed5f4e4
       'User Scenarios & Testing › User Story 6 - Current runtimes (Priority: P2)': eaa33188a6ba0d75
-    sha256: 85d6e43487399457fea3fec19ee49574ccef0254aaa0a488fd46bc5ad68ac90b
+    sha256: bf82ecbaa92b9fa2ab040be8f1aeadda2201bc6f7cdddc0f3769fd98df041400
   surfaces:
   - external-input
   - authorization
@@ -759,7 +760,8 @@ mitigations:
     - bindings/python/wheel.sh
     - .github/workflows/ci.yml
 - id: mitigation.long-lived-spawner
-  name: On Linux both bindings spawn on one process-wide thread that never exits
+  name: On Linux procage forks each spawn on a thread of the run's own that lives until the child has exited; both
+    bindings spawn through it
   riskReduction: 95
   attributes:
     threats:
@@ -769,7 +771,7 @@ mitigations:
     requirements:
     - SR-015
     touchpoints:
-    - bindings/common/src/lib.rs
+    - crates/procage/src/linux/spawner.rs
     - bindings/python/src/lib.rs
     - bindings/nodejs/src/lib.rs
 - id: mitigation.network-conflict-refused

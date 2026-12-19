@@ -37,7 +37,9 @@ fn rule_path(
 ) -> Result<Option<(PathBuf, bool)>, SpawnError> {
     let from_bytes = |b: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(b));
     match target {
-        RuleTarget::Path(p) => Ok(Some((from_bytes(p.as_bytes()), false))),
+        RuleTarget::Path(p) | RuleTarget::WriteFile(p) => {
+            Ok(Some((from_bytes(p.as_bytes()), false)))
+        }
         RuleTarget::PathIfExists(p) => Ok(Some((from_bytes(p.as_bytes()), true))),
         RuleTarget::Grant(name) => Ok(grants.get(name.as_str()).map(|p| (p.clone(), false))),
         // Resolved per spawn by `ruleset` (the program allowance).
@@ -82,7 +84,7 @@ pub(super) fn rule_paths(plan: &LinuxPlan) -> Vec<(PathBuf, bool)> {
         .rules
         .iter()
         .filter_map(|rule| match &rule.target {
-            RuleTarget::Path(p) | RuleTarget::PathIfExists(p) => Some((
+            RuleTarget::Path(p) | RuleTarget::WriteFile(p) | RuleTarget::PathIfExists(p) => Some((
                 PathBuf::from(std::ffi::OsStr::from_bytes(p.as_bytes())),
                 rule.access.intersect(writes) != AccessFs::NONE,
             )),
@@ -137,6 +139,9 @@ pub(super) fn ruleset(
             continue;
         }
         let around: Vec<&PathBuf> = hidden.iter().filter(|h| h.starts_with(&path)).collect();
+        if matches!(rule.target, RuleTarget::WriteFile(_)) {
+            create_missing(&path)?;
+        }
         if around.is_empty() {
             allow_path(&ruleset, &path, rule.access, optional)?;
             continue;
@@ -170,6 +175,17 @@ pub(super) fn ruleset(
             .map_err(|e| SpawnError::Io(io::Error::from_raw_os_error(e)))?;
     }
     Ok(ruleset)
+}
+
+/// Creates the file of a literal write rule when it is missing and its
+/// directory exists: empty, mode `0600`, and never through a link at its
+/// name (`O_EXCL`), so the rule can bind to it. Anything else at the name,
+/// or a missing directory, is left for the rule to report.
+fn create_missing(path: &Path) -> Result<(), SpawnError> {
+    match sys::create_file(&c_path(path)?) {
+        Ok(()) | Err(libc::EEXIST | libc::ENOENT) => Ok(()),
+        Err(e) => Err(path_error(path, e)),
+    }
 }
 
 /// Adds a rule for `path` with `access` (file rights only on a file).

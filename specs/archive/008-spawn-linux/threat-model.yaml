@@ -120,9 +120,34 @@ threatspec:
   - agent
   sources:
   - path: plan.md
+    sections:
+      Constitution Check: 73f4a0f6193f45b6
+      Constitution Check › Child call sequence (between fork and exec): 5066034187e1e44d
+      'Implementation Plan: Spawning a caged child on Linux': 383486e5faa222a1
+      Project Structure: ac2397b61e6596ec
+      Summary: 7d299c501da937cc
+      Technical Context: 0a6467b225dcbafc
     sha256: 3147d473abf9d21611363999dd47a3571da3e954d1b5c2f94e2476de3df8a744
   - path: spec.md
-    sha256: a3cf7399f5423805147a25573b2dabc072b92ea8938d085219fbe56cf96ea409
+    sections:
+      'Amendment 2026-12-19: a thread of the run''s own forks it': a02a3ad28ec62080
+      Assumptions: 1dea2adb2bf1dc13
+      Context: bd7a1b7d3bec0c63
+      'Feature Specification: Spawning a caged child on Linux': 870a0104507116f3
+      Out of Scope: 5936f8c8fc1bef87
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: 0546d86fb7d1a5bd
+      Requirements › Key Entities: 9560d4b3330bc8b4
+      Success Criteria: e3b0c44298fc1c14
+      Success Criteria › Measurable Outcomes: 2ae336c78a136f3c
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: 9d62b0559e4182f4
+      'User Scenarios & Testing › User Story 1 - A Linux harness spawns a caged child (Priority: P1)': 9392b7c907c81f1b
+      'User Scenarios & Testing › User Story 2 - Never silently weaker (Priority: P1)': 3fbb825788e302b1
+      'User Scenarios & Testing › User Story 3 - Secrets, trust handoff and persistence hold on Linux (Priority: P1)': 64b4f751bee53f9b
+      'User Scenarios & Testing › User Story 4 - Same hygiene as on macOS (Priority: P2)': 4efbe446cb738adb
+      'User Scenarios & Testing › User Story 5 - T1 isolation that the child cannot undo (Priority: P2)': 762afbefb4925cbb
+    sha256: 2898bf88d152c45bd885409bc9442fa8c351cd1c43c60703f2e34b2b074b9e35
   surfaces:
   - external-input
   - persistent-store

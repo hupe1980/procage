@@ -160,9 +160,12 @@ impl Child {
             .unwrap_or_else(|| unreachable!("present until drop or detach"))
     }
 
-    /// Ends the run: kills the child's process group, every descendant
+    /// Ends the run: kills the child, its process group, every descendant
     /// reachable from the child and every process carrying the run's marker,
-    /// then waits for the child.
+    /// then waits for the child, at most five seconds: a child still there
+    /// then (stuck in the kernel while it exits) fails with `TimedOut`, and
+    /// a later call or the drop of the handle tries again; the drop hands it
+    /// to a reaper thread rather than block.
     ///
     /// Fails when processes of the run are still found after 64 rounds of
     /// search and kill (the error names them; for example a process running
@@ -172,7 +175,7 @@ impl Child {
     pub fn kill(&mut self) -> io::Result<()> {
         self.signal()?;
         // Reaped first, the child no longer shows up in the marker search.
-        let waited = self.inner_mut().wait().map(drop);
+        let waited = self.reap_killed();
         self.end(waited)
     }
 
@@ -184,7 +187,13 @@ impl Child {
         let running = self.inner_mut().running()?;
         if running {
             self.killed = true;
-            for descendant in sys::descendants(pid) {
+            // Found before the child dies (its children are reparented when
+            // it exits). The child itself is killed by pid, not only through
+            // its group: it may have joined another group of its session,
+            // and its pid stays its own until it is reaped.
+            let below = sys::descendants(pid);
+            sys::kill(pid);
+            for descendant in below {
                 sys::kill(descendant);
             }
         }
@@ -220,9 +229,12 @@ impl Child {
         // another run's; without a fence the slot is retired instead.
         self.undelivered |= !self.finish_record();
         ended?;
-        // No process of the run is left: another run may have its slots.
+        // No process of the run is left: another run may have its slots. A
+        // child not reaped in time may still carry the marker: its slot is
+        // retired.
+        let reaped = !matches!(&waited, Err(e) if e.kind() == io::ErrorKind::TimedOut);
         if let Some(lease) = self.lease.take() {
-            lease.end(!self.undelivered, proxy_clean);
+            lease.end(!self.undelivered && reaped, proxy_clean);
         }
         waited
     }
@@ -342,6 +354,14 @@ impl Drop for Child {
     fn drop(&mut self) {
         if self.inner.is_some() {
             let _ = self.kill();
+            // A killed child still not reaped (stuck while it exits) is
+            // reaped on a thread of its own: dropping never blocks without
+            // a bound.
+            if let Some(mut proc) = self.inner.take()
+                && matches!(proc.try_wait(), Ok(None))
+            {
+                crate::unix::reap_later(proc);
+            }
         }
         if let Some(dir) = self.tmpdir.take() {
             let _ = std::fs::remove_dir_all(dir);

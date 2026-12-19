@@ -397,10 +397,8 @@ impl Cage {
             for (k, v) in vars.unwrap_or_default() {
                 cmd.env(k, v);
             }
-            // Linux ends a child with the thread that spawned it: spawn on
-            // the process's long-lived spawner, not on this thread.
-            let args = bound(grants);
-            let child = common::on_spawner(move || cage.spawn_with(&mut cmd, &args))
+            let child = cage
+                .spawn_with(&mut cmd, &bound(grants))
                 .map_err(spawn_error)?;
             Ok(Run {
                 pid: child.id(),

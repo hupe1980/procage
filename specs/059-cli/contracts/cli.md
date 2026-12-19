@@ -93,7 +93,7 @@ writes them.
   "enforceable": false,
   "relaxed": [
     { "construct": "fs-protect", "subject": "/w/.git", "relaxation": "leave-out-protect",
-      "lift": { "tier1": true, "landlock_abi": null, "tier1_accept": [] } }
+      "lift": { "tier1": true, "tier1_with_snapshot": false, "landlock_abi": null } }
   ],
   "approximated": [],
   "gaps": [
@@ -103,7 +103,7 @@ writes them.
       "subject": null,
       "message": "…the library's one-line description…",
       "accept": ["--relax waive:secrets"],
-      "lift": { "tier1": true, "landlock_abi": null, "tier1_accept": ["--accept spawn-snapshot"] }
+      "lift": { "tier1": true, "tier1_with_snapshot": true, "landlock_abi": null }
     }
   ],
   "error": null
@@ -111,8 +111,9 @@ writes them.
 ```
 
 `kind` is `approximation`, `unsupported` or `unrepresentable`. `lift` is
-`null` on macOS; `tier1_accept` names what tier T1 needs accepted to
-enforce the construct (a hard-deny class under a writable tree is
+`null` on macOS; it is the library's lift (`procage::policy::lift`):
+`tier1_with_snapshot` says tier T1 enforces the construct only with
+`--accept spawn-snapshot` (a hard-deny class under a writable tree is
 enforced on T1 through the spawn snapshot). `approximated` lists, for an enforceable Linux policy,
 what the plan enforces less exactly than written (`{"construct",
 "note"}`, accepted with `--accept`). A host that cannot cage (already sandboxed, a profile

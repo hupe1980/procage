@@ -191,10 +191,14 @@ impl Child {
     }
 
     /// Kills the child, the descendants reachable from it, and the child's
-    /// session and process group, then waits for the child.
+    /// session and process group, then waits for the child, at most five
+    /// seconds: a child still there then (stuck in the kernel while it
+    /// exits) fails with `TimedOut`, and a later call or the drop of the
+    /// handle tries again; the drop hands it to a reaper thread rather than
+    /// block.
     pub fn kill(&mut self) -> io::Result<()> {
         self.signal()?;
-        let waited = self.inner_mut().wait().map(drop);
+        let waited = self.reap_killed();
         self.end(waited)
     }
 
@@ -452,6 +456,14 @@ impl Drop for Child {
     fn drop(&mut self) {
         if self.inner.is_some() {
             let _ = self.kill();
+            // A killed child still not reaped (stuck while it exits) is
+            // reaped on a thread of its own: dropping never blocks without
+            // a bound.
+            if let Some(mut proc) = self.inner.take()
+                && matches!(proc.try_wait(), Ok(None))
+            {
+                crate::unix::reap_later(proc);
+            }
         }
         if let Some(dir) = self.tmpdir.take() {
             let _ = std::fs::remove_dir_all(dir);

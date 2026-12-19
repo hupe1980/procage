@@ -517,43 +517,6 @@ pub enum Next {
     End,
 }
 
-/// Runs `f` where a caged child may be spawned, and returns its result.
-///
-/// On Linux a caged child gets `SIGKILL` when the *thread* that spawned
-/// it exits (the parent-death signal is per thread), so a binding that
-/// spawns from a short-lived thread (Node.js's own threads, a Python
-/// `threading.Thread`) would lose the run with the thread. There `f` runs
-/// on one process-wide thread that never exits; elsewhere it runs here.
-/// A panic in `f` is resumed in the caller.
-pub fn on_spawner<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
-    if !cfg!(target_os = "linux") {
-        return f();
-    }
-    type Job = Box<dyn FnOnce() + Send>;
-    static SPAWNER: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
-    let spawner = SPAWNER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        std::thread::Builder::new()
-            .name("procage-spawner".into())
-            .spawn(move || {
-                for job in rx {
-                    job();
-                }
-            })
-            .expect("the spawner thread starts");
-        tx
-    });
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let job: Job = Box::new(move || {
-        let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
-    });
-    spawner.send(job).expect("the spawner thread never exits");
-    match rx.recv().expect("the spawner thread answers every job") {
-        Ok(value) => value,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
-}
-
 /// The next violation from procage's live receiver within `limit`. The
 /// receiver ends when the run's record completes; procage completes it
 /// when asked for the record after the child's exit, so `step` is called
@@ -599,17 +562,6 @@ pub fn next_violation(
 mod tests {
     use super::*;
     use procage::policy::presets;
-
-    #[test]
-    fn the_spawner_returns_results_and_resumes_panics() {
-        assert_eq!(on_spawner(|| 6 * 7), 42);
-        let caught = std::panic::catch_unwind(|| on_spawner(|| panic!("boom")));
-        assert!(caught.is_err());
-        // The spawner survives a panicking job.
-        let here = std::thread::current().id();
-        let there = on_spawner(move || std::thread::current().id() != here);
-        assert_eq!(there, cfg!(target_os = "linux"));
-    }
 
     fn ws() -> pp::AbsPath {
         pp::AbsPath::new("/work").unwrap()

@@ -13,7 +13,7 @@ A sandbox profile does not by itself stop a child from inheriting state it shoul
 
 The **run** starts at spawn and ends when the `Child` handle is dropped or `Child::kill` is called (`Cage::output` and `Child::output` end it once the child exited). A child that exits by itself does not end the run: its descendants are still killed when the handle goes.
 
-Ending the run kills the child's session and process group, every descendant that can still be found from the child, and, for a forking policy:
+Ending the run kills the child (by pid, also when it moved to another process group), its session and process group, every descendant that can still be found from the child, and, for a forking policy:
 
 - **Linux, `Lifetime::Run` (default):** `setsid` fails with `EPERM` inside the cage, so every descendant stays in the child's session and dies with it, wherever it was reparented. Process groups stay in the session, so test runners such as cargo-nextest work; programs that daemonize fail. With `Tty::Inherit` (the caller's session) `setpgid` fails too. Git's background `gc --auto` prints `fatal: setsid failed`: set `gc.autoDetach=false` (`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=gc.autoDetach`, `GIT_CONFIG_VALUE_0=false`).
 - **Linux, `Lifetime::Tree`:** programs may start their own sessions and process groups (job-control shells). The run kills the group and the descendants found from the child; a descendant whose parent exits in a session of its own outlives the run.
@@ -32,7 +32,7 @@ child.kill()?; // or just drop `child`
 | `wait_timeout(limit)` | Waits at most `limit`, woken by the kernel (kqueue on macOS, a pidfd on Linux) |
 | `take_stdin()`, `take_stdout()`, `take_stderr()` | The child's pipes, once |
 | `output()`, `output_timeout(limit)` | Collects both streams, waits (a deadline ends the run: `timed_out`), ends the run, and gives an `Output` with the violations and the receipt |
-| `kill()` | Ends the run and waits for the child |
+| `kill()` | Ends the run and waits for the child, at most five seconds (a child stuck in the kernel while it exits: `TimedOut`, and the next call tries again) |
 | `as_std()` | Read access to the `std::process::Child` |
 | `detach()` | Gives up lifetime control and returns the `std::process::Child` |
 | `dropped_env()` | Environment names the passthrough denylist dropped |
@@ -40,7 +40,7 @@ child.kill()?; // or just drop `child`
 | `violations()`, `violation_receiver()` | [What the sandbox denied](@/docs/violations.md) |
 | `receipt()`, `audit()` | The run's [receipt](@/docs/receipts.md) and [audit](@/docs/audits.md): `None` until the child exits; reading either ends the run |
 
-`Child` does not dereference to `std::process::Child`: no `kill` or `wait` of the direct child alone can bypass the run.
+`Child` does not dereference to `std::process::Child`: no `kill` or `wait` of the direct child alone can bypass the run. Dropping a `Child` never blocks without a bound: a killed child still not reaped after five seconds is reaped on a thread of its own.
 
 ## File descriptors
 

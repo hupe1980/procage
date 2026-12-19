@@ -49,6 +49,11 @@ impl Output {
 /// How long the readers may take after the run ended.
 const DRAIN: Duration = Duration::from_secs(2);
 
+/// How long ending a run waits for its killed child to be reaped. A child
+/// still there after that (stuck in the kernel while it exits) is handed to
+/// a reaper thread: ending a run never blocks without a bound.
+pub(crate) const REAP: Duration = Duration::from_secs(5);
+
 impl Cage {
     /// Runs `command` in this cage to completion and collects its output,
     /// like [`Command::output`]: standard input is `/dev/null`, standard
@@ -103,10 +108,15 @@ impl Child {
     /// kqueue event on macOS, a pidfd on Linux), not by polling, where the
     /// kernel offers that.
     pub fn wait_timeout(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
+        self.wait_for(limit)
+    }
+
+    /// [`Child::wait_timeout`] on the process itself, std's or tokio's.
+    fn wait_for(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
         let deadline = Instant::now() + limit;
         let mut pause = Duration::from_millis(1);
         loop {
-            if let Some(status) = self.try_wait()? {
+            if let Some(status) = self.inner_mut().try_wait()? {
                 return Ok(Some(status));
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -121,6 +131,21 @@ impl Child {
                     pause = (pause * 2).min(Duration::from_millis(50));
                 }
             }
+        }
+    }
+
+    /// Reaps the child the run's end just killed, waiting at most
+    /// [`REAP`]: `TimedOut` when it is still there.
+    pub(crate) fn reap_killed(&mut self) -> io::Result<()> {
+        match self.wait_for(REAP)? {
+            Some(_) => Ok(()),
+            None => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the child did not exit within {} seconds of SIGKILL",
+                    REAP.as_secs()
+                ),
+            )),
         }
     }
 

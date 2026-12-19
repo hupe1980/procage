@@ -142,9 +142,35 @@ threatspec:
   - agent
   sources:
   - path: plan.md
+    sections:
+      Complexity Tracking: 1998a7e5b792a926
+      Constitution Check: 60b1470846445af6
+      'Implementation Plan: Lifetime — nothing a run starts outlives it': d223e79e0d10e8fa
+      Project Structure: e3b0c44298fc1c14
+      Project Structure › Documentation (this feature): 4b9beec954398788
+      Project Structure › Source Code (repository root): 182786c52f1dadd2
+      Summary: 6647a10016de541e
+      Technical Context: 7025fdce43005e75
     sha256: 4d8822fec53639502b8c2363ff8b1661b821d773a74548eee7d4426ef301b9ff
   - path: spec.md
-    sha256: 4452253c14a73a4064da598a28d7b69f28111a59a1df18e1b7bb6f84ec677659
+    sections:
+      'Amendment 2026-12-19: a bounded end': 261599cb7c1c79a4
+      Assumptions: 0eec92bb15d568d3
+      Clarifications: e3b0c44298fc1c14
+      Clarifications › Session 2026-10-31: c78c316abe8b6444
+      Context: b385ba3355279695
+      'Feature Specification: Lifetime — nothing a run starts outlives it': f888f19f791aad9d
+      Requirements: e3b0c44298fc1c14
+      Requirements › Functional Requirements: b1612d867b572192
+      Requirements › Key Entities: 74acdd222f55ef79
+      Success Criteria: e3b0c44298fc1c14
+      Success Criteria › Measurable Outcomes: b4103b4a2481314b
+      User Scenarios & Testing: e3b0c44298fc1c14
+      User Scenarios & Testing › Edge Cases: d8bc4df9fd434232
+      'User Scenarios & Testing › User Story 1 - A daemon started in the cage dies with the run (Priority: P1)': a5d3bfb3ed76c4eb
+      'User Scenarios & Testing › User Story 2 - Descendants die even after the child exited (Priority: P1)': 23b050ff1fd775ef
+      'User Scenarios & Testing › User Story 3 - A program that needs its own sessions can opt out (Priority: P2)': c674e253fa959c96
+    sha256: 039f7988d443ad7d251114d611b0a48517310577adf5a82851ef57304a137ba3
   surfaces:
   - external-input
   version: '0.1'

@@ -7,6 +7,7 @@ mod probe;
 mod seccomp;
 mod services;
 mod spawn;
+pub(crate) mod spawner;
 mod sys;
 pub(crate) use sys::{open_terminal, set_window};
 mod supervisor;
@@ -221,7 +222,7 @@ impl Cage {
                 .map_err(|rest| CageError::Lower(LowerError::Gaps(rest)))?;
             relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
                 Relaxed {
-                    lift: socket_lift(&gap)
+                    lift: socket_lift(&gap, &options.lower)
                         .unwrap_or_else(|| lift(policy, &gap, &options.lower, BACKEND_MAX_ABI)),
                     gap,
                     relaxation,
@@ -514,7 +515,9 @@ impl Cage {
         args: &SpawnArgs<'_>,
     ) -> Result<Child, SpawnError> {
         let launch = self.launch(command, args)?;
-        let spawned = command.spawn();
+        // Forked on a thread of the run's own: the parent-death signal
+        // belongs to the thread that forks.
+        let spawned = spawner::spawn(command);
         launch.release(command);
         match spawned {
             Ok(inner) => Ok(self.adopt(launch, crate::unix::Proc::Std(inner))),
@@ -1122,12 +1125,6 @@ impl Cage {
     }
 }
 
-/// Waits until the child `pid` has exited, without reaping it.
-#[cfg(feature = "tokio")]
-pub(crate) fn wait_exit(pid: libc::pid_t) -> io::Result<()> {
-    sys::wait_exit(pid)
-}
-
 /// The run's reporting once its spawn returned: what the supervisor's
 /// hand-over gave, for a run that reports violations.
 fn supervise(
@@ -1693,10 +1690,14 @@ fn abstract_visible(plan: &LinuxPlan) -> bool {
 }
 
 /// What lifts a socket class's gap: tier T2 cannot keep out one socket, tier
-/// T1 covers it (the lowering does not see these gaps, which come from the
-/// host at spawn). No Landlock ABI lifts it: Unix-socket rules allow, they
-/// cannot deny one socket inside an allowed tree.
-fn socket_lift(gap: &procage_policy::CapabilityGap) -> Option<procage_policy::Lift> {
+/// T1 masks it with the spawn snapshot accepted (the lowering does not see
+/// these gaps, which come from the host at spawn). No Landlock ABI lifts
+/// it: Unix-socket rules allow, they cannot deny one socket inside an
+/// allowed tree.
+fn socket_lift(
+    gap: &procage_policy::CapabilityGap,
+    options: &procage_policy::LowerOptions,
+) -> Option<procage_policy::Lift> {
     let socket = matches!(
         gap.construct,
         Construct::HdServiceHandoff | Construct::HdContainerEngines
@@ -1705,6 +1706,7 @@ fn socket_lift(gap: &procage_policy::CapabilityGap) -> Option<procage_policy::Li
     (socket && t2 && !gap.subject.as_deref().unwrap_or("").starts_with('@')).then_some(
         procage_policy::Lift {
             tier1: true,
+            tier1_with_snapshot: !options.allow_degrade.contains(&gap.construct),
             landlock_abi: None,
         },
     )

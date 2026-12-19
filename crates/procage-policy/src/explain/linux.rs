@@ -83,7 +83,9 @@ impl Model {
     /// The path a rule target stands for in this spawn.
     fn target_path<'a>(&self, target: &'a RuleTarget, context: &'a Context) -> Option<&'a [u8]> {
         match target {
-            RuleTarget::Path(p) | RuleTarget::PathIfExists(p) => Some(bytes(p)),
+            RuleTarget::Path(p) | RuleTarget::WriteFile(p) | RuleTarget::PathIfExists(p) => {
+                Some(bytes(p))
+            }
             RuleTarget::Grant(name) => context.grant(name.as_str()).map(bytes),
             // Known only at spawn; explain answers for every other path.
             RuleTarget::ExpandGlob(_) | RuleTarget::Program => None,
@@ -165,7 +167,7 @@ impl Model {
             RuleTarget::Grant(name) => return Decider::Grant(name.clone()),
             RuleTarget::ExpandGlob(_) => return Decider::Layer,
             RuleTarget::Program => return Decider::Setting("exec"),
-            RuleTarget::Path(p) | RuleTarget::PathIfExists(p) => p,
+            RuleTarget::Path(p) | RuleTarget::WriteFile(p) | RuleTarget::PathIfExists(p) => p,
         };
         let handled = self.plan.landlock.handled_fs;
         let fs: Option<&FsRule> = self.allows.get(p).and_then(|rules| {

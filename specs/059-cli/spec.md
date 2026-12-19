@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Implemented (2026-12-18)
+**Status**: Implemented (2026-12-18); amended 2026-12-19 (the lift is the library's)
 
 **Input**: The policy has a versioned JSON format that refuses unknown fields and versions, but there is no JSON Schema for it and no way to try a policy without writing Rust, Python or Node.js. Comparable sandboxes ship a command (Anthropic's sandbox-runtime `srt`, `codex sandbox`, nono). A `procage` command should check a policy on this host, run a command under it and show what was denied with the suggested change, explain a decision, diff two policies, print the lowered profile or plan, and print the JSON Schema. It must not weaken the claim that the library needs no sandbox helper binary, and it lets harnesses in other languages (Go, shell) cage a command.
 
@@ -517,3 +517,13 @@ branches on its exit status and reads the report's JSON.
 - Publishing a new crate's first version needs an API token (Trusted
   Publishing is set per existing crate); the token is scoped to that one
   crate and revoked once Trusted Publishing is configured.
+
+## Amendment 2026-12-19: the library's lift
+
+The command computed "tier T1 with `--accept spawn-snapshot`" itself (a
+`tier1_accept` list in its JSON) because the library's lift did not know
+it. The library now does (`Lift::tier1_with_snapshot`, spec 032's
+amendment of the same date): the command prints the library's lift, with
+the spawn snapshot named by its argument, and its JSON lift is
+`{"tier1", "tier1_with_snapshot", "landlock_abi"}`; `tier1_accept` is
+gone (an unreleased format, so its version stays 1).

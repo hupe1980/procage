@@ -179,6 +179,7 @@ fn lifts_come_from_lowering() {
         lift_of(Construct::SignalsSelfAndChildren),
         Lift {
             tier1: false,
+            tier1_with_snapshot: false,
             landlock_abi: Some(6)
         }
     );
@@ -186,6 +187,7 @@ fn lifts_come_from_lowering() {
         lift_of(Construct::FsProtect),
         Lift {
             tier1: true,
+            tier1_with_snapshot: false,
             landlock_abi: None
         }
     );
@@ -194,6 +196,7 @@ fn lifts_come_from_lowering() {
         lift_of(Construct::IpcUnixSockets),
         Lift {
             tier1: true,
+            tier1_with_snapshot: false,
             landlock_abi: None
         }
     );
@@ -278,4 +281,43 @@ fn no_unix_sockets_leaves_a_socket_class_gap_of_another_network() {
         Err(vec![gap])
     );
     assert_eq!(p.net, Network::Loopback(ports(&[8080])));
+}
+
+/// A hard-deny class under a writable tree: tier T2 cannot keep it out,
+/// tier T1 does through its masks at spawn, so the lift is T1 with the
+/// spawn snapshot accepted (and plain T1 once it is).
+#[test]
+fn a_class_under_a_writable_tree_is_lifted_by_t1_with_the_snapshot() {
+    let mut p = Policy::default();
+    p.fs.push(subpath(Access::Write, "/w"));
+    let strict = LowerOptions::default();
+    let g = match lower(&p, t2(8), &strict) {
+        Err(LowerError::Gaps(gaps)) => gaps
+            .into_iter()
+            .find(|g| g.construct == Construct::HdTrustHandoff)
+            .unwrap(),
+        other => panic!("expected gaps, got {other:?}"),
+    };
+    let found = lift(&p, &g, &strict, 8);
+    assert_eq!(
+        found,
+        Lift {
+            tier1: true,
+            tier1_with_snapshot: true,
+            landlock_abi: None
+        }
+    );
+    assert_eq!(
+        found.to_string(),
+        "tier T1 (user namespaces) with the spawn snapshot accepted would enforce it"
+    );
+    let accepted = LowerOptions::default().accept_spawn_snapshot();
+    assert_eq!(
+        lift(&p, &g, &accepted, 8),
+        Lift {
+            tier1: true,
+            tier1_with_snapshot: false,
+            landlock_abi: None
+        }
+    );
 }

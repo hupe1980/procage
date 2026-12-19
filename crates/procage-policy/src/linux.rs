@@ -617,6 +617,12 @@ pub struct Namespaces {
 pub enum RuleTarget {
     /// A path known when the policy was lowered.
     Path(AbsPath),
+    /// The file a literal write rule names, bound to its inode at spawn.
+    /// When it is missing and its directory exists, the backend creates it
+    /// empty first (mode `0600`, never through a link at its name), so the
+    /// rule grants writing exactly that file, as the literal rule does on
+    /// macOS, and not its directory.
+    WriteFile(AbsPath),
     /// A system path that the backend skips when it does not exist on the
     /// host (for example `/lib64`).
     PathIfExists(AbsPath),

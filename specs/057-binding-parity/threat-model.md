@@ -1,6 +1,6 @@
 # Threat Model: Binding parity: what agent hosts need, in Python and Node.js
 
-**Feature**: `057-binding-parity` · **Generated**: 2026-12-18T23:10:24Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
+**Feature**: `057-binding-parity` · **Generated**: 2026-12-19T00:06:11Z · **Profiles**: stride, llm, agent · **Canonical**: `threat-model.yaml`
 
 > Rendered by ThreatSpec. Edit `threat-model.yaml`, not this file.
 
@@ -147,7 +147,7 @@ flowchart LR
 | `mitigation.complete-violation-record` | One violation stream per run, ended only after the monitor drained; the list keeps every violation | detective | `threat.violation-stream-loss` | SR-007 | `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs` | verified |
 | `mitigation.explain-kernel-agreement` | explain and diff from the bindings are tested against the Rust answers and the kernel for the reliable operations | detective | `threat.explain-disagrees` | SR-009 | `bindings/common/src/lib.rs`, `bindings/python/tests/test_procage.py`, `bindings/nodejs/test/procage.test.js` | verified |
 | `mitigation.free-threaded-tested` | Free-threaded support is declared only after concurrency tests pass on a 3.15t lane on every platform | preventive | `threat.free-threaded-race` | SR-012 | `bindings/python/Cargo.toml`, `bindings/python/src/lib.rs`, `bindings/python/wheel.sh`, `.github/workflows/ci.yml` | required |
-| `mitigation.long-lived-spawner` | On Linux both bindings spawn on one process-wide thread that never exits | preventive | `threat.run-killed-with-spawning-thread` | SR-015 | `bindings/common/src/lib.rs`, `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs` | verified |
+| `mitigation.long-lived-spawner` | On Linux procage forks each spawn on a thread of the run's own that lives until the child has exited; both bindings spawn through it | preventive | `threat.run-killed-with-spawning-thread` | SR-015 | `crates/procage/src/linux/spawner.rs`, `bindings/python/src/lib.rs`, `bindings/nodejs/src/lib.rs` | verified |
 | `mitigation.network-conflict-refused` | with_proxy applies only to a policy whose network is off and refuses every other network, an existing allowlist included, with PolicyError; there is no cage-level allowlist option | preventive | `threat.proxy-network-override` | SR-001 | `bindings/common/src/lib.rs`, `bindings/nodejs/index.js` | verified |
 | `mitigation.one-reading-mode` | A stream read as a stream refuses collected output with an error | preventive | `threat.collected-after-stream` | SR-006 | `bindings/python/python/procage/__init__.py`, `bindings/nodejs/index.js` | verified |
 | `mitigation.own-threads` | Every blocking call of the Node.js addon runs on a thread of its own and settles a deferred promise; none uses libuv's pool | preventive | `threat.host-pool-starvation` | SR-014 | `bindings/nodejs/src/lib.rs` | verified |
