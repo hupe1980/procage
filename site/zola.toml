@@ -1,7 +1,7 @@
 # procage: landing page and documentation, built with Zola (0.23.6).
 base_url = "https://hupe1980.github.io/procage"
-title = "procage: process sandboxing for Rust on macOS and Linux"
-description = "procage cages child processes that run untrusted, adaptive code (LLM agents, build scripts) on macOS (Seatbelt, without sandbox-exec) and Linux (Landlock, seccomp, namespaces). One typed policy, lowered per OS, never silently weaker."
+title = "procage: sandbox child processes on macOS and Linux"
+description = "Sandbox child processes from Rust, Python and Node.js: macOS Seatbelt without sandbox-exec, Linux Landlock, seccomp and namespaces. Built for AI agents."
 default_language = "en"
 compile_sass = false
 minify_html = true
@@ -38,6 +38,9 @@ external_level = "warn"
 repo = "https://github.com/hupe1980/procage"
 crate = "https://crates.io/crates/procage"
 docs_rs = "https://docs.rs/procage"
+pypi = "https://pypi.org/project/procage/"
+npm = "https://www.npmjs.com/package/procage"
+cli = "https://crates.io/crates/procage-cli"
 threat_model = "https://github.com/hupe1980/procage/blob/main/crates/procage/THREAT_MODEL.md"
 security = "https://github.com/hupe1980/procage/blob/main/SECURITY.md"
 author = "hupe1980"

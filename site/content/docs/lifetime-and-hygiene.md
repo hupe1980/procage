@@ -1,13 +1,12 @@
 +++
 title = "Lifetime and hygiene"
-description = "How procage ends a run (sessions, process groups, run markers, double-forked daemons), and the state it keeps from leaking into a child: file descriptors, environment variables, the terminal, temporary files and resource limits."
+description = "How procage ends a sandboxed run, double-forked daemons included, and keeps descriptors, secret environment variables and the terminal from leaking into it."
 weight = 90
 
 [extra]
+seo_title = "Process lifetime and hygiene · procage"
 group = "Guides"
 +++
-
-A sandbox profile does not by itself stop a child from inheriting state it should not see, or from outliving the run. procage handles both on every spawn.
 
 ## Lifetime
 
@@ -44,7 +43,7 @@ child.kill()?; // or just drop `child`
 
 ## File descriptors
 
-A descriptor opened before the sandbox was applied reads or writes past every path rule (R-21). procage marks every inherited descriptor close-on-exec in the child, so it receives only standard input, output and error, even when the caller forgot `O_CLOEXEC`. `Cage::spawn_with` with `SpawnArgs::new().fd(fd)` hands chosen descriptors over at the same numbers, close-on-exec or not; every other descriptor numbered 3 or higher is closed.
+A descriptor opened before the sandbox was applied reads or writes past every path rule. procage marks every inherited descriptor close-on-exec in the child, so it receives only standard input, output and error, even when the caller forgot `O_CLOEXEC`. `Cage::spawn_with` with `SpawnArgs::new().fd(fd)` hands chosen descriptors over at the same numbers, close-on-exec or not; every other descriptor numbered 3 or higher is closed.
 
 ## Signals
 
@@ -65,12 +64,12 @@ A variable set explicitly on the `Command` is always kept; `Child::dropped_env()
 ## The terminal
 
 - `Tty::None` (default): no controlling terminal; the child leads its own session.
-- `Tty::Inherit`: the child shares the caller's terminal in its own process group, so its reads stop with `SIGTTIN` like a background job; keystroke injection with `TIOCSTI` (and `TIOCLINUX` on Linux) is denied (R-22).
-- `Tty::NewPty`: a new pseudo-terminal. procage creates the pair, makes the other end the child's standard input, output and error (replacing whatever the `Command` had) and its controlling terminal, in a session of its own. `Child::take_pty()` hands over the controller side as a `procage::Pty`: write the child's input, read its output, `set_size(rows, cols)` (it starts at 80 by 24), `device()`. The child may use exactly its own device and `/dev/tty` (read, write, terminal ioctls; on macOS also the listing of `/dev`, which `ttyname` needs), under any base and nothing else; pushing input with `TIOCSTI` stays denied (R-22). When the run ends the terminal closes and every process of the run, background jobs included, is killed. `Cage::exec` and `Cage::exec_session` refuse it: no handle would hold the controller. Read the controller while the run runs: on macOS, output still unread when the last process exits is discarded after about 0.6 s; Linux keeps it until read. What the controller reads is the cage's untrusted output, escape sequences included; do not pass it unfiltered to a terminal that acts on them. Tested on every lane with an interactive shell, `python3 -i` and a full-screen program (`vi`, or `top` where no `vi` ships).
+- `Tty::Inherit`: the child shares the caller's terminal in its own process group, so its reads stop with `SIGTTIN` like a background job; keystroke injection with `TIOCSTI` (and `TIOCLINUX` on Linux) is denied.
+- `Tty::NewPty`: a new pseudo-terminal. procage creates the pair, makes the other end the child's standard input, output and error (replacing whatever the `Command` had) and its controlling terminal, in a session of its own. `Child::take_pty()` hands over the controller side as a `procage::Pty`: write the child's input, read its output, `set_size(rows, cols)` (it starts at 80 by 24), `device()`. The child may use exactly its own device and `/dev/tty` (read, write, terminal ioctls; on macOS also the listing of `/dev`, which `ttyname` needs), under any base and nothing else; pushing input with `TIOCSTI` stays denied. When the run ends the terminal closes and every process of the run, background jobs included, is killed. `Cage::exec` and `Cage::exec_session` refuse it: no handle would hold the controller. Read the controller while the run runs: on macOS, output still unread when the last process exits is discarded after about 0.6 s; Linux keeps it until read. What the controller reads is the cage's untrusted output, escape sequences included; do not pass it unfiltered to a terminal that acts on them.
 
 ## A private temporary directory
 
-Runs that share the per-user temporary directory can read or change each other's files (R-10). Declare the reserved grant `tmpdir` and each run gets its own `TMPDIR`, created at spawn and removed when the handle is dropped (not available with [`Cage::exec`](@/docs/exec.md)):
+Runs that share the per-user temporary directory can read or change each other's files. Declare the reserved grant `tmpdir` and each run gets its own `TMPDIR`, created at spawn and removed when the handle is dropped (not available with [`Cage::exec`](@/docs/exec.md)):
 
 ```rust
 use procage::policy::{Access, Grant, GrantName};

@@ -1,9 +1,10 @@
 +++
 title = "Running helpers with Cage::exec"
-description = "Cage::exec and Cage::exec_session turn a small helper program into the caged command, for MCP clients, terminals and async runtimes that start, own and kill the process themselves."
+description = "Cage::exec and Cage::exec_session turn a helper into the sandboxed command, for MCP clients, terminals and runtimes that own the process themselves."
 weight = 80
 
 [extra]
+seo_title = "Sandbox helpers with Cage::exec · procage"
 group = "Guides"
 nav = "Running helpers"
 +++

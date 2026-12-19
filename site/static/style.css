@@ -277,3 +277,8 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 @media print {
   .site-header, .site-footer, .docs-sidebar, .toc, .pager, .edit, .copy { display: none; }
 }
+.qs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.qs { min-width: 0; }
+.qs h3 { margin: 0 0 8px; font-size: 1.05rem; }
+.qs pre { margin: 0 0 10px; }
+@media (max-width: 900px) { .qs-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -37,7 +37,7 @@
   <meta property="og:image" content="{{ get_url(path=config.extra.og_image) }}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="procage: process sandboxing for Rust on macOS and Linux">
+  <meta property="og:image:alt" content="procage: sandbox child processes on macOS and Linux">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{{ page_title }}">
   <meta name="twitter:description" content="{{ page_description }}">
@@ -77,12 +77,13 @@
     <div class="wrap footer-grid">
       <div>
         <p class="footer-brand">procage</p>
-        <p class="muted">Process sandboxing for Rust on macOS and Linux. Dual-licensed under MIT or Apache-2.0.</p>
+        <p class="muted">Process sandboxing for Rust, Python and Node.js on macOS and Linux. MIT or Apache-2.0.</p>
       </div>
       <nav aria-label="Learn">
         <p class="footer-head">Learn</p>
         <a href="{{ get_url(path='@/docs/getting-started.md') }}">Getting started</a>
         <a href="{{ get_url(path='@/docs/policies.md') }}">Policies</a>
+        <a href="{{ get_url(path='@/docs/cli.md') }}">Command line</a>
         <a href="{{ get_url(path='@/docs/faq.md') }}">FAQ</a>
       </nav>
       <nav aria-label="Security">
@@ -96,6 +97,8 @@
         <a href="{{ config.extra.repo }}" rel="noopener">Source on GitHub</a>
         <a href="{{ config.extra.crate }}" rel="noopener">crates.io</a>
         <a href="{{ config.extra.docs_rs }}" rel="noopener">docs.rs</a>
+        <a href="{{ config.extra.pypi }}" rel="noopener">PyPI</a>
+        <a href="{{ config.extra.npm }}" rel="noopener">npm</a>
       </nav>
     </div>
   </footer>

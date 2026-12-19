@@ -1,9 +1,10 @@
 +++
-title = "Receipts: evidence of how a run was caged"
-description = "Child::receipt gives, for every finished run, the policy digest, preset, backend and tier, OS build or kernel, everything accepted short of the policy, the violation summary and the exit: a record a harness can attach to a command's output."
+title = "Receipts"
+description = "Receipts record how each sandboxed run was caged: policy digest, preset, backend and tier, OS build, accepted approximations, violations and exit status."
 weight = 77
 
 [extra]
+seo_title = "Sandbox run receipts · procage"
 group = "Guides"
 nav = "Receipts"
 +++

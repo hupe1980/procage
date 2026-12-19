@@ -1,9 +1,10 @@
 +++
-title = "Violations: what the sandbox denied, and why"
-description = "CageOptions::with_violations: list what the sandbox denied a caged command, with the process, the target and the rule behind each: every denial on macOS, every refused system call on Linux."
+title = "Violations"
+description = "See what the sandbox denied a child process and why: every Seatbelt denial on macOS, every refused system call on Linux, and the narrowest grant to fix it."
 weight = 75
 
 [extra]
+seo_title = "Sandbox violations: what was denied and why · procage"
 group = "Guides"
 nav = "Violations"
 +++
@@ -30,7 +31,7 @@ sandbox: sh (pid 816) was denied file-write-create /Users/me/project/.git/hooks/
 
 ## Quiet records
 
-- **Base V4** (and V3 before it) refuses the probes every program makes (logging services, the DTrace helper, `dirhelper`, group membership, `/dev/tty`) without reporting them; V4 also the free-space query, Apple's private device and simulator frameworks and the analytics services that developer tools probe on macOS 27.2. On macOS 27.2.1, over a set of everyday and developer commands, V4 cuts the reports outside the hard-deny tier by about 95 % against V2 (V3: about 64 %); commands that do not go through Apple's Xcode shim leave an empty record. The shim's reads of your preferences and caches stay reported: they name your files. So does its LaunchServices lookup, as service handoff.
+- **Base V4** denies the benign probes programs and developer tools make (logging, `dirhelper`, group lookups, `/dev/tty`, the free-space query, analytics) without reporting them: on macOS 27.2 about 95 % fewer reports than V2 for developer commands. Reads of your preferences and caches by Apple's Xcode shim stay reported, since they name your files.
 - **Identical denials merge** into one entry per process, operation, target and rule, with `repeats` counting them (`xcodebuild` retries one refused lookup thousands of times).
 
 ## What each violation says
@@ -64,7 +65,7 @@ sandbox: sh (pid 816) was denied file-write-create /Users/me/project/.git/hooks/
 - **Coverage.** `Violations::coverage` says what the record can show: `Observed` (macOS: every denial the kernel logs), `SystemCalls` (Linux: every refused system call), `Off` (the cage was built without the option), `Unavailable(reason)` (reporting could not start or stopped), or `NotObserved` (a platform that reports nothing).
 - **Bounded.** A record keeps 10,000 violations and counts the rest (`Violations::dropped`).
 
-An empty record never proves that nothing was denied. Linux reports refused system calls only. macOS reports are best effort: the system drops some before any reader sees them (on macOS 26.6.2, 82 of 640 denials were missing from an independent `log stream` with 16 parallel runs, none in serial runs; on 27.2 about one in 2,000, serial runs too). Use the record to explain a failure, never to rule the sandbox out.
+An empty record never proves that nothing was denied. Linux reports refused system calls only. macOS reports are best effort: the system drops some before any reader sees them (measured: about 13 % with 16 parallel runs on macOS 26.6, about one in 2,000 on 27.2). Use the record to explain a failure, never as proof of what did not happen.
 
 ## How it works on macOS
 
@@ -85,7 +86,7 @@ Notes:
 
 Every system call procage's seccomp filter refuses is reported, exactly: `ptrace`, `io_uring_setup`, `bpf` and the rest of the hard-deny classes, an IP socket when the policy has no network, `fork` when it does not allow forking, `setsid` under `Lifetime::Run`, and truncation below Landlock ABI 3. The record's coverage is `SystemCalls`.
 
-With reporting on, the filter hands each refused call to a *listener* (seccomp user notification). The child passes the listener to your process before it starts the command and keeps no copy (R-32). A supervisor thread answers every call with `EPERM`, as without reporting, and records the process, the call, a target where the arguments name one (`family AF_INET`, `command TIOCSTI`) and the reason:
+With reporting on, the filter hands each refused call to a *listener* (seccomp user notification). The child passes the listener to your process before it starts the command and keeps no copy. A supervisor thread answers every call with `EPERM`, as without reporting, and records the process, the call, a target where the arguments name one (`family AF_INET`, `command TIOCSTI`) and the reason:
 
 | `DeniedBy` on Linux | Meaning |
 |---|---|
@@ -120,7 +121,7 @@ Notes:
 
 `suggestion.weakens()` is true for every change that lifts a protection rather than granting a path; a suggestion displays as a sentence naming the path and the access. The child chooses what it attempts, so it can provoke denials meant to draw an approval (a shell start-up file, a hook directory): show the suggestion as it is and treat a weakening one as such.
 
-`explain::diff(&old, &new, …)` shows exactly the applied rule (with the base's metadata reads on the way to its path), and the next run's receipt carries the new policy digest and any waiver. On Linux only seccomp refusals are reported, so file suggestions come from macOS (or from a `Violation::new` the caller states); a lossy macOS record loses the suggestions of the denials it lost. On Linux a literal rule binds to the file that exists at spawn (approximation `fs-literal`): for a write rule whose file is missing while its directory exists, the spawn first creates it empty (mode `0600`, never through a link at its name), so a suggestion for a file not yet created grants exactly that file and not its directory. A read or exec rule's file, or a write rule's directory, must still exist, or the spawn fails. Tested on the kernel for each row: the respawn performs the operation and a neighbouring one stays denied.
+`explain::diff(&old, &new, …)` shows exactly the applied rule (with the base's metadata reads on the way to its path), and the next run's receipt carries the new policy digest and any waiver. On Linux only seccomp refusals are reported, so file suggestions come from macOS (or from a `Violation::new` the caller states); a lossy macOS record loses the suggestions of the denials it lost. On Linux a literal rule binds to the file that exists at spawn (approximation `fs-literal`): for a write rule whose file is missing while its directory exists, the spawn first creates it empty (mode `0600`, never through a link at its name), so a suggestion for a file not yet created grants exactly that file and not its directory. A read or exec rule's file, or a write rule's directory, must still exist, or the spawn fails.
 
 ## Diagnostic, not enforcement
 

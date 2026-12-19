@@ -1,14 +1,19 @@
 +++
-title = "Node.js: the procage package"
-description = "npm install procage: presets or JSON policies, the egress proxy, a cage, caged runs with promises and streams, a terminal, violations as they happen, suggest, explain and diff, AbortSignal and timeouts, receipts, typed errors that say how to fix a gap."
+title = "Node.js package"
+description = "Sandbox child processes from Node.js with npm install procage: presets, promise and stream APIs, AbortSignal, violations, an egress proxy and receipts."
 weight = 81
 
 [extra]
+seo_title = "Node.js child process sandbox for macOS and Linux · procage"
 group = "Guides"
 nav = "Node.js"
 +++
 
-The `procage` package on npm binds the Rust crate: the same presets, the same lowering, the same refusals. One package carries prebuilt addons for macOS on Apple silicon and Linux x64 and arm64 (glibc 2.28 or later) and loads the one for the host, from its own directory only; Node.js 22.12 or later; TypeScript declarations included. Each CI lane builds and packs the package as the release does and runs the binding's tests from the packed tarball, on Node.js 22.12 and 26.
+```sh
+npm install procage
+```
+
+The package binds the Rust crate: the same presets, lowering and refusals. Prebuilt addons for macOS on Apple silicon and Linux x64 and arm64 (glibc 2.28+); Node.js 22.12 or later; TypeScript declarations included. Bun and Deno are untested.
 
 ```ts
 import { Policy, run } from "procage";
@@ -56,6 +61,4 @@ All extend `ProcageError`: `PolicyError`, `CapabilityGapError` (`.gaps`), `Unsup
 
 ## A shell tool for agents
 
-[`bindings/nodejs/examples/shell-tool.js`](https://github.com/hupe1980/procage/blob/main/bindings/nodejs/examples/shell-tool.js) is one function, `shell(command, workspace)`, for an agent or an MCP server: it runs a command line caged in a workspace and returns its exit code, output and refusals. CI runs it on every lane.
-
-The package covers the Rust API's run surface: the proxy, streams, the violation stream, `suggest`, `explain`, `diff` and new terminals. Bun and Deno are untested.
+[`bindings/nodejs/examples/shell-tool.js`](https://github.com/hupe1980/procage/blob/main/bindings/nodejs/examples/shell-tool.js) is one function, `shell(command, workspace)`, for an agent or an MCP server: it runs a command line caged in a workspace and returns its exit code, output and refusals.

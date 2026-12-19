@@ -1,14 +1,15 @@
 +++
-title = "Proxy: network through an allowlist"
-description = "The proxy feature: a caged child reaches the hosts an allowlist names through a proxy of its run's own, and no other route. One canonical host parser, checked resolution, no allow-all."
+title = "Egress proxy and allowlist"
+description = "Limit a sandboxed child process's network to an allowlist of hosts: a per-run HTTP and SOCKS5 proxy, checked DNS resolution, no direct route, no allow-all."
 weight = 81
 
 [extra]
+seo_title = "Network egress allowlist for sandboxed processes · procage"
 group = "Guides"
 nav = "Proxy"
 +++
 
-"Network on" lets a caged program reach package registries and APIs, and anywhere else too. With `Network::Proxy`, a cage gives each run a proxy of its own that connects only to the hosts an allowlist names, and the kernel keeps the child from every other route. It needs procage's `proxy` feature, on by default; a crate built without it gets `CageError::ProxyFeature` for such a policy.
+With `Network::Proxy`, each run gets a proxy of its own that connects only to the hosts an allowlist names, and the kernel keeps the child from every other route. Works on macOS and both Linux tiers. Needs the `proxy` feature (on by default; without it: `CageError::ProxyFeature`).
 
 ```rust
 use procage::policy::{Allowlist, Network};
@@ -56,7 +57,7 @@ An empty list, `*` and a wildcard over one label (`*.com`) are refused when the 
 
 A run cannot reach another run's proxy: on macOS its profile names only its own ports, on Linux the other run's listeners are in another namespace.
 
-On macOS the listeners belong to the cage, one set per run running at once, and each set's profile is compiled once: sequential runs reuse the first set, so a proxied spawn costs what any cached spawn costs (no compile). A run holds its set until no process of the run is left; connections still queued then are closed unserved. The set of a detached run (or of a run whose end failed) stays bound, and unserved, until your process exits, so no later run gets its ports: one descriptor per protocol per such run. The proxy waits for connections in `accept`, without polling: an idle run costs no wake-ups, and a connection is served as soon as it arrives. The escape suites check every direct route on each proxy tier (R-36) and the parser's one reading of a host (R-35); the proxy crate's table-driven suite and a fuzz target back the parser.
+On macOS a cage keeps one set of listeners per concurrent run, each compiled once, so a proxied spawn costs what a cached spawn costs. A detached run's listeners stay bound, unserved, until your process exits, so no later run gets its ports. The escape suites test every direct route on each tier and the parser's single reading of a host; a fuzz target backs the parser.
 
 ## Programs that ignore the proxy variables (Linux T1)
 

@@ -1,14 +1,15 @@
 +++
 title = "Linux backend and tiers"
-description = "How procage combines Landlock, seccomp and namespaces on Linux into tiers T1 and T2, what each Landlock ABI changes, how to test against older kernels, and its limits."
+description = "How procage sandboxes processes on Linux with Landlock, seccomp and namespaces: tiers T1 and T2, Landlock ABIs, supervised networking and limits."
 weight = 60
 
 [extra]
+seo_title = "Linux sandbox: Landlock, seccomp, namespaces · procage"
 group = "Backends"
 nav = "Linux (tiers)"
 +++
 
-Linux has no single sandbox call. procage combines kernel features into a **tier**, chosen by what the host allows:
+procage combines Linux kernel features into a **tier**, the strongest the host allows:
 
 | Tier | Uses | Needs | Typical hosts |
 |---|---|---|---|
@@ -16,7 +17,7 @@ Linux has no single sandbox call. procage combines kernel features into a **tier
 | **T2** | Landlock and seccomp only | Landlock ABI 1+ | A Docker container with default settings; hosts that restrict user namespaces (for example Ubuntu's AppArmor restriction) |
 | none | | | Preparing a cage fails with `Unsupported`; procage never runs a child unsandboxed |
 
-`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport Landlock) and whether a user namespace with mounts works, tried in a throwaway child with the same calls the T1 child makes. `Cage::with_options` picks the strongest tier unless `CageOptionsExt::with_tier` (`procage::linux`) asks for one; asking for T1 where it is unavailable is `Unsupported`. Ending a run signals the child, its descendants and its session through process file descriptors, each checked against the start time listed in `/proc`, so a pid reused meanwhile by another process is never signalled; where the seccomp profile refuses them, `probe().pidfd_errno` says so and processes are signalled by pid.
+`procage::linux::probe()` measures the host once per process: the Landlock ABI (asked of the kernel, since distributions backport it) and whether a user namespace with mounts works, tried in a throwaway child. `CageOptionsExt::with_tier` asks for a tier; T1 where it is unavailable is `Unsupported`. Ending a run signals processes through pidfds checked against their start time, so a reused pid is never signalled; where seccomp refuses pidfds, `probe().pidfd_errno` says so and procage signals by pid.
 
 ## Spawning
 
@@ -35,7 +36,7 @@ A `Cage` lowers the policy for the tier and the kernel's Landlock ABI; a constru
 
 If any step fails, the target never runs and `SpawnError::Apply` names the step. The child holds no capabilities, not even in its bounding set.
 
-The parent-death signal belongs to the thread that forks the child, not to the process: were that thread to exit, the kernel would kill the run. So each spawn (`spawn`, `spawn_async`, the Python and Node.js packages) forks on a thread of the run's own, started by the calling thread, which lives until the child has exited; the calling thread waits for the fork. A run therefore outlives the thread that started it (a pool worker, a Python thread, tokio's blocking threads) and still dies with the process. Started by the calling thread, the run's thread passes on what a fork there would have: that thread's seccomp filters, Landlock domain, `no_new_privs`, credentials and namespaces.
+Each spawn forks on a thread of the run's own, started by the calling thread, so a run outlives the thread that started it (a pool worker, tokio's blocking threads) and still dies with the process. The child inherits the calling thread's seccomp filters, Landlock domain, credentials and namespaces.
 
 ## Landlock ABIs
 
@@ -51,11 +52,11 @@ Both tiers accept Landlock ABI 1 (Linux 5.13) and later. What an older ABI canno
 | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is approximated on T1 and refused on T2 |
 | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send |
 
-RHEL 9.6 has ABI 5 through backports. procage uses Landlock rights up to ABI 11 (`procage::linux::BACKEND_MAX_ABI`); the [kernel matrix](@/docs/testing.md#where-they-have-run) runs every step of the table, and ABI 11, on a mainline kernel. ABI 11's no-new-privileges flag changes nothing: the child sets no-new-privileges itself before its seccomp filter on every kernel.
+RHEL 9.6 has ABI 5 through backports. procage uses Landlock rights up to ABI 11 (`procage::linux::BACKEND_MAX_ABI`); the [kernel matrix](@/docs/testing.md#where-they-have-run) tests every step of the table on a mainline kernel.
 
 ### Testing against older kernels
 
-`CageOptionsExt::with_landlock_abi` (`use procage::linux::CageOptionsExt`) lowers and enforces a policy as on an older kernel: to see which gaps your users' kernels give, or to give every host of a fleet the same plan. A cap above the kernel's ABI has no effect.
+`CageOptionsExt::with_landlock_abi` lowers and enforces a policy as on an older kernel: to see the gaps your users' kernels give, or to give a fleet the same plan. A cap above the kernel's ABI has no effect.
 
 ```rust
 use procage::linux::{CageExt, CageOptionsExt};
@@ -80,11 +81,11 @@ Every refusal is `EPERM` and, with violation reporting, a violation naming the o
 
 `Network::Proxy` on T1 keeps the network namespace as its boundary and uses the supervisor for one call only: `connect`, to route programs that ignore the proxy variables ([transparent egress](@/docs/proxy.md#programs-that-ignore-the-proxy-variables-linux-t1)). The child, before it is restricted, makes every IPv4 address local to its namespace (one route, `local 0.0.0.0/0 dev lo`) and opens the run's DNS socket on port 53, which the parent serves. The supervisor makes a connect to the proxy ports as asked, relays a TCP connect to a run address or an allowlisted range to the proxy's transparent listener, and refuses every other one; a Unix socket's connect is the kernel's, and a UDP socket's stays in the namespace. Where the supervisor cannot run, the cage is built without the routing. The receipt says `transparent`, or `namespace` without the routing.
 
-The parent needs the right to take the child's descriptors. A stock kernel gives it (Yama `ptrace_scope` 1 lets a parent reach its descendants). Where it is missing, the cage is a capability gap naming the cause, never a weaker sandbox: an enclosing seccomp listener (another sandbox's supervisor), Yama `ptrace_scope` 3, or a seccomp profile that refuses `pidfd_getfd`. **Docker's default profile allows `pidfd_getfd` only with `CAP_SYS_PTRACE`**: run the container with `--cap-add SYS_PTRACE` (for a non-root user this adds no effective capability), or with a profile that allows the call. `Cage::exec` leaves no parent to supervise and is refused. Measured in Docker on Apple silicon (Linux 7.0): a supervised loopback connect costs about 64 µs more at the median than a plain one, and a spawn about 0.1 ms more.
+The parent needs the right to take the child's descriptors; a stock kernel gives it. Where it is missing, the cage is a capability gap naming the cause, never a weaker sandbox: an enclosing seccomp listener, Yama `ptrace_scope` 3, or a seccomp profile that refuses `pidfd_getfd`. **Docker's default profile allows `pidfd_getfd` only with `CAP_SYS_PTRACE`**: run the container with `--cap-add SYS_PTRACE` (for a non-root user this adds no effective capability). `Cage::exec` leaves no parent to supervise and is refused. A supervised connect costs about 64 µs, a spawn about 0.1 ms more.
 
 ## Mounts that cannot be moved
 
-On T1 the child mounts after the parent planned the mounts, and another process with write access to the tree could replace a planned path with a symbolic link or rename another directory into its place in between (R-33). procage fixes the object of each protect, hide and pin when the cage is made, and of each cover when the spawn plans it. The child opens every path from `/` without following any link (`openat2` with `RESOLVE_NO_SYMLINKS`), checks the device and inode, and mounts on that descriptor with the mount's flags set before it is attached. Otherwise the spawn fails with `SpawnError::MountMoved`, naming the path and the link, if any. A cover whose file was removed is skipped, as a file created after the spawn is never covered. A protected or hidden object replaced after the cage was made (an editor's atomic save, for example) refuses every later spawn: make a new cage.
+On T1 another process with write access could replace a planned mount path with a symbolic link or another directory between planning and mounting. procage fixes the object of each protect, hide and pin when the cage is made, and of each cover when the spawn plans it. The child opens every path from `/` without following any link (`openat2` with `RESOLVE_NO_SYMLINKS`), checks the device and inode, and mounts on that descriptor with the mount's flags set before it is attached. Otherwise the spawn fails with `SpawnError::MountMoved`, naming the path and the link, if any. A cover whose file was removed is skipped, as a file created after the spawn is never covered. A protected or hidden object replaced after the cage was made (an editor's atomic save, for example) refuses every later spawn: make a new cage.
 
 ## Reading everything except secrets
 
@@ -94,7 +95,7 @@ A policy that reads `/` reaches the paths of the `secrets`, `trust-handoff` and 
 - On **T2** a hidden path (an `Access::Hide` rule, or the secrets class) that no write rule reaches is kept out by granting the trees around it entry by entry, as listed at spawn: entries added later on the way are denied, the directories on the way cannot be listed, symbolic links on the way are not followed, and `stat` of the hidden path still works.
 - A hidden or protected path **inside a writable tree** cannot be kept out on T2, and a write grant bound around one fails the spawn.
 
-Each of these is an approximation accepted with `LowerOptions::accept_spawn_snapshot()`. Without a PID namespace, a rule or grant that reaches `/proc` beyond `/proc/self` and `/proc/thread-self` (on `/` or `/proc`, through a symbolic link to them, or a grant bound to such a path) exposes other processes' arguments, though not their environment (R-25): the approximation `proc-other-processes`, accepted only by name (`LowerOptions::allow(Construct::ProcOtherProcesses)`).
+Each of these is an approximation accepted with `LowerOptions::accept_spawn_snapshot()`. Without a PID namespace, a rule or grant that reaches `/proc` beyond `/proc/self` and `/proc/thread-self` (on `/` or `/proc`, through a symbolic link to them, or a grant bound to such a path) exposes other processes' arguments, though not their environment: the approximation `proc-other-processes`, accepted only by name (`LowerOptions::allow(Construct::ProcOtherProcesses)`).
 
 Looking for class paths under writable trees walks them; a tree with more entries than the walk limit (`CageOptions::with_walk_limit`, 200,000 by default) fails the spawn with `SpawnError::Walk` rather than going unchecked.
 
@@ -106,12 +107,7 @@ The D-Bus, systemd and container-engine sockets are kept out by the [socket clas
 
 ## What the tests observe
 
-The tests (`tests/spawn_linux.rs`, `tests/escape_linux.rs`) run in containers on tier T1 (seccomp unconfined) and tier T2 (Docker's defaults, and with `CAP_SYS_PTRACE` for the supervised network), with T2 also forced on the T1 host; the [threat model](@/docs/threat-model.md) lists the canaries per escape class. Beyond those:
-
-- a denied file access fails with "permission denied" (macOS says "operation not permitted");
-- on T1 a protected subtree is a read-only file system that neither `umount` nor a read-write remount undoes;
-- on T1, 1,000 spawns of a policy with every mount kind, from four threads while four others allocate and lock, all run caged;
-- with the Landlock ABI capped at 1, 2, 3 and 5, on both tiers, writes stay in the workspace, the network is off, `ptrace` is refused and no file outside the writable paths can be truncated.
+A denied file access fails with "Permission denied". On T1 a protected subtree is a read-only file system that neither `umount` nor a remount undoes. The [threat model](@/docs/threat-model.md) lists the escape canaries per tier.
 
 ## Limits
 

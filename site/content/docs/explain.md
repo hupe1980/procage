@@ -1,9 +1,10 @@
 +++
-title = "Explain and diff: why a path is denied, and what a change allows"
-description = "Cage::explain names the rule that allows or denies reading, writing or executing a path, and the narrowest change that would allow it; explain::diff lists what one policy allows that another does not."
+title = "Explain and diff"
+description = "Cage::explain says which rule allows or denies reading, writing or executing a path and the narrowest fix; explain::diff lists what a policy change allows."
 weight = 76
 
 [extra]
+seo_title = "Explain sandbox denials and diff policies · procage"
 group = "Guides"
 nav = "Explain and diff"
 +++

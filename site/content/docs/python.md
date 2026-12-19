@@ -1,14 +1,19 @@
 +++
-title = "Python: the procage package"
-description = "pip install procage: presets or JSON policies, the egress proxy, a cage, caged runs with streams, a terminal, violations as they happen, suggest, explain and diff, receipts, typed exceptions, and runs that end with their objects."
+title = "Python package"
+description = "Sandbox subprocesses from Python with pip install procage: presets, a subprocess.run-like API, asyncio, streams, violations, an egress proxy and receipts."
 weight = 80
 
 [extra]
+seo_title = "Python subprocess sandbox for macOS and Linux · procage"
 group = "Guides"
 nav = "Python"
 +++
 
-The `procage` package on PyPI binds the Rust crate: the same presets, the same lowering, the same refusals. Wheels exist for macOS on Apple silicon and Linux x86_64 and aarch64 (manylinux_2_28): one for CPython 3.11 and later (`abi3`) and one for free-threaded CPython 3.15t and later (`abi3t`; the module declares it does not need the interpreter lock). Each CI lane builds both as the release does and runs the binding's tests from them on 3.11, 3.15 and 3.15t. There is no Intel macOS wheel: procage does not test Intel Macs.
+```sh
+pip install procage
+```
+
+The package binds the Rust crate: the same presets, lowering and refusals. Wheels: macOS on Apple silicon and Linux x86_64 and aarch64 (manylinux_2_28), for CPython 3.11+ (`abi3`) and free-threaded 3.15t+ (`abi3t`). No Intel macOS wheel.
 
 ```python
 import procage
@@ -25,13 +30,12 @@ print(done.returncode, done.stdout, done.violations)
 ## Policies
 
 - `Policy.preset(name, version, workspace=None)`: `minimal`, `agent_readonly`, `agent_workspace`, `build`, versions 1 to 4 (use 4); every preset but `minimal` needs an absolute workspace. See [presets](@/docs/presets.md).
-- `Policy.from_json(text)` and `policy.to_json()`: the versioned serialised format. Unknown fields are refused, so a field written by a newer procage is never silently dropped.
-
+- `Policy.from_json(text)` and `policy.to_json()`: the [policy format](@/docs/policies.md#a-data-format); unknown fields are refused.
 - `policy.with_proxy(hosts)`: the policy with its network through the run's own [proxy](@/docs/proxy.md) to `hosts` only (`crates.io`, `*.npmjs.org`, `host:port`, addresses and ranges). Only a policy whose network is off takes it; any other raises `PolicyError` naming it. The child finds the proxy in `HTTP_PROXY` and `HTTPS_PROXY`; a refused request is a violation of kind `connect`, `denied_by` `allowlist`. Linux tier T2 reports the proxy as a capability gap.
 - `policy.with_new_pty()`: each run gets a terminal of its own (`policy.new_pty`).
 - `a.diff(b, targets=None, accept_spawn_snapshot=False, allow=[])`: what `b`'s plans allow or deny that `a`'s do not, per target (`macos`, `linux-t1`, `linux-t2`; this host's by default), as `{"entries": [...], "settings": [...]}`.
 
-Python never writes sandbox rules: a policy is a preset or a document.
+Custom policies are written as JSON documents, not built in Python.
 
 ## Cages
 
@@ -68,6 +72,4 @@ A run ends, and every process it started is killed, when the `Run` is closed (`w
 
 ## A shell tool for agents
 
-[`bindings/python/examples/shell_tool.py`](https://github.com/hupe1980/procage/blob/main/bindings/python/examples/shell_tool.py) is one function, `shell(command, workspace)`, that runs a command line caged in a workspace and returns its exit code, output and refusals: register it as a tool with any framework that calls Python functions. CI runs it on every wheel lane.
-
-The package covers the Rust API's run surface: the proxy, streams, the violation stream, `suggest`, `explain`, `diff` and new terminals. Custom policy construction stays in the policy format.
+[`bindings/python/examples/shell_tool.py`](https://github.com/hupe1980/procage/blob/main/bindings/python/examples/shell_tool.py) is one function, `shell(command, workspace)`, that runs a command line caged in a workspace and returns its exit code, output and refusals: register it as a tool with any framework that calls Python functions.

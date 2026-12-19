@@ -1,0 +1,51 @@
+# procage
+
+> procage runs child processes in an OS sandbox from Rust, Python, Node.js or the shell: Seatbelt on macOS (without sandbox-exec), Landlock, seccomp and namespaces on Linux. One deny-by-default policy, enforced as written or refused with the reason. No root, no helper binary. Built for AI agent tool calls, MCP servers and build scripts.
+
+Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm install procage` (Node.js 22.12+), `cargo install procage-cli` (the `procage` command). Platforms: macOS (Apple silicon) and Linux 5.13+. Pre-1.0.
+
+## Start
+
+- [Getting started](https://hupe1980.github.io/procage/docs/getting-started/): Sandbox a child process in Rust with procage: add the crate, cage a first command on macOS or Linux, bind per-spawn paths and read refusal errors.
+
+## Policies
+
+- [Policies](https://hupe1980.github.io/procage/docs/policies/): The procage policy: a portable, deny-by-default sandbox policy for files, network, processes, IPC, environment and terminal, lowered to Seatbelt or Landlock.
+- [Presets](https://hupe1980.github.io/procage/docs/presets/): procage's frozen sandbox presets (minimal, agent_readonly, agent_workspace, build): what each grants and how it behaves on macOS and Linux tiers.
+- [Hard-deny classes](https://hupe1980.github.io/procage/docs/hard-deny/): The thirteen hard-deny classes procage enforces in every sandbox policy: secrets, git hooks and other trust handoff, persistence, privilege, container engines.
+
+## Backends
+
+- [macOS backend](https://hupe1980.github.io/procage/docs/macos/): How procage sandboxes processes on macOS with Seatbelt through libsandbox, without sandbox-exec: path resolution, the in-child sequence, and limits.
+- [Linux backend and tiers](https://hupe1980.github.io/procage/docs/linux/): How procage sandboxes processes on Linux with Landlock, seccomp and namespaces: tiers T1 and T2, Landlock ABIs, supervised networking and limits.
+
+## Guides
+
+- [Fitting a policy to the host](https://hupe1980.github.io/procage/docs/fitting/): Cage::fit: when a host cannot enforce part of a sandbox policy, relax only the parts you name and get each relaxation back with what would lift it.
+- [Violations](https://hupe1980.github.io/procage/docs/violations/): See what the sandbox denied a child process and why: every Seatbelt denial on macOS, every refused system call on Linux, and the narrowest grant to fix it.
+- [Explain and diff](https://hupe1980.github.io/procage/docs/explain/): Cage::explain says which rule allows or denies reading, writing or executing a path and the narrowest fix; explain::diff lists what a policy change allows.
+- [Receipts](https://hupe1980.github.io/procage/docs/receipts/): Receipts record how each sandboxed run was caged: policy digest, preset, backend and tier, OS build, accepted approximations, violations and exit status.
+- [Audits](https://hupe1980.github.io/procage/docs/audits/): procage refuses a spawn while a protected file has a hard link elsewhere; the opt-in handoff audit lists trust-handoff files and git directories a run left.
+- [Async with tokio](https://hupe1980.github.io/procage/docs/async/): Cage::spawn_async with the tokio feature: an awaitable sandboxed child process that still ends the whole run, with violations as an async stream.
+- [Python package](https://hupe1980.github.io/procage/docs/python/): Sandbox subprocesses from Python with pip install procage: presets, a subprocess.run-like API, asyncio, streams, violations, an egress proxy and receipts.
+- [Running helpers with Cage::exec](https://hupe1980.github.io/procage/docs/exec/): Cage::exec and Cage::exec_session turn a helper into the sandboxed command, for MCP clients, terminals and runtimes that own the process themselves.
+- [Egress proxy and allowlist](https://hupe1980.github.io/procage/docs/proxy/): Limit a sandboxed child process's network to an allowlist of hosts: a per-run HTTP and SOCKS5 proxy, checked DNS resolution, no direct route, no allow-all.
+- [Node.js package](https://hupe1980.github.io/procage/docs/nodejs/): Sandbox child processes from Node.js with npm install procage: presets, promise and stream APIs, AbortSignal, violations, an egress proxy and receipts.
+- [Command line](https://hupe1980.github.io/procage/docs/cli/): The procage command: run a command in a sandbox and see what was denied, check a policy against a host, explain a path, diff policies, print the JSON Schema.
+- [Lifetime and hygiene](https://hupe1980.github.io/procage/docs/lifetime-and-hygiene/): How procage ends a sandboxed run, double-forked daemons included, and keeps descriptors, secret environment variables and the terminal from leaking into it.
+
+## Security
+
+- [Threat model](https://hupe1980.github.io/procage/docs/threat-model/): procage's threat model: adaptive same-user code in a child process, what the sandbox protects and trusts, where an OS sandbox stops, escape class status.
+- [Kernel facts and testing](https://hupe1980.github.io/procage/docs/testing/): How procage's sandbox claims are tested: caged escape canaries per escape class, a kernel-checked explain oracle, kernel facts, a kernel matrix and benchmarks.
+
+## Help
+
+- [FAQ](https://hupe1980.github.io/procage/docs/faq/): Answers about procage: sandboxing a subprocess from Rust, Python or Node.js, root, Linux tiers T1 and T2, sandbox-exec, bubblewrap, Docker and AI agents.
+
+## Optional
+
+- [Rust API reference](https://docs.rs/procage): rustdoc for every type.
+- [Threat model (canonical)](https://github.com/hupe1980/procage/blob/main/crates/procage/THREAT_MODEL.md): every escape class with evidence.
+- [Changelog](https://github.com/hupe1980/procage/blob/main/CHANGELOG.md): changes per release.
+- [Policy JSON Schema](https://hupe1980.github.io/procage/schema/policy.json): the policy file format.

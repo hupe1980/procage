@@ -1,17 +1,18 @@
 +++
-title = "Async: spawning on a tokio runtime"
-description = "The tokio feature: Cage::spawn_async returns an awaitable caged child that still ends the whole run, and violations arrive as a stream."
+title = "Async with tokio"
+description = "Cage::spawn_async with the tokio feature: an awaitable sandboxed child process that still ends the whole run, with violations as an async stream."
 weight = 79
 
 [extra]
+seo_title = "Async sandboxed processes with tokio · procage"
 group = "Guides"
 nav = "Async (tokio)"
 +++
 
-With the `tokio` feature, a cage spawns on a tokio runtime. Enable it in `Cargo.toml`:
+Enable the `tokio` feature:
 
 ```toml
-procage = { version = "0.8", features = ["tokio"] }
+procage = { version = "0.9", features = ["tokio"] }
 ```
 
 `Cage::spawn_async` takes a `tokio::process::Command` and returns an `AsyncChild`, the async `Child`: `wait`, `wait_timeout`, `kill` and `output` are awaited, and `take_stdin`, `take_stdout` and `take_stderr` hand out the tokio pipes. `Cage::spawn_async_with` takes `SpawnArgs` (grants, descriptors), as `Cage::spawn_with` does.
@@ -53,4 +54,4 @@ The `tokio_stream` example (`cargo run --example tokio_stream --features tokio`)
 - `SpawnError::NoRuntime`: no tokio runtime runs on the calling thread. Nothing was forked.
 - The runtime needs its I/O driver (`enable_io`, or `#[tokio::main]`), as every tokio child process does.
 
-Without the feature, none of this exists and procage has no async dependency: `just features` checks that the default build pulls in no tokio, mio or futures crate.
+Without the feature procage has no async dependency.

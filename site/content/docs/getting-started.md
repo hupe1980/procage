@@ -1,18 +1,19 @@
 +++
 title = "Getting started"
-description = "Add procage to a Rust project, cage a first command on macOS or Linux, bind a per-spawn grant and read the errors that tell you why a cage was refused and what to do about it."
+description = "Sandbox a child process in Rust with procage: add the crate, cage a first command on macOS or Linux, bind per-spawn paths and read refusal errors."
 weight = 10
 
 [extra]
+seo_title = "Getting started: sandbox a subprocess in Rust · procage"
 group = "Start"
 +++
 
 ## Before you start
 
-- procage is **pre-1.0**: the API may change between minor versions. The [threat model](@/docs/threat-model.md) says where it stops.
-- **macOS** (tested on macOS 26 and 27, Apple silicon) or **Linux** with Landlock ABI 1 or later (Linux 5.13). On other targets only the policy types and the hygiene helpers build.
-- **Rust 1.99** or newer (edition 2024).
-- The caller must **not already be sandboxed**. On macOS a second Seatbelt profile fails or is ignored, so procage refuses with `CageError::AlreadySandboxed`. Inside an AI agent's sandbox, run from a plain terminal.
+- **macOS** (tested on 26 and 27, Apple silicon) or **Linux** 5.13 or later (Landlock ABI 1). On other targets only the policy types and the hygiene helpers build.
+- **Rust 1.99** or newer.
+- The caller must **not already be sandboxed** (macOS: `CageError::AlreadySandboxed`). Inside an AI agent's sandbox, run from a plain terminal.
+- procage is **pre-1.0**: the API may change between minor versions.
 
 ## Add the dependency
 
@@ -20,7 +21,7 @@ group = "Start"
 cargo add procage
 ```
 
-The policy crate comes with it as `procage::policy`. To only build or check policies, depend on `procage-policy` alone: `no_std` with `alloc`, no `unsafe`.
+The policy types are `procage::policy`. To only build or check policies, depend on `procage-policy` alone (`no_std` with `alloc`, no `unsafe`). The `proxy` feature is on by default; `tokio` adds [async spawning](@/docs/async.md).
 
 ## A first cage
 
@@ -41,11 +42,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- `Policy::default()` grants nothing: no files, no network, no process creation, an empty environment, no terminal.
-- `Base::V4` is a frozen, opt-in set of rules that lets ordinary programs and developer tools start. It grants nothing in your home directory. See [base profiles](@/docs/policies.md#base-profiles).
-- `Cage::new` resolves paths (on macOS `/tmp` becomes `/private/tmp`) and lowers the policy. A `Cage` is reusable for any number of spawns, from any thread.
-- `output` takes a `std::process::Command`, so arguments, working directory and explicit variables work as usual. It runs the command to completion with standard input from `/dev/null` and standard output and error read (whatever the command set for them), up to 64 MiB each (`CageOptions::with_output_limit`). The `Output` has `status`, `stdout`, `stderr`, `violations`, `receipt`, `timed_out` and `truncated`.
-- `spawn` gives a `Child` handle instead: `wait`, `try_wait`, `wait_timeout`, `take_stdin`, `take_stdout`, `take_stderr`, `output` and `output_timeout`. `kill` ends the whole run, as dropping the handle does. `as_std` gives read access to the `std::process::Child`.
+- `Policy::default()` grants nothing: no files, network, process creation, environment or terminal.
+- `Base::V4` lets ordinary programs and developer tools start; it grants nothing in your home. See [base profiles](@/docs/policies.md#base-profiles).
+- `Cage::new` resolves paths (macOS: `/tmp` becomes `/private/tmp`) and lowers the policy once. A `Cage` serves any number of spawns, from any thread.
+- `output` runs a `std::process::Command` to completion: standard input from `/dev/null`, output and error collected up to 64 MiB each (`CageOptions::with_output_limit`). `Output` has `status`, `stdout`, `stderr`, `violations`, `receipt`, `timed_out` and `truncated`.
+- `spawn` returns a `Child` instead (`wait`, `wait_timeout`, `take_stdout`, `output_timeout`, …). `kill` or dropping the handle ends the whole run. See [Lifetime](@/docs/lifetime-and-hygiene.md#lifetime).
 
 ## Use a preset
 
@@ -58,13 +59,13 @@ let workspace = AbsPath::new("/path/to/project")?;
 let policy = presets::agent_workspace::v4(&workspace); // read, write and exec in the workspace
 ```
 
-A preset also sets the policy's `workdir` to the workspace: a command that names no directory (`current_dir`) starts there, and a relative program (`./run.sh`) is found there. A `workdir` the policy does not let the child read fails the cage (`PolicyError::Workdir`). See [Presets](@/docs/presets.md).
+A preset sets the policy's `workdir` to the workspace: a command without `current_dir` starts there. See [Presets](@/docs/presets.md).
 
-`agent_readonly::v4` runs as it is on macOS and on both Linux tiers: the run's own temporary directory is the only place Linux cannot keep the `trust-handoff` names out of, and presets v4 accept that by name in the policy (`accept: ["grant-tmpdir"]`), so every receipt lists it. A writable workspace reaches the class: on tier T1 it is enforced on the files that exist at spawn, an approximation the caller accepts with `LowerOptions::accept_spawn_snapshot()`; tier T2 cannot enforce it and refuses the cage, naming the ways out; see [Fitting a policy](@/docs/fitting.md).
+On Linux, `agent_readonly::v4` runs on both tiers as is. A writable workspace (`agent_workspace`, `build`) needs consent: on tier T1 `LowerOptions::accept_spawn_snapshot()`, on tier T2 a waiver of `trust-handoff`. The error names the option; see [Fitting a policy](@/docs/fitting.md).
 
 ## Examples
 
-The repository's `crates/procage/examples` run as they are (`cargo run --example <name>`):
+`crates/procage/examples` in the repository (`cargo run --example <name>`):
 
 - `quickstart`: the README's quick start, a read-only cage on the current directory.
 - `agent_tool`: an agent's tool call that is denied, lists the violations by kind, approves the narrowest grant `suggest` offers and runs again.
@@ -75,7 +76,7 @@ The repository's `crates/procage/examples` run as they are (`cargo run --example
 
 ## Bind a path per spawn
 
-A policy can declare a named **grant** whose path is chosen at each spawn; the binding gives nothing to other spawns of the same cage:
+A named **grant** is a path chosen per spawn; it gives nothing to other spawns of the same cage:
 
 ```rust
 use procage::{Cage, SpawnArgs};
@@ -96,7 +97,7 @@ The bound path must exist. `SpawnArgs::fd` hands a descriptor to the child at th
 
 ## When the cage is refused
 
-Making a cage fails with a `CageError`, a spawn with a `SpawnError`; either way no child runs. `{}` prints one line; `{:#}` prints the message, one line per item (capability gap, hard link) and the remedy (`hint: …`), which `hint()` also returns. A remedy that lifts a protection says so and comes after the narrower ones:
+Making a cage fails with a `CageError`, a spawn with a `SpawnError`; either way nothing runs. Print errors with `{:#}`: the message, one line per gap or finding, and the remedy (`hint()`), narrowest first:
 
 ```rust
 match Cage::new(&policy) {
@@ -104,8 +105,6 @@ match Cage::new(&policy) {
     Err(e) => eprintln!("sandbox: {e:#}"),
 }
 ```
-
-The common ones:
 
 | Error | Meaning |
 |---|---|
@@ -125,7 +124,7 @@ The enums are `#[non_exhaustive]`: match with a wildcard arm.
 
 ## Portable code
 
-`Cage`, `Child`, `CageOptions`, `SpawnArgs`, `Output` and the errors are the same types on macOS and Linux, at the crate root: code that uses them builds on both without `cfg`. What only one OS has is behind an extension trait:
+`Cage`, `Child`, `CageOptions`, `SpawnArgs`, `Output` and the errors are the same on macOS and Linux: no `cfg` needed. OS-specific calls are extension traits:
 
 ```rust
 #[cfg(target_os = "linux")]

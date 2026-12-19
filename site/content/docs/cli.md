@@ -1,26 +1,27 @@
 +++
-title = "The procage command: try, check and script a policy from the shell"
-description = "cargo install procage-cli: run a command in a cage and see what was denied, check a policy against a host or target, explain a path, diff two policies, print the policy JSON Schema. Optional; the library needs no helper binary."
+title = "Command line"
+description = "The procage command: run a command in a sandbox and see what was denied, check a policy against a host, explain a path, diff policies, print the JSON Schema."
 weight = 82
 
 [extra]
+seo_title = "procage CLI: run commands in a sandbox from the shell"
 group = "Guides"
 nav = "Command line"
 +++
 
-`procage` is a thin front end to the library: every answer it prints is the library's, and it adds nothing to what a cage enforces. It is optional. The Rust crate, the Python package and the Node.js package never start it or look for it.
+`procage` is a thin front end to the library: every answer it prints is the library's. It is optional; the library and the Python and Node.js packages never use it.
 
 ```sh
 cargo install procage-cli      # installs `procage` (macOS and Linux)
 ```
 
-It reads no configuration file and no environment variable: everything comes from its arguments and the files they name, so a command line means the same thing on every machine.
+It reads no configuration file and no environment variable, so a command line means the same thing on every machine.
 
 | Command | What it does | Exit status |
 |---|---|---|
 | `procage run` | Runs a command in a cage, passes its status through, shows what was denied | the command's; 125, 126, 127 |
 | `procage check` | Is a policy valid, and can this host (or a target) enforce it? | 0 yes, 1 gaps, 2 invalid |
-| `procage explain` | Why a path is allowed or denied, and the edit that changes it | 0 allowed, 1 denied, 2 error |
+| `procage explain` | Why a path is allowed or denied, and the edit that changes it | 0 allowed, 1 denied, 2 error or not modelled |
 | `procage diff` | What one policy allows that another does not, per target | 0 same, 1 differs, 2 error |
 | `procage lower` | The Seatbelt profile or the Linux plan (diagnostic) | 0, 2 |
 | `procage schema` | The policy format's JSON Schema | 0, 2 |
@@ -35,7 +36,7 @@ procage run --preset agent_workspace@4 --workspace . -- make test
 procage run -p policy.json --write /tmp/out -- ./build.sh
 ```
 
-The policy is a file (`-p FILE`, `-` for standard input) or a frozen preset (`--preset NAME@V`; the version is required, so the command line keeps meaning the same thing). The command's standard input, output and error are yours; its exit status is `procage`'s. After the command exits, a summary goes to standard error (`-q` silences it):
+The policy is a file (`-p FILE`, `-` for standard input) or a frozen preset (`--preset NAME@V`, version required). The command starts in `-C DIR`, else the policy's `workdir`, else the current directory. Its standard streams are yours and its exit status is `procage`'s. After it exits, a summary goes to standard error (`-q` silences it; `--no-violations` records none):
 
 ```text
 procage: policy.json: exit status 3; enforced as written
@@ -145,7 +146,7 @@ Name it in a policy file and editors that speak JSON Schema complete and check i
 }
 ```
 
-The schema is editor support. What a policy is, is decided by the reader (`procage check`); the schema is tested against it in both directions on every CI run.
+The schema is editor support; `procage check` is the authority on what a policy is.
 
 ## Start from a preset
 

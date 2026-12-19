@@ -1,13 +1,14 @@
 +++
 title = "Policies"
-description = "The procage policy: a portable, deny-by-default intent layer for files, network, processes, IPC, environment, limits and terminal, and how it is lowered to Seatbelt and Linux plans."
+description = "The procage policy: a portable, deny-by-default sandbox policy for files, network, processes, IPC, environment and terminal, lowered to Seatbelt or Landlock."
 weight = 20
 
 [extra]
+seo_title = "Sandbox policies: files, network, exec · procage"
 group = "Policies"
 +++
 
-A `Policy` (`procage::policy`, from the `procage-policy` crate) says what a child may do. It is written once and lowered for each backend. Its default effect is **deny**: `Policy::default()` grants no files, no network, no process creation, no signals, an empty environment and no terminal. `Policy` is `#[non_exhaustive]`: start from `Policy::default()` or a [preset](@/docs/presets.md) and set fields.
+A `Policy` (`procage::policy`) says what a child may do, once for every OS. Everything not granted is denied: `Policy::default()` grants no files, network, process creation, signals, environment or terminal. Start from `Policy::default()` or a [preset](@/docs/presets.md) and set fields.
 
 ## The fields
 
@@ -60,7 +61,7 @@ policy.fs.push(FsRule::new(Access::Read, FsTarget::Glob(Glob::new("/data/**/*.cs
 | `Literal(AbsPath)` | Exactly this path |
 | `Glob(Glob)` | Paths matching an absolute glob (exact on macOS only; a gap on Linux) |
 
-The order of rules never changes the result. `AbsPath` is an absolute path held as bytes; procage resolves it to the spelling the kernel matches, so a rule written through `/tmp` or a symbolic link still holds (R-02).
+The order of rules never changes the result. procage resolves each `AbsPath` to the spelling the kernel matches, so a rule written through `/tmp` or a symbolic link still holds.
 
 ## Network
 
@@ -113,18 +114,20 @@ Accept a gap with `LowerOptions::allow(Construct::ExecProgram)` (Python `allow=[
 
 ## Base profiles
 
-Under a pure deny-everything policy most programs cannot start. A **base profile** is a curated, frozen set of rules that lets ordinary programs start, and grants nothing the user cares about. A policy has none unless it opts in:
+Under a pure deny-everything policy most programs cannot start. A **base profile** is a frozen, opt-in set of rules that lets them start and grants nothing in your home, `/Volumes` or the temporary directories. Use `Base::V4`.
 
-- `Base::V1`: system code and libraries, `/etc` files, locale and time-zone data, standard devices, the sysctls the Rust runtime and `uname` read, and a few system services (user names, notifications, certificate trust). Nothing under `/Users`, the temporary directories or `/Volumes`; no network; no writes beyond standard devices.
-- `Base::V2`: V1 plus what developer tools need. On macOS, measured with Apple's tool shims, Xcode, the Command Line Tools and Homebrew: the developer directories, `xcode-select`'s link, the Xcode license state, Homebrew's code directories (not its `etc` or `var`) and OpenSSL configuration. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig` when it exists: grant it read access. On Linux V2 is the same as V1.
-- `Base::V3`: V2, with the probes every program makes refused **quietly**: the logging services (`logd`, `diagnosticd`), `dirhelper`, group membership lookups, the dyld DTrace helper's ioctl and `/dev/tty`. V3 allows exactly what V2 allows; it keeps these probes out of [violation records](@/docs/violations.md). Curated on macOS 26.6.2; on 27.2 it no longer keeps developer tools' records short. On Linux V3 is the same as V2.
-- `Base::V4` (recommended): V3, with the benign probes developer tools make on macOS 27.2 also refused quietly: the free-space query (`system-info` of the type `vfs.disk-space` only; every other kind of `system-info` stays reported), reads of Apple's private `CoreDevice.framework` and `CoreSimulator.framework` bundles under `/Library/Developer/PrivateFrameworks`, and the `analyticsd`, `analyticsd.messagetracer` and `system.logger` services. V4 allows one thing V3 does not: the lookup of `com.apple.TrustEvaluationAgent`, through which `/usr/bin/curl` loads the system's trust anchors (without it every HTTPS request fails with "unable to get local issuer certificate"; Apple's App Sandbox allows it to every application). The agent runs outside the sandbox and reads the trust settings itself: the child reads no keychain. A policy that grants one of the quiet targets still gets it. Measured on macOS 27.2.1 (26B131). On Linux V4 is the same as V2.
+| Base | Adds | Linux |
+|---|---|---|
+| `V1` | System code and libraries, `/etc`, locale and time-zone data, standard devices, the sysctls the Rust runtime and `uname` read, a few system services (user names, notifications, certificate trust) | the same |
+| `V2` | V1 plus developer tools on macOS: Xcode, the Command Line Tools, `xcode-select`'s link, Homebrew's code directories (not its `etc` or `var`), OpenSSL configuration | as V1 |
+| `V3` | V2, with the probes every program makes (`logd`, `diagnosticd`, `dirhelper`, group lookups, the DTrace helper, `/dev/tty`) denied **quietly**: kept out of [violation records](@/docs/violations.md) | as V1 |
+| `V4` | V3, also quietly denying the free-space query (`system-info` type `vfs.disk-space`), Apple's private `CoreDevice` and `CoreSimulator` frameworks and the analytics services; and allowing `com.apple.TrustEvaluationAgent`, which `/usr/bin/curl` needs for HTTPS (the agent reads the trust settings; the child reads no keychain) | as V1 |
 
-Each version is frozen: a change is a new version. The macOS allows were measured on macOS 26.6.2 and pass on the 27 lane; V4's quiet denies were measured on 27.2.1. Neither V3 nor V4 silences a target of the [hard-deny tier](@/docs/hard-deny.md) or anything under a home directory, `/Volumes` or a temporary directory. Under `Base::V1`, Xcode shims such as `/usr/bin/git` do not run: use V4 for developer tools.
+Each version is frozen; a change is a new version. Quiet denies never cover a [hard-deny](@/docs/hard-deny.md) target, and a policy that grants a quiet target still gets it. Under `V1`, Xcode shims such as `/usr/bin/git` do not run. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig`: grant it if it exists.
 
 ## Grants
 
-A `Grant { name, access }` declares a named slot for a path chosen per spawn with `SpawnArgs::grant` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)). On macOS it becomes a sandbox extension, on Linux a Landlock rule for the bound path. The name `tmpdir` (`TMPDIR_GRANT`) is reserved: procage binds it to a private directory it creates empty for each run, sets as `TMPDIR` and removes when the run ends. On Linux, writable, it is the one place the `trust-handoff` names are not kept out of (Landlock cannot deny inside a writable tree): the construct `grant-tmpdir`, an approximation presets v4 accept in the policy.
+A `Grant { name, access }` declares a slot for a path chosen per spawn with `SpawnArgs::grant` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)): a sandbox extension on macOS, a Landlock rule on Linux. The name `tmpdir` (`TMPDIR_GRANT`) is reserved for a private per-run `TMPDIR`, created empty and removed when the run ends. On Linux it is the one place the `trust-handoff` names are not denied (Landlock cannot deny inside a writable tree): the approximation `grant-tmpdir`, which presets v4 accept.
 
 ## Backend layers
 
@@ -139,7 +142,7 @@ A `Grant { name, access }` declares a named slot for a path chosen per spawn wit
 - **unsupported**: always a gap; no option turns it into a weaker rule;
 - **n/a**: meaningless on the target (for example a macOS-only hard-deny class on Linux).
 
-The cage does this for you; the policy crate can also be used alone, for example to check a policy against every target in a test:
+The cage does this for you. To check a policy against every target in a test, use the policy crate alone:
 
 ```rust
 use procage_policy::{AbsPath, Access, FsRule, LowerOptions, Plan, Policy, Target, Tier, lower};
@@ -159,7 +162,7 @@ assert!(lower(&policy, t2, &options).is_err());
 
 `LowerOptions::allow(construct)` accepts one approximation. `LowerOptions::accept_spawn_snapshot()` accepts every approximation that depends on the file system as procage reads it at spawn: masks of the data-driven hard-deny paths and of the service and engine sockets on tier T1, masked Unix sockets on T1 below ABI 9, piecewise hiding on T2, and `grant-tmpdir`.
 
-A policy can carry its own acceptances in `accept`, by construct name, so a document or preset states them where a reader sees them, and the digest covers them. Presets v4 accept `grant-tmpdir` and nothing else. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
+A policy can carry its own acceptances in `accept`, by construct name; the digest covers them. Presets v4 accept `grant-tmpdir` and nothing else. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
 
 The full lowering table, one row per construct with the macOS, Linux T1 and Linux T2 outcome, is in the rustdoc of `procage_policy::lower`.
 
@@ -167,4 +170,4 @@ A Seatbelt profile is written in fixed blocks: `(deny default)`, every allow, ev
 
 ## A data format
 
-With the `serde` feature, `procage-policy` reads and writes a versioned document, format version 2 (`"version": 2`; a version-1 document is refused with an error naming version 2, as is any other version). `net.proxy` is a list of allowlist entries, `workdir` and `accept` (a list of construct names, written only when not empty) are optional, and an optional top-level `"$schema"` string is accepted and ignored (never written). Unknown fields are refused, since one may be a restriction written by a newer writer, and every value is read through its constructor.
+With the `serde` feature, `procage-policy` reads and writes a JSON document, format version 2 (`"version": 2`; any other version is refused). `net.proxy` is the allowlist; `workdir` and `accept` are optional; a top-level `"$schema"` string is ignored, so editors can use the [JSON Schema](@/docs/cli.md#edit-with-a-schema). Unknown fields are refused, since one may be a restriction from a newer writer.

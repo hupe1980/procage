@@ -1,9 +1,10 @@
 +++
 title = "Presets"
-description = "procage's frozen presets (minimal, agent_readonly, agent_workspace, build): what each grants, the base profile and environment they use, and how they behave on Linux tiers."
+description = "procage's frozen sandbox presets (minimal, agent_readonly, agent_workspace, build): what each grants and how it behaves on macOS and Linux tiers."
 weight = 30
 
 [extra]
+seo_title = "Sandbox presets for agents and builds · procage"
 group = "Policies"
 +++
 

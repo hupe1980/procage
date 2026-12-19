@@ -1,9 +1,10 @@
 +++
 title = "Kernel facts and testing"
-description = "How procage's claims are tested: an escape suite with a caged canary per escape class, a gate on the threat model's catalog, and a kernel-facts suite that re-verifies the OS behaviour procage relies on."
+description = "How procage's sandbox claims are tested: caged escape canaries per escape class, a kernel-checked explain oracle, kernel facts, a kernel matrix and benchmarks."
 weight = 110
 
 [extra]
+seo_title = "Sandbox escape tests and kernel facts · procage"
 group = "Security"
 +++
 
@@ -51,13 +52,7 @@ just bench         # the spawn benchmark (indicative)
 
 ## Benchmarks
 
-`just bench` spawns a no-op program 300 times per case, ends each run with
-`Child::kill`, and prints median, p90 and p99 (`-- --quick` for 30; CI runs
-that and never fails on timing). It refuses to run inside another sandbox.
-Median overhead over a plain spawn, measured 2026-12-18 with the release
-build (macOS 27.2 26B131 on an Apple M4 Pro; Linux 7.0.14-linuxkit aarch64
-in Docker on the same Mac). The host was not idle (load average 9 on macOS,
-23 for the Linux runs): treat the numbers as upper bounds.
+`just bench` spawns a no-op program 300 times per case and prints median, p90 and p99. Median overhead over a plain spawn, release build, macOS 27.2 on an Apple M4 Pro and Linux 7.0 aarch64 in Docker on the same Mac, host under load (treat as upper bounds):
 
 | Case | macOS 27.2, M4 Pro | Linux 7.0 T1 (Docker) | Linux 7.0 T2 (Docker) |
 |---|---|---|---|
@@ -66,26 +61,13 @@ in Docker on the same Mac). The host was not idle (load average 9 on macOS,
 | cached cage, link check off | 0.85 ms | 1.00 ms | 0.33 ms |
 | new policy per spawn | 11.7 ms (profile compiled) | 1.26 ms | 0.64 ms |
 | with violation reporting | 2.40 ms | 1.11 ms | 0.39 ms |
-| with a proxy | 1.56 ms | 1.10 ms | (T2 refuses a proxy) |
+| with a proxy | 1.56 ms | 1.10 ms | (not measured: needs `CAP_SYS_PTRACE`) |
 | `sandbox-exec -p` (same profile) | 11.1 ms | | |
 
-A proxied spawn no longer compiles a profile: a cage keeps one set of
-listeners per run running at once, each compiled once (before, every
-proxied spawn cost a compile, about 11 ms here). A run's first proxied
-connection is answered within 0.1–0.2 ms (the accept loop blocks instead of
-polling every 10 ms). On macOS the link check (R-08) reads directories in
-bulk: about 0.35 ms of the cached cost here, against 0.50 ms for the
-entry-by-entry walk measured in the same session. The same build on macOS
-27.2 is slower than the 0.80 ms measured on 26.6.2; the target for an idle
-host is 0.55 ms for a cached spawn, with the link check under 0.12 ms.
-
-The bench also times `Cage::explain`'s evaluator: 0.56 ms per question for a
-4,000-byte path under `agent_workspace` v3 on macOS.
+A run's first proxied connection is answered within 0.1–0.2 ms. `Cage::explain` takes about 0.56 ms per question on macOS.
 
 ## Where they have run
 
-The evidence in the threat model was recorded on macOS 26.6.2 (25G83, arm64) and Linux 7.0.14-linuxkit (aarch64, Landlock ABI 8) in containers for tiers T1 and T2; lower ABIs are also exercised through `CageOptionsExt::with_landlock_abi`, and every ABI step on a real kernel in the kernel matrix below. CI runs the kernel facts, the escape suites and the explain oracle on every push, on GitHub's macOS 26 and 27 (arm64) runners and on Ubuntu 24.04 (x86_64 and arm64) and 26.04 (x86_64), each Linux runner as shipped (tier T2) and with Ubuntu's documented sysctl lifted (tier T1), and in a container under Docker's default seccomp profile (tier T2) without and with `CAP_SYS_PTRACE`. The race canaries of R-36 flip a socket address and swap descriptors 100,000 times per run (`PROCAGE_RACE_ITERATIONS`). Each lane asserts the macOS major version or tier and the architecture it expects; the [README](https://github.com/hupe1980/procage#%EF%B8%8F-platforms) lists the measured builds. macOS 15 is untested.
+CI runs the kernel facts, the escape suites and the explain oracle on every push and weekly: on GitHub's macOS 26 and 27 (arm64) runners; on Ubuntu 24.04 (x86_64, arm64) and 26.04 (x86_64), each as shipped (tier T2) and with Ubuntu's documented sysctl lifted (tier T1); and in Docker under the default seccomp profile (tier T2), without and with `CAP_SYS_PTRACE`. Each lane asserts the OS version, tier and architecture it expects; the [README](https://github.com/hupe1980/procage#%EF%B8%8F-platforms) lists the measured builds. macOS 15 and Intel Macs are untested.
 
 On Linux, CI also boots Ubuntu mainline kernels with virtme-ng, one job per Landlock ABI step: 5.15 (ABI 1), 6.6 (3), 6.8 (4), 6.12 (6), 7.0 (8), 7.1 (9), 7.2 (10) and 7.3 (11). Each runs the kernel facts with the expected ABI and every Linux suite. `just kernel` boots the same kernels locally under QEMU.
-
-The measurements and security requirements behind each change are in the [design records](https://github.com/hupe1980/procage/tree/main/specs) on GitHub.

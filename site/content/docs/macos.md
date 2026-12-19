@@ -1,14 +1,15 @@
 +++
 title = "macOS backend"
-description = "How procage applies Seatbelt on macOS through libsandbox's private interface, without sandbox-exec: path resolution, compiling once, the in-child sequence, what the tests observe and its limits."
+description = "How procage sandboxes processes on macOS with Seatbelt through libsandbox, without sandbox-exec: path resolution, the in-child sequence, and limits."
 weight = 50
 
 [extra]
+seo_title = "macOS Seatbelt sandbox without sandbox-exec · procage"
 group = "Backends"
 nav = "macOS (Seatbelt)"
 +++
 
-macOS confines processes with **Seatbelt**, the kernel sandbox behind the App Sandbox. procage does not use the deprecated `/usr/bin/sandbox-exec` and needs no helper binary: it compiles and applies profiles through undocumented libsandbox functions, resolved at run time.
+procage uses **Seatbelt**, the kernel sandbox behind the App Sandbox, without the deprecated `sandbox-exec` and without a helper binary: it compiles and applies profiles through undocumented libsandbox functions, resolved at run time.
 
 ## Preparing a cage
 
@@ -21,7 +22,7 @@ macOS confines processes with **Seatbelt**, the kernel sandbox behind the App Sa
 
 To look up a path in the caller's spelling, the kernel needs the child to read the *metadata* of each symbolic link a policy path passes through, and of `/etc`, `/tmp` and `/var`: the child can see where those links point, but nothing behind them.
 
-Seatbelt matches every path case- and Unicode-normalization-insensitively, on every volume. The spelling matrix (`tests/spelling_macos.rs` and the R-37 canary, measured on macOS 26.6.2 and run on every macOS lane) shows:
+Seatbelt matches every path case- and Unicode-normalization-insensitively, on every volume (tested on every macOS lane):
 
 - on the default (case-insensitive) volume, a deny or an allow spelled in another case, or composed where the disk has the name decomposed (and the reverse), covers the file;
 - a rule through nested symbolic links, a rule for a name created later in another case, and a rule spelled with the data-volume firmlink cover the file;
@@ -43,14 +44,7 @@ and only then executes the target. If any step fails, the target never runs and 
 
 Before the first spawn, procage checks that the in-child apply method works on this macOS release (`procage::macos::probe()`); before the first forking spawn, it checks the query that finds a run's processes. Either failing is an `Unsupported` error, never a fallback to running unsandboxed.
 
-## What the tests observe
-
-The tests (`tests/spawn_macos.rs`, `tests/escape_macos.rs`) cage real children on every macOS lane CI runs (26.6.2 and 27.0.1); the [threat model](@/docs/threat-model.md) lists the canaries per escape class. Beyond those:
-
-- a denied file access fails with "operation not permitted";
-- under `Base::V1` alone, `id`, `date`, `uname`, `sh`, `zsh`, `bash`, `cat`, `sed`, `awk`, `perl`, `tar`, `gzip` and Rust programs run with correct output, while the home directory, temporary files and the network stay refused;
-- a descriptor left open without close-on-exec does not reach the child, even with 1,000 extra descriptors open;
-- two concurrent runs of one cage end separately, and 100 children spawned while other threads load libraries are all caged.
+A denied file access fails with "Operation not permitted". Under `Base::V1` alone, common tools (`sh`, `bash`, `zsh`, `cat`, `sed`, `awk`, `perl`, `tar`) run, while the home directory, temporary files and the network stay refused. The [threat model](@/docs/threat-model.md) lists the escape canaries.
 
 ## Finding a run's processes
 
@@ -58,8 +52,8 @@ Seatbelt cannot filter `setsid`, so a descendant can leave the child's session a
 
 ## Limits
 
-- **Process introspection (R-25).** Unsandboxed, any process of the same user can read another's arguments and environment through `KERN_PROCARGS2`. The `process-access` hard-deny class refuses it on every base: it denies the argument sysctls by prefix (`kern.procargs`) and other processes' information, the only rule shapes the query honours (measured on 26.6.2), and keeps the run's own processes readable (`(target same-sandbox)`). `ps` cannot list them: it is setuid, and setuid programs are refused in any cage; `pgrep` needs `sysmond` and fails in any cage. Signals to other processes and task ports are refused too. Waiving `process-access` lifts all of it.
-- The base profiles are curated on macOS 26.6.2 and pass on the 27 lane; `Base::V4`'s quiet denies were measured on 27.2.1, where `Base::V3` keeps only about half of developer tools' records out. A later release can add probes that show up as violation records; CI runs weekly on the newest runner images and prints what remains, and a needed entry becomes a new base version, never an edit of a released one.
+- **Process introspection.** The `process-access` class denies reading other processes' arguments and environment (`kern.procargs*`), their information, task ports and signals; the run's own processes stay readable. `ps` (setuid) and `pgrep` (needs `sysmond`) fail in any cage.
+- A new macOS release can add probes that show up as violation records. CI runs weekly on the newest runner images; a needed entry becomes a new base version.
 - Apple may change or remove the private libsandbox interface in any release. procage reports a missing symbol or a failed probe as `Unsupported`, naming the macOS build.
 
 ## Useful calls

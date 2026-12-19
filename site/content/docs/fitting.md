@@ -1,9 +1,10 @@
 +++
 title = "Fitting a policy to the host"
-description = "Cage::fit: when a host cannot enforce part of a policy, relax only what you name, get each relaxation back with what would lift it, and tell your user."
+description = "Cage::fit: when a host cannot enforce part of a sandbox policy, relax only the parts you name and get each relaxation back with what would lift it."
 weight = 70
 
 [extra]
+seo_title = "Fitting a sandbox policy to the host · procage"
 group = "Guides"
 nav = "Fitting a policy"
 +++

@@ -1,14 +1,15 @@
 +++
 title = "Hard-deny classes"
-description = "The thirteen hard-deny classes procage emits last in every policy (secrets, trust handoff, persistence, privilege, process access, terminal injection and more), how to waive one by name, and how Linux tiers enforce them."
+description = "The thirteen hard-deny classes procage enforces in every sandbox policy: secrets, git hooks and other trust handoff, persistence, privilege, container engines."
 weight = 40
 
 [extra]
+seo_title = "Hard-deny classes: secrets, git hooks, persistence · procage"
 group = "Policies"
 nav = "Hard-deny classes"
 +++
 
-Every policy carries a **hard-deny tier**: operations a caged child should never perform, whatever else the policy allows, such as reading SSH keys, planting a git hook or registering a launch agent. On macOS it is emitted last in the profile, so no allow rule overrides it. A class can be removed only by naming it in `Policy::waive`, and every waiver is listed in the plan and the [receipt](@/docs/receipts.md).
+Every policy carries a **hard-deny tier**: operations a caged child should never perform, whatever else the policy allows, such as reading SSH keys, planting a git hook or registering a launch agent. No allow rule overrides it. A class is removed only by naming it in `Policy::waive`; every waiver is listed in the plan and the [receipt](@/docs/receipts.md).
 
 ```rust
 use procage::policy::{presets, AbsPath, HardDenyClass};
@@ -34,25 +35,27 @@ policy.waive.insert(HardDenyClass::TrustHandoff);
 | `namespaces` | Creating or entering namespaces, mount system calls | Linux |
 | `socket-families` | `AF_VSOCK` and `AF_NETLINK` sockets, which bypass socket and file filters | Linux |
 | `secrets` | Reading and writing credentials and private data in every home | macOS, Linux |
-| `trust-handoff` | Writing files an unsandboxed tool later runs or reads as configuration (list version 2, below); creating, rewriting, removing or renaming `.git` | macOS, Linux |
+| `trust-handoff` | Writing files an unsandboxed tool later runs or reads as configuration (list below); creating, rewriting, removing or renaming `.git` | macOS, Linux |
 | `persistence` | Writing launch agents, launch daemons and login items (macOS); autostart entries, systemd units and cron directories (Linux) | macOS, Linux |
 | `container-engines` | Connecting to a container engine's socket (Docker, Podman, containerd, BuildKit, Incus, LXD; on macOS Docker Desktop, Colima, OrbStack, Lima, Rancher Desktop, Podman machines), which would start a container with your files mounted | macOS, Linux |
 
 Waive only the class a job needs, for example `HardDenyClass::ContainerEngines` for a build that runs containers.
 
-On Linux, other processes' `/proc` entries are not a class: the base grants no `/proc`, and a rule or grant that reaches them (on `/`, `/proc`, or a link to them) is the approximation `proc-other-processes`, accepted by name. It exposes their arguments, not their environment (R-25).
+On Linux, other processes' `/proc` entries are not a class: the base grants no `/proc`, and a rule or grant that reaches them (on `/`, `/proc`, or a link to them) is the approximation `proc-other-processes`, accepted by name. It exposes their arguments, not their environment.
 
 ## The data-driven classes
 
 `secrets`, `trust-handoff` and `persistence` are lists of paths, case-folded on macOS:
 
 - **secrets** (version 1), in every home: `.ssh`, `.aws`, `.gnupg`, `.kube`, `.netrc`, `.git-credentials`, `.pypirc`, `.docker/config.json`, `.cargo/credentials.toml`, `.config/gcloud`, `.config/gh`; on macOS also the Keychains, browser profiles, Cookies, Mail, Messages and Safari; on Linux also browser profiles, `.local/share/keyrings` and `.password-store`.
-- **trust-handoff** (version 2, in releases after 0.8), in any directory: `.git/hooks`, `.git/config`, `.gitmodules`, `.gitconfig`, shell startup files (`.bashrc`, `.zshrc`, `.profile`, …), `.envrc`, `.npmrc`, `.cargo/config.toml`, editor and agent directories (`.vscode`, `.idea`, `.cursor`, `.claude`, `.codex`, `.mcp.json`) and the entries in the table below; in every home: `.cargo/bin`, `.local/bin`, `.ssh/config` and the home entries below. Objects, refs, the index, logs, `HEAD` and the working tree stay writable.
+- **trust-handoff** (version 2), in any directory: `.git/hooks`, `.git/config`, `.gitmodules`, `.gitconfig`, shell startup files (`.bashrc`, `.zshrc`, `.profile`, …), `.envrc`, `.npmrc`, `.cargo/config.toml`, editor and agent directories (`.vscode`, `.idea`, `.cursor`, `.claude`, `.codex`, `.mcp.json`) and the entries in the table below; in every home: `.cargo/bin`, `.local/bin`, `.ssh/config` and the home entries below. Objects, refs, the index, logs, `HEAD` and the working tree stay writable.
 - **persistence** (version 1): `Library/LaunchAgents` and `Library/LaunchDaemons` in every home and system-wide, and login items (macOS); `.config/autostart`, systemd user units, `/etc/systemd/system`, `/etc/cron.d`, `/var/spool/cron` and `/etc/xdg/autostart` (Linux).
+
+On macOS homes are the directories under `/Users`; on Linux `/root`, every directory under `/home`, `$HOME`, and any you add with `procage::linux::CageOptionsExt::with_home`. The authoritative lists are the constants in `procage_policy::presets`.
 
 ### Trust-handoff list version 2
 
-A location joins the list only if a program people commonly run outside the sandbox reads it automatically on a routine action (opening the folder in an editor or agent, entering the directory in a shell, a git command), its documented format can start a program, and the tool does not ask again after the content changes. Each entry was checked against its tool's documentation on 2026-12-18; lists are frozen and never loosen.
+An entry is a location a common tool reads automatically on a routine action (opening the folder, entering the directory, a git command), whose format can start a program, without asking again after the content changes. Lists are frozen and never loosen.
 
 | Entry | Tool | Source | Starts a program through |
 |---|---|---|---|
@@ -87,16 +90,15 @@ A location joins the list only if a program people commonly run outside the sand
 
 In the home, a tool's directory that also holds sessions, logs or packages (`~/.copilot`, `~/.config/opencode`) is named by the files and directories that start programs, so the link check before each spawn stays small; packages installed there (`node_modules`) are left to the harness like a workspace's.
 
-Not on the list, by decision: instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`: text a model reads, which no file rule can tell from an edit), project build, test and package files (`package.json`, `Makefile`, `build.rs`: running them is running the project), workspace interpreters and packages (`.venv`, `node_modules`), and tools that ask again when the content changes (direnv, Neovim's `exrc`, Junie). `.envrc` stays from version 1, since lists never loosen.
+Not on the list: instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`), project build and package files (`package.json`, `Makefile`, `build.rs`), workspace interpreters and packages (`.venv`, `node_modules`), and tools that ask again when the content changes. These are the [harness's job](#what-remains-the-harness-s-job).
 
-What version 2 changes for git in a cage: status, diff, commit, fetch, checkout and rebase in an existing repository, its submodules and worktrees keep working. Creating repositories, worktrees or submodules (`git init`, `clone`, `worktree add`, `submodule update --init`) needs the class waived; `git worktree add` worked under version 1 and now needs the waiver too. Create worktrees before the run, outside the cage, and cage the run inside the worktree. A submodule branch or tag named `config`, `hooks`, `commondir` or `config.worktree` cannot be updated in a cage. `npm install` in a husky project succeeds, without hooks: husky's install reports that it cannot write `.git/config`; set `HUSKY=0` to skip it. A repository whose `core.hooksPath` names another directory: protect that directory in the policy.
+### Git in a cage
 
-| procage | trust-handoff list |
-|---|---|
-| up to 0.8 | version 1 |
-| releases after 0.8 | version 2 |
-
-On macOS homes are the directories under `/Users`; on Linux `/root`, every directory under `/home`, `$HOME`, and any you add with `procage::linux::CageOptionsExt::with_home`. The authoritative lists are the constants in `procage_policy::presets`.
+- Works: status, diff, commit, fetch, checkout and rebase in an existing repository, its submodules and worktrees.
+- Needs `trust-handoff` waived: `git init`, `clone`, `worktree add`, `submodule update --init`. Or create the worktree outside the cage and cage the run inside it.
+- A submodule branch or tag named `config`, `hooks`, `commondir` or `config.worktree` cannot be updated.
+- `npm install` in a husky project succeeds without installing hooks; `HUSKY=0` silences the warning.
+- A `core.hooksPath` outside the list: protect that directory in the policy.
 
 ## How Linux enforces them
 
@@ -126,4 +128,4 @@ The paths are the default locations documented by D-Bus, systemd and the engines
 
 ## What remains the harness's job
 
-The trust-handoff lists cover known locations. Anything else the child writes (build scripts, generated code, instruction files, a virtual environment) may later be run or trusted by an unsandboxed program: the harness must treat everything the sandbox wrote as untrusted (R-07). The [handoff audit](@/docs/audits.md) lists what a run created or changed, including git directories under any name (R-40). Run host git on caged output with `safe.bareRepository=explicit` and `core.fsmonitor` off.
+The trust-handoff lists cover known locations. Anything else the child writes (build scripts, generated code, instruction files, a virtual environment) may later be run or trusted by an unsandboxed program: the harness must treat everything the sandbox wrote as untrusted. The [handoff audit](@/docs/audits.md) lists what a run created or changed, including git directories under any name. Run host git on caged output with `safe.bareRepository=explicit` and `core.fsmonitor` off.

@@ -1,9 +1,10 @@
 +++
-title = "Audits: hard links and what a run left behind"
-description = "Before every spawn procage refuses a protected, hidden or credential file with a second name outside the protected set; with the handoff audit, Child::audit lists the trust-handoff files, symbolic links and git directories (by name or layout) a run created or changed."
+title = "Audits"
+description = "procage refuses a spawn while a protected file has a hard link elsewhere; the opt-in handoff audit lists trust-handoff files and git directories a run left."
 weight = 78
 
 [extra]
+seo_title = "Hard-link and handoff audits · procage"
 group = "Guides"
 nav = "Audits"
 +++
@@ -12,7 +13,7 @@ Path rules see names. Two things slip past them: a **hard link** that gives a pr
 
 ## Hard links (before every spawn, on by default)
 
-A protected or hidden file with another name can be written or read through it (R-08). The other name may lie anywhere, but the file's link count shows it. Before every spawn (and every `Cage::exec`) procage examines the policy's protect and hide targets and the files of the secrets, trust-handoff and persistence classes. When one has a name outside that set, or a literal target has become a symbolic link, the spawn is refused:
+A protected or hidden file with another name can be written or read through it. The other name may lie anywhere, but the file's link count shows it. Before every spawn (and every `Cage::exec`) procage examines the policy's protect and hide targets and the files of the secrets, trust-handoff and persistence classes. When one has a name outside that set, or a literal target has become a symbolic link, the spawn is refused:
 
 ```rust
 use procage::{CageOptions, LinkAudit, SpawnError};
@@ -37,17 +38,17 @@ Protected files under an exempt path are not examined (`Audit::links_exempt`); `
 
 ## What a run left behind (after the run, opt-in)
 
-Trust handoff (R-07) is a program outside the sandbox running or following what the child wrote. procage denies writes to the known locations; where that cannot hold (a file that did not exist at spawn on Linux, a symbolic link your harness would follow), the handoff audit reports it:
+Trust handoff is a program outside the sandbox running or following what the child wrote. procage denies writes to the known locations; where that cannot hold (a file that did not exist at spawn on Linux, a symbolic link your harness would follow), the handoff audit reports it:
 
 ```rust
 let options = CageOptions::default().with_handoff_audit();
-let mut child = Cage::with_options(&policy, &options)?.spawn(&mut command, &grants)?;
+let mut child = Cage::with_options(&policy, &options)?.spawn(&mut command)?;
 child.wait()?;
 for finding in child.audit().unwrap().handoff.unwrap_or_default() {
     println!("{finding}"); // ".vscode/settings.json created", "build -> /etc/passwd", …
 }
 ```
 
-It notes before the run the trust-handoff files, symbolic links and git directories of the writable trees, and lists after it what was **created**, **modified**, **linked** or a new **repository**. A git directory is found by name (`.git`) or by layout, whatever its name: a `HEAD` file beside `objects` and `refs` directories, or beside a `commondir` file (R-40). Its control files (`config`, `config.worktree`, `commondir`, the files in `hooks`) and every `.git` file are watched, so a bare repository the run prepared, or one whose configuration it changed, is listed. Do not run host git inside a listed directory; run host git on caged output with `safe.bareRepository=explicit` and `core.fsmonitor` off. It walks the trees twice, so it is opt-in. `Child::audit` is `None` until the child exits, and reading it ends the run.
+It notes before the run the trust-handoff files, symbolic links and git directories of the writable trees, and lists after it what was **created**, **modified**, **linked** or a new **repository**. A git directory is found by name (`.git`) or by layout, whatever its name: a `HEAD` file beside `objects` and `refs` directories, or beside a `commondir` file. Its control files (`config`, `config.worktree`, `commondir`, the files in `hooks`) and every `.git` file are watched, so a bare repository the run prepared, or one whose configuration it changed, is listed. Do not run host git inside a listed directory; run host git on caged output with `safe.bareRepository=explicit` and `core.fsmonitor` off. It walks the trees twice, so it is opt-in. `Child::audit` is `None` until the child exits, and reading it ends the run.
 
 Both audits stay on one device, never follow a link and stop at the walk limit (`CageOptions::with_walk_limit`, default 200,000); past it, or at an entry the caller cannot read, the result says it is incomplete, never clean. A directory another user owns that the caller cannot search (such as `/var/spool/cron/crontabs`) is skipped: nothing in it can be one of the caller's links. Receipts carry the counts, and the paths only with the policy included.
