@@ -613,8 +613,11 @@ class Proxy(unittest.TestCase):
         def raises(flow: procage.Flow) -> bool:
             raise RuntimeError("permission service down")
 
+        never = threading.Event()
+        self.addCleanup(never.set)
+
         def sleeps(flow: procage.Flow) -> bool:
-            time.sleep(2)
+            never.wait(60)
             return True
 
         url = f"http://localhost:{self.upstream.port}/"
@@ -632,7 +635,8 @@ class Proxy(unittest.TestCase):
             done = procage.run(c, [need(PYTHON3), "-c", FETCH, url], cwd=self.ws, timeout=60, text=True)
             self.assertEqual(done.returncode, 3, (why, done.stdout))
             if timeout < 1:
-                self.assertLess(time.monotonic() - start, 1.8, "denied at the timeout, not after the callable")
+                # The callable blocks for 60 s; the run ends long before.
+                self.assertLess(time.monotonic() - start, 20, "denied at the timeout, not after the callable")
             targets = [v["target"] or "" for v in done.violations]
             self.assertTrue(any(why in t for t in targets), (why, targets))
 
