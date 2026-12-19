@@ -1,10 +1,10 @@
-//! `procage preset`: the presets and their versions, or one as policy JSON.
+//! `procage preset`: the presets, or one as policy JSON.
 
 use std::ffi::OsString;
 
 use crate::args::{Arg, Args, Usage};
 use crate::out::{self};
-use crate::source::{self, NEWEST_PRESET, PRESETS};
+use crate::source::{self, PRESETS};
 
 /// `procage preset`.
 pub fn main(args: &mut Args) -> i32 {
@@ -19,7 +19,7 @@ pub fn main(args: &mut Args) -> i32 {
                             .map_err(|_| args.usage("a preset name is text"))?,
                     );
                 }
-                Arg::Value(_) | Arg::End => return Err(args.usage("give one preset: NAME@V")),
+                Arg::Value(_) | Arg::End => return Err(args.usage("give one preset: NAME")),
                 Arg::Flag(name, inline) => match name.as_str() {
                     "--workspace" => workspace = Some(args.value(&name, inline)?),
                     _ => return Err(args.unknown(&name)),
@@ -32,15 +32,17 @@ pub fn main(args: &mut Args) -> i32 {
         return crate::usage_error(&usage, 2);
     }
     let Some(spec) = spec else {
-        let mut s = String::from("Presets (versioned and frozen; name one as NAME@V):\n\n");
+        let mut s = String::from("Presets:\n\n");
         for (name, takes, what) in PRESETS {
             let ws = if *takes { " --workspace DIR" } else { "" };
             s.push_str(&format!(
-                "  {:<18}{what}\n  {:<18}versions 1-{NEWEST_PRESET}; e.g. --preset {name}@{NEWEST_PRESET}{ws}\n\n",
+                "  {:<18}{what}\n  {:<18}--preset {name}{ws}\n\n",
                 name, ""
             ));
         }
-        s.push_str("`procage preset NAME@V [--workspace DIR]` prints one as a policy file to start from.\n");
+        s.push_str(
+            "`procage preset NAME [--workspace DIR]` prints one as a policy file to start from.\n",
+        );
         out::print(&s);
         return 0;
     };

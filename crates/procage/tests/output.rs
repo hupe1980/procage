@@ -43,7 +43,7 @@ fn options() -> CageOptions {
 
 fn readonly(ws: &Path) -> Policy {
     #[allow(unused_mut)]
-    let mut p = presets::agent_readonly::v3(&abs(ws));
+    let mut p = presets::agent_readonly(&abs(ws));
     // Tier T2 cannot keep trust-handoff paths out at all: waived there.
     #[cfg(target_os = "linux")]
     p.waive.insert(procage::policy::HardDenyClass::TrustHandoff);

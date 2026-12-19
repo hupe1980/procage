@@ -8,7 +8,7 @@ policies. For AI agents' tools, CI jobs and build scripts.
 ```sh
 cargo install procage-cli
 
-procage run --preset agent_workspace@4 --workspace . -- make test
+procage run --preset agent_workspace --workspace . -- make test
 procage check policy.json --target linux-t2
 procage explain -p policy.json write ~/.ssh/config
 procage diff old.json new.json

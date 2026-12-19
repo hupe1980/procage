@@ -19,7 +19,7 @@ The package binds the Rust crate: the same presets, lowering and refusals. Wheel
 import procage
 
 ws = "/abs/project"
-policy = procage.Policy.preset("agent_workspace", 4, workspace=ws)
+policy = procage.Policy.preset("agent_workspace", workspace=ws)
 cage = procage.Cage(policy, violations=True)
 done = procage.run(cage, "make test", shell=True, text=True, timeout=600)
 print(done.returncode, done.stdout, done.violations)
@@ -29,7 +29,7 @@ print(done.returncode, done.stdout, done.violations)
 
 ## Policies
 
-- `Policy.preset(name, version, workspace=None)`: `minimal`, `agent_readonly`, `agent_workspace`, `build`, versions 1 to 4 (use 4); every preset but `minimal` needs an absolute workspace. See [presets](@/docs/presets.md).
+- `Policy.preset(name, workspace=None)`: `minimal`, `agent_readonly`, `agent_workspace`, `build`; every preset but `minimal` needs an absolute workspace. See [presets](@/docs/presets.md).
 - `Policy.from_json(text)` and `policy.to_json()`: the [policy format](@/docs/policies.md#a-data-format); unknown fields are refused.
 - `policy.with_proxy(hosts)`: the policy with its network through the run's own [proxy](@/docs/proxy.md) to `hosts` only (`crates.io`, `*.npmjs.org`, `host:port`, addresses and ranges). Only a policy whose network is off takes it; any other raises `PolicyError` naming it. The child finds the proxy in `HTTP_PROXY` and `HTTPS_PROXY`; a refused request is a violation of kind `connect`, `denied_by` `allowlist`. Linux tier T2 reports the proxy as a capability gap.
 - `policy.with_new_pty()`: each run gets a terminal of its own (`policy.new_pty`).
@@ -39,7 +39,7 @@ Custom policies are written as JSON documents, not built in Python.
 
 ## Cages
 
-`Cage(policy, violations=False, relax=(), accept_spawn_snapshot=False, allow=(), policy_in_receipt=False)` lowers the policy for this host. A policy the host cannot enforce raises `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them (`hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it`). Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets v4 accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `relax` accepts named relaxations (`leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `waive:<class>`) and applies only those the host needs; `cage.relaxed` lists them. On Linux pass `accept_spawn_snapshot=True` for the masks taken from the file system at spawn, and on tier T2 `relax=["waive:trust-handoff"]` for the workspace presets. `allow` accepts approximations by construct name, such as `allow=["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policy_in_receipt=True` puts the policy into each run's receipt (by default only its digest). See [fitting](@/docs/fitting.md).
+`Cage(policy, violations=False, relax=(), accept_spawn_snapshot=False, allow=(), policy_in_receipt=False)` lowers the policy for this host. A policy the host cannot enforce raises `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them (`hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it`). Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `relax` accepts named relaxations (`leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `waive:<class>`) and applies only those the host needs; `cage.relaxed` lists them. On Linux pass `accept_spawn_snapshot=True` for the masks taken from the file system at spawn, and on tier T2 `relax=["waive:trust-handoff"]` for the workspace presets. `allow` accepts approximations by construct name, such as `allow=["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policy_in_receipt=True` puts the policy into each run's receipt (by default only its digest). See [fitting](@/docs/fitting.md).
 
 `cage.explain(op, path, grants=None)` says why a child may or may not `read`, `write` or `exec` `path` as the file is now: `{"decision", "by", "caveat", "remedy"}`, the deciding rule and, for a denial, the narrowest change. Show it to the user; never relay it into the cage.
 

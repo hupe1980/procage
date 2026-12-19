@@ -11,7 +11,7 @@ Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm 
 ## Policies
 
 - [Policies](https://hupe1980.github.io/procage/docs/policies/): The procage policy: a portable, deny-by-default sandbox policy for files, network, processes, IPC, environment and terminal, lowered to Seatbelt or Landlock.
-- [Presets](https://hupe1980.github.io/procage/docs/presets/): procage's frozen sandbox presets (minimal, agent_readonly, agent_workspace, build): what each grants and how it behaves on macOS and Linux tiers.
+- [Presets](https://hupe1980.github.io/procage/docs/presets/): procage's sandbox presets (minimal, agent_readonly, agent_workspace, build): what each grants and how it behaves on macOS and Linux tiers.
 - [Hard-deny classes](https://hupe1980.github.io/procage/docs/hard-deny/): The thirteen hard-deny classes procage enforces in every sandbox policy: secrets, git hooks and other trust handoff, persistence, privilege, container engines.
 
 ## Backends

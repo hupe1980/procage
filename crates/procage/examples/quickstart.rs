@@ -20,7 +20,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     use procage::policy::{AbsPath, presets};
 
     let workspace = AbsPath::try_from(std::env::current_dir()?)?;
-    let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
+    let cage = Cage::new(&presets::agent_readonly(&workspace))?;
     let out = cage.output(&mut std::process::Command::new("ls"))?;
     print!("{}", String::from_utf8_lossy(&out.stdout));
     // quick start: end

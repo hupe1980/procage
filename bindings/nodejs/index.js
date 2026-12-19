@@ -5,7 +5,7 @@
 // policy format (version 2); JavaScript never writes sandbox rules itself.
 //
 //   import { Policy, run } from "procage";
-//   const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
+//   const policy = Policy.preset("agent_workspace", { workspace: "/abs/project" });
 //   const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 //
 // See https://hupe1980.github.io/procage/docs/nodejs/.
@@ -168,12 +168,12 @@ export class Policy {
     this.#native = handle;
   }
   /**
-   * A preset by name and version; every preset but `minimal` needs an
+   * A preset by name; every preset but `minimal` needs an
    * absolute `workspace`, which becomes the policy's `workdir`: where its
    * runs start.
    */
-  static preset(name, version, { workspace } = {}) {
-    return new Policy(call(() => native.Policy.preset(name, version, workspace == null ? undefined : pathOf(workspace))));
+  static preset(name, { workspace } = {}) {
+    return new Policy(call(() => native.Policy.preset(name, workspace == null ? undefined : pathOf(workspace))));
   }
   /**
    * A policy from the policy format, version 2 (a string or an object);
@@ -191,7 +191,7 @@ export class Policy {
   get workspace() {
     return this.#native.workspace ?? null;
   }
-  /** The approximations the policy accepts, by construct name (presets v4 accept `grant-tmpdir`). */
+  /** The approximations the policy accepts, by construct name (presets accept `grant-tmpdir`). */
   get accept() {
     return this.#native.accept;
   }

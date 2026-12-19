@@ -46,7 +46,7 @@ fn run(
 
 #[test]
 fn a_receipt_names_the_cage_and_the_exit() {
-    let policy = presets::minimal::v3();
+    let policy = presets::minimal();
     let receipt = run(
         &policy,
         &CageOptions::default(),
@@ -60,6 +60,18 @@ fn a_receipt_names_the_cage_and_the_exit() {
     assert_eq!(receipt.policy_digest.len(), "sha256:".len() + 64);
     assert_eq!(receipt.preset, policy.preset);
     assert_eq!(receipt.base, policy.base);
+    let system = if cfg!(target_os = "macos") {
+        procage::policy::base::BaseSystem::MacOs
+    } else {
+        procage::policy::base::BaseSystem::Linux
+    };
+    let revision = procage::base_revision(policy.base, system).unwrap();
+    assert_eq!(receipt.base_revision.as_deref(), Some(revision.as_str()));
+    assert_eq!(revision.len(), "sha256:".len() + 64);
+    assert_eq!(
+        procage::base_revision(procage::policy::Base::None, system),
+        None
+    );
     assert_eq!(receipt.exit.code, Some(3));
     assert_eq!(receipt.exit.signal, None);
     assert!(!receipt.exit.ended_by_caller);
@@ -97,7 +109,7 @@ fn a_receipt_names_the_cage_and_the_exit() {
 
 #[test]
 fn no_receipt_while_the_run_is_alive() {
-    let cage = Cage::new(&presets::minimal::v3()).unwrap();
+    let cage = Cage::new(&presets::minimal()).unwrap();
     let mut child = cage.spawn(&mut sh("exec sleep 2")).unwrap();
     assert!(child.receipt().is_none());
     child.wait().unwrap();
@@ -106,7 +118,7 @@ fn no_receipt_while_the_run_is_alive() {
 
 #[test]
 fn a_run_the_caller_ended_says_so() {
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     policy.process.fork = true;
     let cage = Cage::new(&policy).unwrap();
     let mut child = cage.spawn(&mut sh("sleep 30")).unwrap();
@@ -125,7 +137,7 @@ fn libc_sigkill() -> i32 {
 #[test]
 fn grant_names_are_listed_sorted_never_their_paths() {
     let d = scratch("grants");
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     for name in ["zeta", "alpha"] {
         policy.grants.push(Grant {
             name: GrantName::new(name).unwrap(),
@@ -167,7 +179,7 @@ fn the_digest_is_canonical() {
 
 #[test]
 fn anything_accepted_short_of_the_policy_is_listed() {
-    let mut waived = presets::minimal::v3();
+    let mut waived = presets::minimal();
     waived.waive.insert(HardDenyClass::Persistence);
     let receipt = run(
         &waived,
@@ -180,7 +192,7 @@ fn anything_accepted_short_of_the_policy_is_listed() {
 
     // The other system's raw layer is ignored only when the caller accepts
     // that approximation.
-    let mut approximated = presets::minimal::v3();
+    let mut approximated = presets::minimal();
     #[cfg(target_os = "macos")]
     let construct = {
         approximated.linux = Some(Default::default());
@@ -209,7 +221,7 @@ fn a_fit_relaxation_is_listed_with_its_lift() {
     use procage::policy::{Relax, Tier};
     let d = scratch("fit");
     std::fs::create_dir_all(d.join("keep")).unwrap();
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     policy.fs.push(FsRule::new(
         Access::Write,
         FsTarget::Subpath(AbsPath::new(d.to_str().unwrap()).unwrap()),
@@ -249,7 +261,7 @@ fn a_fit_relaxation_is_listed_with_its_lift() {
 #[test]
 fn a_receipt_reads_back_and_refuses_what_it_does_not_know() {
     let receipt = run(
-        &presets::minimal::v3(),
+        &presets::minimal(),
         &CageOptions::default(),
         &mut sh("true"),
         &SpawnArgs::new(),
@@ -269,7 +281,7 @@ fn a_receipt_reads_back_and_refuses_what_it_does_not_know() {
         ("\"system\":", "\"vm\":true,\"system\":"),
         ("\"complete\":", "\"sampled\":true,\"complete\":"),
         ("\"coverage\":\"off\"", "\"coverage\":\"partial\""),
-        ("\"base\":\"v3\"", "\"base\":\"v9\""),
+        ("\"base\":\"system\"", "\"base\":\"v9\""),
     ] {
         assert!(json.contains(from), "{from} in {json}");
         let changed = json.replacen(from, to, 1);
@@ -293,7 +305,7 @@ fn a_receipt_reads_back_and_refuses_what_it_does_not_know() {
 #[test]
 fn a_receipt_keeps_the_run_private() {
     let d = scratch("private-canary-path");
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     policy.fs.push(FsRule::new(
         Access::Read,
         FsTarget::Subpath(AbsPath::new(d.to_str().unwrap()).unwrap()),
@@ -329,7 +341,7 @@ fn a_receipt_keeps_the_run_private() {
 /// order is not, and a round trip through the policy format keeps it.
 #[test]
 fn every_part_of_the_policy_is_in_the_digest() {
-    let mut p = presets::agent_workspace::v3(&AbsPath::new("/work").unwrap());
+    let mut p = presets::agent_workspace(&AbsPath::new("/work").unwrap());
     p.grants.push(Grant {
         name: GrantName::new("cache").unwrap(),
         access: Access::Read,
@@ -350,7 +362,7 @@ fn every_part_of_the_policy_is_in_the_digest() {
     assert_eq!(policy_digest(&back), base, "a round trip");
     let mut changes: Vec<Policy> = Vec::new();
     let mut c = p.clone();
-    c.base = procage::policy::Base::V2;
+    c.base = procage::policy::Base::None;
     changes.push(c);
     let mut c = p.clone();
     c.preset = None;
@@ -373,7 +385,7 @@ fn every_part_of_the_policy_is_in_the_digest() {
     changes.push(c);
     // An approximation the policy accepts by name.
     let mut c = p.clone();
-    c.accept.insert(procage::policy::Construct::GrantTmpdir);
+    c.accept.clear();
     changes.push(c);
     let proxied = |entries: &[&str]| {
         let mut c = p.clone();
@@ -405,7 +417,7 @@ fn every_part_of_the_policy_is_in_the_digest() {
 /// run that already ended does not make it the caller's.
 #[test]
 fn only_the_caller_ending_a_live_run_counts() {
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     policy.process.signals = procage::policy::Signals::SameUser;
     let receipt = run(
         &policy,
@@ -416,7 +428,7 @@ fn only_the_caller_ending_a_live_run_counts() {
     assert_eq!(receipt.exit.signal, Some(9));
     assert_eq!(receipt.exit.code, None);
     assert!(!receipt.exit.ended_by_caller);
-    let cage = Cage::new(&presets::minimal::v3()).unwrap();
+    let cage = Cage::new(&presets::minimal()).unwrap();
     let mut child = cage.spawn(&mut sh("exit 0")).unwrap();
     child.wait().unwrap();
     child.kill().unwrap();
@@ -431,7 +443,7 @@ fn only_the_caller_ending_a_live_run_counts() {
 fn an_observed_run_has_a_count_and_no_paths() {
     let d = scratch("observed-denied-canary");
     std::fs::write(d.join("secret-canary-3b1e"), "content-canary-55aa").unwrap();
-    let policy = presets::minimal::v3();
+    let policy = presets::minimal();
     let options = CageOptions::default().with_violations();
     let script = format!("cat {}/secret-canary-3b1e", d.display());
     let receipt = run(&policy, &options, &mut sh(&script), &SpawnArgs::new());
@@ -464,7 +476,7 @@ fn an_observed_run_has_a_count_and_no_paths() {
 #[test]
 fn requested_paths_stay_in_the_policy() {
     let d = scratch("requested-path-canary");
-    let mut policy = presets::minimal::v3();
+    let mut policy = presets::minimal();
     policy.fs.push(FsRule::new(
         Access::Write,
         FsTarget::Subpath(AbsPath::new(d.to_str().unwrap()).unwrap()),
@@ -492,7 +504,7 @@ fn requested_paths_stay_in_the_policy() {
 #[test]
 fn relaxations_are_read_strictly() {
     let receipt = run(
-        &presets::minimal::v3(),
+        &presets::minimal(),
         &CageOptions::default(),
         &mut sh("true"),
         &SpawnArgs::new(),

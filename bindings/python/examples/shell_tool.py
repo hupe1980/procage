@@ -19,7 +19,7 @@ _cages: dict[str, procage.Cage] = {}
 def _cage(workspace: str) -> procage.Cage:
     """One cage per workspace, reused by every call."""
     if workspace not in _cages:
-        policy = procage.Policy.preset("agent_workspace", 4, workspace=workspace)
+        policy = procage.Policy.preset("agent_workspace", workspace=workspace)
         options: dict = {"violations": True}
         if sys.platform != "darwin":
             # Linux: accept the masks taken at spawn, and waive trust-handoff
@@ -55,7 +55,7 @@ def for_the_user(workspace: str, violations: list[procage.Violation]) -> list[st
     host's approval prompt. Show them to the user, never in the tool's
     result: the child chose what it attempted. Apply one with
     `procage.suggest(...).apply(policy)` only after the user approves."""
-    policy = procage.Policy.preset("agent_workspace", 4, workspace=workspace)
+    policy = procage.Policy.preset("agent_workspace", workspace=workspace)
     sentences = []
     for v in violations:
         s = procage.suggest(policy, v)

@@ -108,10 +108,10 @@ fn scratch(tag: &str) -> Scratch {
     )
 }
 
-/// Base profile V1, fork, exec anywhere, write to `dir`.
+/// The base, fork, exec anywhere, write to `dir`.
 fn policy(dir: &Path, tier: &str) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.fork = true;
     p.process.exec = Exec::Any;
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs(dir))));

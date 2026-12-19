@@ -14,7 +14,7 @@ const cages = new Map();
 /** One cage per workspace, reused by every call. */
 function cageFor(workspace) {
   if (!cages.has(workspace)) {
-    const policy = Policy.preset("agent_workspace", 4, { workspace });
+    const policy = Policy.preset("agent_workspace", { workspace });
     const linux = process.platform === "linux"
       // Linux: accept the masks taken at spawn, and waive trust-handoff
       // where the tier cannot keep it beside a write rule.
@@ -49,7 +49,7 @@ export async function shell(command, workspace, { timeout = 60_000, signal } = {
  * only after the user approves.
  */
 export function forTheUser(workspace, violations) {
-  const policy = Policy.preset("agent_workspace", 4, { workspace });
+  const policy = Policy.preset("agent_workspace", { workspace });
   return violations
     .map((v) => suggest(policy, v))
     .filter(Boolean)

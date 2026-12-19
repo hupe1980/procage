@@ -22,7 +22,7 @@ fn main() {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = AbsPath::try_from(std::fs::canonicalize(std::env::temp_dir())?)?;
     let cage = Cage::with_options(
-        &presets::agent_readonly::v3(&workspace),
+        &presets::agent_readonly(&workspace),
         &CageOptions::default().with_violations(),
     )?;
     let mut command = tokio::process::Command::new("/bin/sh");

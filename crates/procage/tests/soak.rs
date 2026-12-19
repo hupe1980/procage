@@ -22,7 +22,7 @@ fn quiet(program: &str) -> Command {
 }
 
 fn with_read(dir: &str) -> Policy {
-    let mut p = presets::minimal::v3();
+    let mut p = presets::minimal();
     p.fs.push(FsRule::new(
         Access::Read,
         FsTarget::Subpath(AbsPath::new(dir).unwrap()),
@@ -78,7 +78,7 @@ fn a_long_running_host_stays_bounded() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2_000);
-    let mut p = presets::minimal::v3();
+    let mut p = presets::minimal();
     p.net = Network::Proxy(Allowlist::new(["example.invalid"]).unwrap());
     let cage = Cage::with_options(&p, &CageOptions::default()).unwrap();
     let spawn = || {

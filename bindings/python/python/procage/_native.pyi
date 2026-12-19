@@ -20,9 +20,7 @@ Target = Literal["macos", "linux-t1", "linux-t2"]
 
 class Policy:
     @staticmethod
-    def preset(
-        name: str, version: Literal[1, 2, 3, 4], workspace: str | os.PathLike[str] | None = None
-    ) -> Policy: ...
+    def preset(name: str, workspace: str | os.PathLike[str] | None = None) -> Policy: ...
     @staticmethod
     def from_json(text: str) -> Policy: ...
     def to_json(self) -> str: ...
@@ -33,7 +31,7 @@ class Policy:
     @property
     def accept(self) -> list[str]:
         """The approximations the policy accepts, by construct name (presets
-        v4 accept ``"grant-tmpdir"``); a `Cage` also accepts what its
+        accept ``"grant-tmpdir"``); a `Cage` also accepts what its
         options name."""
     @property
     def new_pty(self) -> bool:

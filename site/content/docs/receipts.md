@@ -15,7 +15,7 @@ A receipt records that a command ran caged, and in which cage. `Cage::output` re
 use procage::Cage;
 use procage::policy::presets;
 
-let cage = Cage::new(&presets::minimal::v4())?;
+let cage = Cage::new(&presets::minimal())?;
 let out = cage.output(&mut std::process::Command::new("/bin/ls"))?;
 std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())?;
 ```
@@ -24,10 +24,10 @@ std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())
 
 | Field | Meaning |
 |---|---|
-| `policy_digest` | `sha256:…` of the policy's canonical serialised form: equal policies have equal digests on every system |
-| `preset`, `base` | The preset tag and base profile version |
+| `policy_digest` | `sha256:…` of the policy's canonical serialised form and its base's rules: equal policies have equal digests on every system |
+| `preset`, `base`, `base_revision` | The preset tag, the base, and the base's revision on this system (`sha256:…` of its rules; absent without a base) |
 | `backend` | macOS: apply method, OS release and build. Linux: tier, Landlock ABI and errata, kernel release, and `network`: `namespace` (a network namespace of the run's own), `transparent` (that namespace, and the run's supervisor routing programs that ignore the proxy variables to the run's proxy: `Network::Proxy` on tier T1), `supervisor` (the run's seccomp supervisor decides each `connect`, `bind` and `listen`) or `filter` (seccomp and Landlock alone) |
-| `approximations`, `relaxations`, `waivers` | Everything the cage accepted short of the policy, whether the caller's options or the policy's own `accept` named it (presets v4: `grant-tmpdir` on Linux); a relaxation says what would lift it |
+| `approximations`, `relaxations`, `waivers` | Everything the cage accepted short of the policy, whether the caller's options or the policy's own `accept` named it (presets: `grant-tmpdir` on Linux); a relaxation says what would lift it |
 | `enforced_as_written` | `true` only when all three lists are empty |
 | `violations` | The record's coverage (`off`, `observed`, `system-calls`, `unavailable`), whether it was complete, and the count (absent when nothing was observed) |
 | `exit` | The exit code or signal, and whether the caller ended the run (`Child::kill`) |

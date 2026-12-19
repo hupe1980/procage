@@ -5,7 +5,8 @@ on:
     branches: [main]
   pull_request:
   # Weekly, so a new runner image (a macOS point release) is tested without
-  # a commit; the V4 test prints the build and what it still reports.
+  # a commit; the base's record test prints the build and what it still
+  # reports.
   schedule:
     - cron: "17 5 * * 1"
 
@@ -97,11 +98,6 @@ jobs:
           PROCAGE_ESCAPE_VIOLATIONS: "1"
       - name: The procage command (caged runs, the schema against the reader)
         run: cargo test --locked -p procage-cli
-      - name: Escape suite on base V4 with violation reporting
-        run: cargo test --locked -p procage --test escape_macos
-        env:
-          PROCAGE_ESCAPE_BASE: v4
-          PROCAGE_ESCAPE_VIOLATIONS: "1"
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: just

@@ -15,7 +15,7 @@ Every policy carries a **hard-deny tier**: operations a caged child should never
 use procage::policy::{presets, AbsPath, HardDenyClass};
 
 let workspace = AbsPath::new("/path/to/repo")?;
-let mut policy = presets::agent_workspace::v4(&workspace);
+let mut policy = presets::agent_workspace(&workspace);
 // `git init`, `git clone` and `git worktree add` write git's control files:
 // allow exactly that class.
 policy.waive.insert(HardDenyClass::TrustHandoff);
@@ -47,15 +47,15 @@ On Linux, other processes' `/proc` entries are not a class: the base grants no `
 
 `secrets`, `trust-handoff` and `persistence` are lists of paths, case-folded on macOS:
 
-- **secrets** (version 1), in every home: `.ssh`, `.aws`, `.gnupg`, `.kube`, `.netrc`, `.git-credentials`, `.pypirc`, `.docker/config.json`, `.cargo/credentials.toml`, `.config/gcloud`, `.config/gh`; on macOS also the Keychains, browser profiles, Cookies, Mail, Messages and Safari; on Linux also browser profiles, `.local/share/keyrings` and `.password-store`.
-- **trust-handoff** (version 2), in any directory: `.git/hooks`, `.git/config`, `.gitmodules`, `.gitconfig`, shell startup files (`.bashrc`, `.zshrc`, `.profile`, …), `.envrc`, `.npmrc`, `.cargo/config.toml`, editor and agent directories (`.vscode`, `.idea`, `.cursor`, `.claude`, `.codex`, `.mcp.json`) and the entries in the table below; in every home: `.cargo/bin`, `.local/bin`, `.ssh/config` and the home entries below. Objects, refs, the index, logs, `HEAD` and the working tree stay writable.
-- **persistence** (version 1): `Library/LaunchAgents` and `Library/LaunchDaemons` in every home and system-wide, and login items (macOS); `.config/autostart`, systemd user units, `/etc/systemd/system`, `/etc/cron.d`, `/var/spool/cron` and `/etc/xdg/autostart` (Linux).
+- **secrets**, in every home: `.ssh`, `.aws`, `.gnupg`, `.kube`, `.netrc`, `.git-credentials`, `.pypirc`, `.docker/config.json`, `.cargo/credentials.toml`, `.config/gcloud`, `.config/gh`; on macOS also the Keychains, browser profiles, Cookies, Mail, Messages and Safari; on Linux also browser profiles, `.local/share/keyrings` and `.password-store`.
+- **trust-handoff**, in any directory: `.git/hooks`, `.git/config`, `.gitmodules`, `.gitconfig`, shell startup files (`.bashrc`, `.zshrc`, `.profile`, …), `.envrc`, `.npmrc`, `.cargo/config.toml`, editor and agent directories (`.vscode`, `.idea`, `.cursor`, `.claude`, `.codex`, `.mcp.json`) and the entries in the table below; in every home: `.cargo/bin`, `.local/bin`, `.ssh/config` and the home entries below. Objects, refs, the index, logs, `HEAD` and the working tree stay writable.
+- **persistence**: `Library/LaunchAgents` and `Library/LaunchDaemons` in every home and system-wide, and login items (macOS); `.config/autostart`, systemd user units, `/etc/systemd/system`, `/etc/cron.d`, `/var/spool/cron` and `/etc/xdg/autostart` (Linux).
 
 On macOS homes are the directories under `/Users`; on Linux `/root`, every directory under `/home`, `$HOME`, and any you add with `procage::linux::CageOptionsExt::with_home`. The authoritative lists are the constants in `procage_policy::presets`.
 
-### Trust-handoff list version 2
+### Trust-handoff entries
 
-An entry is a location a common tool reads automatically on a routine action (opening the folder, entering the directory, a git command), whose format can start a program, without asking again after the content changes. Lists are frozen and never loosen.
+An entry is a location a common tool reads automatically on a routine action (opening the folder, entering the directory, a git command), whose format can start a program, without asking again after the content changes. An entry leaves a list only with a Security entry in the changelog.
 
 | Entry | Tool | Source | Starts a program through |
 |---|---|---|---|

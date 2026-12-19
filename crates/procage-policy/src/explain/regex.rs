@@ -375,28 +375,28 @@ mod tests {
         assert!(m("^/dev/ttys[0-9]+$", "/dev/ttys004"));
         assert!(!m("^/dev/ttys[0-9]+$", "/dev/ttys"));
         assert!(m(
-            crate::base::MACOS_V2_XCODE,
+            crate::base::MACOS_XCODE,
             "/Applications/Xcode-beta.app/Contents/x"
         ));
-        assert!(!m(crate::base::MACOS_V2_XCODE, "/Applications/Xcode.app"));
+        assert!(!m(crate::base::MACOS_XCODE, "/Applications/Xcode.app"));
         assert!(m(
-            crate::base::MACOS_V2_OPENSSL,
+            crate::base::MACOS_OPENSSL,
             "/opt/homebrew/etc/openssl@3/cert.pem"
         ));
         assert!(m(
-            crate::base::MACOS_V2_OPENSSL,
+            crate::base::MACOS_OPENSSL,
             "/usr/local/etc/openssl@1.1/certs/a/b"
         ));
         assert!(!m(
-            crate::base::MACOS_V2_OPENSSL,
+            crate::base::MACOS_OPENSSL,
             "/opt/homebrew/etc/openssl@3/private/key"
         ));
         assert!(m(
-            crate::base::MACOS_V2_FOLDERS,
+            crate::base::MACOS_FOLDERS,
             "/private/var/folders/ab/cd/T"
         ));
         assert!(!m(
-            crate::base::MACOS_V2_FOLDERS,
+            crate::base::MACOS_FOLDERS,
             "/private/var/folders/ab/cd/T/x"
         ));
         let g = crate::Glob::new("/Users/*/.ssh/**").unwrap();

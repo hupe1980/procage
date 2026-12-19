@@ -18,19 +18,19 @@ The package binds the Rust crate: the same presets, lowering and refusals. Prebu
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
+const policy = Policy.preset("agent_workspace", { workspace: "/abs/project" });
 const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 console.log(done.exitCode, done.stdout, done.violations);
 ```
 
 ## Policies and cages
 
-- `Policy.preset(name, version, { workspace })`: `minimal`, `agent_readonly`, `agent_workspace`, `build`, versions 1 to 4 (use 4). The workspace becomes the runs' working directory. See [presets](@/docs/presets.md).
+- `Policy.preset(name, { workspace })`: `minimal`, `agent_readonly`, `agent_workspace`, `build`. The workspace becomes the runs' working directory. See [presets](@/docs/presets.md).
 - `Policy.fromJSON(doc)` and `policy.toJSON()`: the versioned serialised format; unknown fields are refused.
 - `policy.withProxy(hosts)`: the policy with its network through the run's own [proxy](@/docs/proxy.md) to `hosts` only (`registry.npmjs.org`, `*.npmjs.org`, `host:port`, addresses and ranges). Only a policy whose network is off takes it; any other throws `PolicyError` naming it. The child finds the proxy in `HTTP_PROXY` and `HTTPS_PROXY`; a refused request is a violation of kind `connect`, `deniedBy` `allowlist`. Linux tier T2 reports the proxy as a capability gap.
 - `policy.withNewPty()`: each run gets a terminal of its own (`policy.newPty`).
 - `a.diff(b, { targets, acceptSpawnSnapshot, allow })`: what `b`'s plans allow or deny that `a`'s do not, per target (`macos`, `linux-t1`, `linux-t2`; this host's by default), as `{ entries, settings }`.
-- `new Cage(policy, { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt })`: a policy the host cannot enforce throws `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them. Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets v4 accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `allow` accepts approximations by construct name, such as `allow: ["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policyInReceipt: true` puts the policy into each run's receipt (by default only its digest). An unknown option throws `TypeError`. See [fitting](@/docs/fitting.md).
+- `new Cage(policy, { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt })`: a policy the host cannot enforce throws `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them. Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `allow` accepts approximations by construct name, such as `allow: ["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policyInReceipt: true` puts the policy into each run's receipt (by default only its digest). An unknown option throws `TypeError`. See [fitting](@/docs/fitting.md).
 - `cage.explain(op, path, { grants })`: why a child may or may not `read`, `write` or `exec` `path` as the file is now: `{ decision, by, caveat, remedy }`, the deciding rule and, for a denial, the narrowest change. Show it to the user; never relay it into the cage.
 
 ## Runs

@@ -2,11 +2,11 @@ procage check: is a policy valid, and can this host (or a target) enforce
 it as written? If not, each gap with the argument that accepts it and what
 would lift it.
 
-Usage: procage check (POLICY | --preset NAME@V [--workspace DIR]) [OPTIONS]
+Usage: procage check (POLICY | --preset NAME [--workspace DIR]) [OPTIONS]
 
 Options:
   POLICY                 A policy file; - for stdin
-  --preset NAME@V        A frozen preset (with --workspace DIR)
+  --preset NAME          A preset (with --workspace DIR)
   --target T             Lower for T without probing: macos, linux-t1,
                          linux-t2, optionally :ABI (Landlock; default 11).
                          Without it: this host, as run would build the cage

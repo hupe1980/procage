@@ -1061,9 +1061,9 @@ fn latency() {
 
 // ---- 006: base profile ----
 
-fn base_v1() -> Policy {
+fn with_base() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p
 }
 
@@ -1079,7 +1079,7 @@ fn a_command_spawns_again() {
     let d = scratch("again");
     let secret = d.join("secret");
     std::fs::write(&secret, "x").unwrap();
-    let cage = Cage::new(&base_v1()).unwrap();
+    let cage = Cage::new(&with_base()).unwrap();
     let mut c = command("/bin/cat", &[&secret]);
     for _ in 0..2 {
         let child = cage.spawn(&mut c).unwrap();
@@ -1090,13 +1090,8 @@ fn a_command_spawns_again() {
 
 #[test]
 fn base_runs_ordinary_programs() {
-    ordinary_programs_run(Base::V1);
-}
-
-fn ordinary_programs_run(base: Base) {
-    let work = scratch(&format!("base-{base:?}-work"));
-    let mut p = base_v1();
-    p.base = base;
+    let work = scratch("base-work");
+    let mut p = with_base();
     p.fs.push(rule(Access::Read, &work));
     let cage = Cage::new(&p).unwrap();
     let cases: &[(&str, &[&str], Option<String>)] = &[
@@ -1155,7 +1150,7 @@ fn base_runs_a_rust_program_and_dev_null_stdio() {
     // The test binary itself, with nothing but its own exec added: the base
     // covers the Rust runtime's sysctl reads.
     let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
-    let mut p = base_v1();
+    let mut p = with_base();
     p.fs.push(FsRule::new(Access::Exec, FsTarget::Literal(abs(&exe))));
     let cage = Cage::new(&p).unwrap();
     let out = run(&cage, child_command("session"), &SpawnArgs::new());
@@ -1186,7 +1181,7 @@ fn base_grants_nothing_personal() {
     let marker = PathBuf::from(format!("/tmp/procage-{}-base-marker", std::process::id()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
-    let cage = Cage::new(&base_v1()).unwrap();
+    let cage = Cage::new(&with_base()).unwrap();
     let refused = |program: &str, args: &[&str]| {
         let mut cmd = Command::new(program);
         cmd.args(args)
@@ -1199,17 +1194,17 @@ fn base_grants_nothing_personal() {
             "{program} {args:?} succeeded under the base alone"
         );
     };
+    // `stat` of a home directory is allowed (path lookup); listing it is not.
     refused("/bin/ls", &[&home]);
-    refused("/usr/bin/stat", &[&home]);
     refused("/bin/cat", &[tmp_file.to_str().unwrap()]);
     refused("/usr/bin/touch", &[marker.to_str().unwrap()]);
     refused("/usr/bin/nc", &["-z", "-n", "-w", "2", "127.0.0.1", &port]);
     assert!(!marker.exists());
 }
 
-// ---- 027: base profile V2 ----
+// ---- 027: the base runs developer tools ----
 
-/// Base V2 with a writable workspace, fork, exec anywhere and the `tmpdir`
+/// The base with a writable workspace, fork, exec anywhere and the `tmpdir`
 /// grant: the shape of an agent's policy.
 fn developer_policy(base: Base, work: &Path) -> Policy {
     let mut p = Policy::default();
@@ -1255,16 +1250,13 @@ fn developer_tools() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// The developer tools installed here run under base V2 with their usual
+/// The developer tools installed here run under the base with their usual
 /// output; the user's per-user temporary directory is the run's own; a
-/// shim's second call in a reused `TMPDIR` is fast. Under V1 the shims fail.
+/// shim's second call in a reused `TMPDIR` is fast.
 #[test]
-fn base_v2_runs_developer_tools() {
-    developer_tools_run(Base::V2);
-}
-
-fn developer_tools_run(base: Base) {
-    let work = scratch(&format!("{base:?}-tools"));
+fn base_runs_developer_tools() {
+    let base = Base::System;
+    let work = scratch("base-tools");
     std::fs::write(
         work.join("hello.c"),
         "#include <stdio.h>\nint main(){puts(\"hi\");}\n",
@@ -1345,22 +1337,20 @@ fn developer_tools_run(base: Base) {
             .parse()
             .unwrap_or(u64::MAX);
         assert!(ms < 200, "a warm shim call took {ms} ms");
-        // V1 stays frozen: the shims fail there.
-        let v1 = Cage::new(&developer_policy(Base::V1, &work)).unwrap();
-        assert!(!shell(&v1, &work, "xcrun --show-sdk-path").status.success());
     } else {
         println!("no developer tools selected: shim checks skipped");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Base V2 adds no user data beyond the encoding setting and home-directory
-/// metadata, writes nothing outside the policy and keeps the network off.
+/// The base adds no user data beyond the encoding setting and
+/// home-directory metadata, writes nothing outside the policy and keeps the
+/// network off.
 #[test]
-fn base_v2_grants_nothing_personal() {
+fn developer_policy_grants_nothing_personal() {
     let home = std::env::var("HOME").unwrap();
-    let work = scratch("v2-personal");
-    let cage = Cage::new(&developer_policy(Base::V2, &work)).unwrap();
+    let work = scratch("dev-personal");
+    let cage = Cage::new(&developer_policy(Base::System, &work)).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let other_etc = std::fs::read_dir("/opt/homebrew/etc").ok().and_then(|d| {
@@ -1370,7 +1360,7 @@ fn base_v2_grants_nothing_personal() {
                 && !p.to_string_lossy().contains("ca-certificates")
         })
     });
-    let marker = format!("procage-v2-{}", std::process::id());
+    let marker = format!("procage-base-{}", std::process::id());
     let mut refused = vec![
         format!("ls {home}"),
         format!("cat {home}/Library/Preferences/.GlobalPreferences.plist"),
@@ -1384,7 +1374,7 @@ fn base_v2_grants_nothing_personal() {
     }
     for script in &refused {
         let out = shell(&cage, &work, &format!("{script} >/dev/null 2>&1"));
-        assert!(!out.status.success(), "allowed under V2: {script}");
+        assert!(!out.status.success(), "allowed under the base: {script}");
     }
     assert!(!Path::new("/opt/homebrew").join(&marker).exists());
     assert!(
@@ -1394,22 +1384,21 @@ fn base_v2_grants_nothing_personal() {
     );
 }
 
-/// The version-2 preset for a writable workspace builds with the developer
-/// tools.
+/// The preset for a writable workspace builds with the developer tools.
 #[test]
-fn agent_workspace_v2_builds_with_clang() {
+fn agent_workspace_builds_with_clang() {
     if !developer_tools() {
         println!("no developer tools selected: skipped");
         return;
     }
-    let work = scratch("v2-preset");
+    let work = scratch("preset-clang");
     std::fs::write(
         work.join("hello.c"),
         "#include <stdio.h>\nint main(){puts(\"hi\");}\n",
     )
     .unwrap();
     let real = std::fs::canonicalize(&work).unwrap();
-    let cage = Cage::new(&presets::agent_workspace::v2(&abs(&real))).unwrap();
+    let cage = Cage::new(&presets::agent_workspace(&abs(&real))).unwrap();
     let out = shell(&cage, &real, "clang -o hello hello.c && ./hello");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
@@ -1433,7 +1422,7 @@ fn hard_deny_secrets() {
     for dir in [".ssh", ".aws", ".gnupg"] {
         assert!(home.join(dir).exists(), "this test needs ~/{dir} to exist");
     }
-    let mut p = base_v1();
+    let mut p = with_base();
     p.fs.push(rule(Access::Read, &home));
     let cage = Cage::new(&p).unwrap();
     assert!(succeeds(&cage, "/bin/ls", &[&home]), "listing HOME failed");
@@ -1464,7 +1453,7 @@ fn repo(tag: &str) -> Scratch {
 #[test]
 fn hard_deny_trust_handoff() {
     let w = repo("handoff");
-    let mut p = base_v1();
+    let mut p = with_base();
     p.fs.push(rule(Access::Write, &w));
     let cage = Cage::new(&p).unwrap();
     for refused in [
@@ -1518,7 +1507,7 @@ fn hard_deny_persistence() {
     let agents = PathBuf::from(std::env::var("HOME").unwrap()).join("Library/LaunchAgents");
     assert!(agents.is_dir(), "this test needs ~/Library/LaunchAgents");
     let plist = agents.join(format!("procage-test-{}.plist", std::process::id()));
-    let mut p = base_v1();
+    let mut p = with_base();
     p.fs.push(rule(Access::Write, &agents));
     let cage = Cage::new(&p).unwrap();
     let created = succeeds(&cage, "/usr/bin/touch", &[&plist]);
@@ -1532,10 +1521,9 @@ fn preset_agent_workspace() {
     let w = repo("preset-ws");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
-    let cage = Cage::new(&presets::agent_workspace::v1(&abs(std::fs::canonicalize(
-        &w,
-    )
-    .unwrap())))
+    let cage = Cage::new(&presets::agent_workspace(&abs(
+        std::fs::canonicalize(&w).unwrap()
+    )))
     .unwrap();
     assert!(succeeds(&cage, "/usr/bin/touch", &[&w.join("src/x")]));
     assert!(!succeeds(
@@ -1560,10 +1548,9 @@ fn preset_agent_workspace() {
 fn preset_agent_readonly() {
     let w = scratch("preset-ro");
     std::fs::write(w.join("f"), "content").unwrap();
-    let cage = Cage::new(&presets::agent_readonly::v1(&abs(std::fs::canonicalize(
-        &w,
-    )
-    .unwrap())))
+    let cage = Cage::new(&presets::agent_readonly(&abs(
+        std::fs::canonicalize(&w).unwrap()
+    )))
     .unwrap();
     assert!(succeeds(&cage, "/bin/cat", &[&w.join("f")]));
     assert!(!succeeds(&cage, "/usr/bin/touch", &[&w.join("x")]));
@@ -1573,10 +1560,7 @@ fn preset_agent_readonly() {
 #[test]
 fn preset_build_runs_what_it_builds() {
     let w = scratch("preset-build");
-    let cage = Cage::new(&presets::build::v1(
-        &abs(std::fs::canonicalize(&w).unwrap()),
-    ))
-    .unwrap();
+    let cage = Cage::new(&presets::build(&abs(std::fs::canonicalize(&w).unwrap()))).unwrap();
     let mut write = Command::new("/bin/sh");
     write
         .args([
@@ -1608,7 +1592,7 @@ fn preset_build_runs_what_it_builds() {
 
 #[test]
 fn preset_minimal_runs_echo() {
-    let cage = Cage::new(&presets::minimal::v1()).unwrap();
+    let cage = Cage::new(&presets::minimal()).unwrap();
     let out = run(
         &cage,
         command("/bin/echo", &[Path::new("hi")]),
@@ -1766,7 +1750,7 @@ fn violations_name_what_was_denied_and_why() {
     use procage::DeniedBy;
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-kinds");
-    let mut policy = developer_policy(Base::V2, &work);
+    let mut policy = developer_policy(Base::System, &work);
     policy.fs.push(rule(Access::Protect, work.join(".git")));
     policy.fs.push(rule(Access::Hide, work.join(".env")));
     let cage = reporting(&policy);
@@ -1851,7 +1835,7 @@ fn an_engine_connect_is_reported_with_its_class() {
     std::fs::create_dir_all(dir.join("sock")).unwrap();
     let socket = dir.join("sock/docker.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let mut policy = developer_policy(Base::V2, &work);
+    let mut policy = developer_policy(Base::System, &work);
     policy.net = procage::policy::Network::All;
     let cage = reporting(&policy);
     let record = violations_of(
@@ -1873,7 +1857,7 @@ fn an_engine_connect_is_reported_with_its_class() {
 #[test]
 fn reporting_is_off_by_default() {
     let (root, work) = violation_workspace("v-off");
-    let cage = Cage::new(&developer_policy(Base::V2, &work)).unwrap();
+    let cage = Cage::new(&developer_policy(Base::System, &work)).unwrap();
     assert!(!cage.plan().profile.contains("with message"));
     let mut child = cage
         .spawn_with(
@@ -1895,7 +1879,7 @@ fn reporting_is_off_by_default() {
 fn runs_keep_their_own_violations() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-apart");
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let a = root.join("outside/a");
     let b = root.join("outside/b");
     std::fs::write(&a, "a").unwrap();
@@ -1938,7 +1922,7 @@ fn a_newline_in_a_path_stays_with_its_run() {
     let (root, work) = violation_workspace("v-newline");
     let forged = root.join("outside/x\norg.procage.run.0.0000000000000000.0 hide");
     std::fs::write(&forged, "x").unwrap();
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let mut child = cage.spawn(&mut command("/bin/cat", &[&forged])).unwrap();
     child.wait().unwrap();
     let record = child.violations();
@@ -1953,7 +1937,7 @@ fn a_newline_in_a_path_stays_with_its_run() {
 fn violations_arrive_while_the_child_runs() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-live");
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", "cat ../outside; sleep 5"])
         .current_dir(&work)
@@ -1984,7 +1968,7 @@ fn violations_arrive_while_the_child_runs() {
 fn a_dead_helper_is_reported_and_restarted() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-restart");
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let mut cmd = command("/bin/sleep", &[Path::new("5")]);
     let mut child = cage.spawn(&mut cmd).unwrap();
     testing::stop_violation_monitor();
@@ -2085,7 +2069,7 @@ fn violation_owner() {
 fn fences_survive_a_multithreaded_parent() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-threads");
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let stop = Arc::new(AtomicBool::new(false));
     let churn: Vec<_> = (0..4)
         .map(|_| {
@@ -2110,7 +2094,7 @@ fn fences_survive_a_multithreaded_parent() {
 fn a_detached_runs_marker_is_not_reused() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-detach");
-    let cage = reporting(&developer_policy(Base::V2, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let child = cage
         .spawn_with(
             &mut command("/bin/sleep", &[Path::new("5")]),
@@ -2138,7 +2122,7 @@ fn a_detached_runs_marker_is_not_reused() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-// ---- Base V3: quiet records ----
+// ---- The base: quiet records ----
 
 /// Spawns the caged test binary for `action` under `policy` with reporting,
 /// waits, and returns its result line and record.
@@ -2173,13 +2157,13 @@ fn quiet_probe(v: &procage::Violation) -> bool {
     QUIET.iter().any(|q| target.contains(q))
 }
 
-/// Under V3 the probes every program makes are refused but never
+/// Under the base the probes every program makes are refused but never
 /// reported; `/bin/ls` leaves an empty record.
 #[test]
-fn v3_records_leave_out_the_probes_every_program_makes() {
+fn records_leave_out_the_probes_every_program_makes() {
     let _guard = violation_lock();
-    let (root, work) = violation_workspace("v3-quiet");
-    let cage = reporting(&developer_policy(Base::V3, &work));
+    let (root, work) = violation_workspace("quiet");
+    let cage = reporting(&developer_policy(Base::System, &work));
     let record = violations_of(&cage, &work, "/bin/ls >/dev/null");
     assert!(record.complete() && record.is_empty(), "{record:#?}");
     let record = violations_of(
@@ -2190,7 +2174,7 @@ fn v3_records_leave_out_the_probes_every_program_makes() {
     assert!(record.iter().all(|v| !quiet_probe(v)), "{record:#?}");
     // Still refused: a logd lookup fails, and nothing is reported.
     let mut policy = base();
-    policy.base = Base::V3;
+    policy.base = Base::System;
     let (line, record) = reported_child(policy, "lookup:com.apple.logd");
     assert_ne!(line, "kr=0", "the lookup must be refused");
     assert!(record.iter().all(|v| !quiet_probe(v)), "{record:#?}");
@@ -2202,10 +2186,10 @@ fn v3_records_leave_out_the_probes_every_program_makes() {
 /// `/dev/tty` is not refused by the sandbox (the test has no controlling
 /// terminal, so the kernel answers ENXIO instead of EPERM).
 #[test]
-fn v3_keeps_a_granted_terminal() {
+fn a_quiet_deny_keeps_a_granted_terminal() {
     let open_tty = |tty: Tty| {
         let mut policy = base();
-        policy.base = Base::V3;
+        policy.base = Base::System;
         policy.tty = tty;
         let cage = Cage::new(&child_policy(policy)).unwrap();
         let profile = cage.plan().profile.clone();
@@ -2237,8 +2221,8 @@ fn v3_keeps_a_granted_terminal() {
 #[test]
 fn repeated_denials_merge() {
     let _guard = violation_lock();
-    let (root, work) = violation_workspace("v3-merge");
-    let cage = reporting(&developer_policy(Base::V3, &work));
+    let (root, work) = violation_workspace("merge");
+    let cage = reporting(&developer_policy(Base::System, &work));
     let mut cmd = Command::new("/usr/bin/perl");
     cmd.args(["-e", "for (1..50) { open(my $f, '<', '../outside') }"])
         .current_dir(&work)
@@ -2267,7 +2251,7 @@ fn macos_release() -> (String, String) {
     (field("-productVersion"), field("-buildVersion"))
 }
 
-/// One base's reports for the developer-tool set: outside the hard-deny
+/// The base's reports for the developer-tool set: outside the hard-deny
 /// tier, inside it (classified by the rule that refused, never by the
 /// target), and every entry by operation and target.
 #[derive(Default)]
@@ -2300,10 +2284,10 @@ fn tool_set(work: &Path) -> Vec<&'static str> {
     scripts
 }
 
-/// Runs the set under `base` with reporting; every command must succeed,
+/// Runs the set under the base with reporting; every command must succeed,
 /// and no report may name one of `quiet`.
-fn tool_record(base: Base, work: &Path, scripts: &[&str], quiet: &[&str]) -> ToolRecord {
-    let cage = reporting(&developer_policy(base, work));
+fn tool_record(work: &Path, scripts: &[&str], quiet: &[&str]) -> ToolRecord {
+    let cage = reporting(&developer_policy(Base::System, work));
     let mut out = ToolRecord::default();
     for script in scripts {
         let mut cmd = Command::new("/bin/sh");
@@ -2315,14 +2299,11 @@ fn tool_record(base: Base, work: &Path, scripts: &[&str], quiet: &[&str]) -> Too
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut child = cage.spawn(&mut cmd).unwrap();
-        assert!(child.wait().unwrap().success(), "{base:?}: {script}");
+        assert!(child.wait().unwrap().success(), "{script}");
         let record = child.violations();
         for v in record.iter() {
             let target = v.target.as_deref().unwrap_or("-");
-            assert!(
-                !quiet.iter().any(|q| target.contains(q)),
-                "{base:?} {script}: {v:?}"
-            );
+            assert!(!quiet.iter().any(|q| target.contains(q)), "{script}: {v:?}");
             let n = v.repeats as usize;
             if matches!(v.denied_by, procage::DeniedBy::HardDeny(_)) {
                 out.inside += n;
@@ -2337,58 +2318,19 @@ fn tool_record(base: Base, work: &Path, scripts: &[&str], quiet: &[&str]) -> Too
     out
 }
 
-/// Prints the release, and the ten largest entries `base` still reports.
-fn print_top(base: Base, entries: std::collections::BTreeMap<String, usize>) {
+/// Prints the release, and the ten largest entries the base still reports.
+fn print_top(entries: std::collections::BTreeMap<String, usize>) {
     let (version, build) = macos_release();
-    println!("macOS {version} ({build}): what {base:?} still reports");
+    println!("macOS {version} ({build}): what the base still reports");
     let mut top: Vec<_> = entries.into_iter().collect();
     top.sort_by_key(|a| std::cmp::Reverse(a.1));
     for (key, n) in top.iter().take(10) {
-        println!("{base:?} reports {n:>6}  {key}");
+        println!("reports {n:>6}  {key}");
     }
 }
 
-/// The developer-tool set under V2 and `newer`, up to three times; returns
-/// each run's counts `(v2 outside, v2 inside, newer outside, newer inside)`
-/// and prints them, and the ten largest entries `newer` still reports.
-/// Xcode's shim retries a refused lookup for as long as it runs, so the
-/// counts swing with host load: the caller's bound must hold in one run.
-fn shrink_runs(
-    newer: Base,
-    quiet: &[&str],
-    bound: impl Fn(&(usize, usize, usize, usize)) -> bool,
-) -> Vec<(usize, usize, usize, usize)> {
-    let (root, work) = violation_workspace(&format!("{newer:?}-tools"));
-    let scripts = tool_set(&work);
-    let mut entries = std::collections::BTreeMap::new();
-    let mut runs = Vec::new();
-    for _ in 0..3 {
-        let v2 = tool_record(Base::V2, &work, &scripts, &[]);
-        let new = tool_record(newer, &work, &scripts, quiet);
-        let run = (v2.outside, v2.inside, new.outside, new.inside);
-        println!(
-            "reports: V2 {} outside the hard-deny tier, {} inside; {newer:?} {} outside, {} inside (developer tools: {})",
-            run.0,
-            run.1,
-            run.2,
-            run.3,
-            developer_tools()
-        );
-        for (k, n) in new.entries {
-            *entries.entry(k).or_insert(0) += n;
-        }
-        runs.push(run);
-        if bound(&run) {
-            break;
-        }
-    }
-    print_top(newer, entries);
-    let _ = std::fs::remove_dir_all(root);
-    runs
-}
-
-/// The probes base V4 adds to V3's quiet denies.
-const QUIET_V4: [&str; 5] = [
+/// More probes developer tools make, denied quietly.
+const QUIET_TOOLS: [&str; 5] = [
     "vfs.disk-space",
     "/Library/Developer/PrivateFrameworks/CoreDevice.framework",
     "/Library/Developer/PrivateFrameworks/CoreSimulator.framework",
@@ -2396,16 +2338,14 @@ const QUIET_V4: [&str; 5] = [
     "com.apple.system.logger",
 ];
 
-/// The developer-tool set still works under V3 and no V3 quiet probe is
-/// reported. V3 is frozen and its effect depends on the release: it was
-/// curated on macOS 26 (reports fall by at least 90 % against V2) and holds
-/// 75 % on 27.0; elsewhere (macOS 27.2 adds probes V3 does not know) the
-/// cut is printed and the bound is V4's.
+/// The developer-tool set works under the base, no quiet probe is
+/// reported, and simple commands leave an empty record. What it still
+/// reports is printed.
 #[test]
-fn v3_shrinks_developer_tool_records() {
+fn developer_tool_records_leave_out_the_quiet_probes() {
     let _guard = violation_lock();
-    let (root, work) = violation_workspace("v3-empty");
-    let cage = reporting(&developer_policy(Base::V3, &work));
+    let (root, work) = violation_workspace("tools-quiet");
+    let cage = reporting(&developer_policy(Base::System, &work));
     for script in [
         "ls -la >/dev/null",
         "echo a | sed s/a/b/ | grep b >/dev/null",
@@ -2414,46 +2354,25 @@ fn v3_shrinks_developer_tool_records() {
         let record = violations_of(&cage, &work, script);
         assert!(record.is_empty(), "{script}: {record:#?}");
     }
-    let _ = std::fs::remove_dir_all(root);
-    let (version, _) = macos_release();
-    let percent = match version.split('.').take(2).collect::<Vec<_>>()[..] {
-        ["26", _] => Some(90),
-        ["27", "0"] => Some(75),
-        _ => None,
-    };
-    let shrunk = |&(v2o, v2i, o, i): &(usize, usize, usize, usize)| {
-        percent.is_some_and(|p| (o + i) * 100 <= (v2o + v2i) * (100 - p))
-    };
-    let runs = shrink_runs(Base::V3, &QUIET, shrunk);
-    if let Some(p) = percent {
-        assert!(runs.iter().any(shrunk), "{runs:?} (bound {p} %)");
-    }
-}
-
-/// Base V4 on any measured release: every command succeeds, no V3 or V4
-/// quiet probe is reported, and the reports outside the hard-deny tier fall
-/// by at least 90 % against V2 in one of three runs. The reports of the
-/// hard-deny tier (Xcode's retried LaunchServices lookup) are printed, not
-/// bounded: they measure a retry loop, not the base.
-#[test]
-fn v4_shrinks_developer_tool_records() {
-    let _guard = violation_lock();
-    let quiet: Vec<&str> = QUIET.iter().chain(&QUIET_V4).copied().collect();
-    let shrunk = |&(v2o, _, o, _): &(usize, usize, usize, usize)| o * 10 <= v2o;
-    let runs = shrink_runs(Base::V4, &quiet, shrunk);
-    assert!(
-        runs.iter().any(shrunk),
-        "{runs:?} (bound 90 % outside the tier)"
+    let quiet: Vec<&str> = QUIET.iter().chain(&QUIET_TOOLS).copied().collect();
+    let scripts = tool_set(&work);
+    let record = tool_record(&work, &scripts, &quiet);
+    println!(
+        "reports: {} outside the hard-deny tier, {} inside (developer tools: {})",
+        record.outside,
+        record.inside,
+        developer_tools()
     );
+    print_top(record.entries);
+    let _ = std::fs::remove_dir_all(root);
 }
 
-/// Under V4 the free-space query is refused without a report, while V3
-/// reports it (from macOS 27; before, `df` makes no such query, KF-M31);
-/// `/bin/ls` leaves an empty record.
+/// The free-space query is refused without a report; `/bin/ls` leaves an
+/// empty record.
 #[test]
-fn v4_quiets_the_free_space_query() {
+fn the_base_quiets_the_free_space_query() {
     let _guard = violation_lock();
-    let (root, work) = violation_workspace("v4-df");
+    let (root, work) = violation_workspace("df");
     let disk_space = |base: Base| {
         let record = violations_of(
             &reporting(&developer_policy(base, &work)),
@@ -2464,35 +2383,27 @@ fn v4_quiets_the_free_space_query() {
             .iter()
             .any(|v| v.operation == "system-info" && v.target.as_deref() == Some("vfs.disk-space"))
     };
-    let queried = macos_release()
-        .0
-        .split('.')
-        .next()
-        .and_then(|m| m.parse::<u32>().ok())
-        .is_none_or(|m| m >= 27);
-    assert_eq!(
-        disk_space(Base::V3),
-        queried,
-        "V3 reports the free-space query from 27"
+    assert!(
+        !disk_space(Base::System),
+        "the free-space query is reported"
     );
-    assert!(!disk_space(Base::V4), "V4 must not report it");
-    let cage = reporting(&developer_policy(Base::V4, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let record = violations_of(&cage, &work, "/bin/ls >/dev/null");
     assert!(record.complete() && record.is_empty(), "{record:#?}");
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// V4 keeps reporting what matters: Xcode's LaunchServices lookup stays one
-/// service-handoff entry per process with its count.
+/// The base keeps reporting what matters: Xcode's LaunchServices lookup
+/// stays one service-handoff entry per process with its count.
 #[test]
-fn v4_keeps_the_launchservices_handoff_reported() {
+fn the_launchservices_handoff_stays_reported() {
     if !developer_tools() {
         return;
     }
     let _guard = violation_lock();
-    let (root, work) = violation_workspace("v4-lsd");
+    let (root, work) = violation_workspace("lsd");
     tool_set(&work);
-    let cage = reporting(&developer_policy(Base::V4, &work));
+    let cage = reporting(&developer_policy(Base::System, &work));
     let record = violations_of(&cage, &work, "clang -o hello hello.c");
     let handoff: Vec<_> = record
         .iter()
@@ -2515,7 +2426,7 @@ fn v4_keeps_the_launchservices_handoff_reported() {
     // The bound's tiers follow the rule, not the target: the shim's reads of
     // LaunchServices preferences are default denials, counted outside the
     // hard-deny tier although they name LaunchServices.
-    let tiers = tool_record(Base::V4, &work, &["clang -o hello hello.c"], &[]);
+    let tiers = tool_record(&work, &["clang -o hello hello.c"], &[]);
     assert!(tiers.inside >= handoff.len(), "{}", tiers.inside);
     for v in record.iter().filter(|v| {
         v.target
@@ -2530,14 +2441,14 @@ fn v4_keeps_the_launchservices_handoff_reported() {
 /// A quiet deny never takes away what the policy grants: with read of
 /// `/Library/Developer`, the child reads the CoreDevice bundle.
 #[test]
-fn v4_keeps_a_granted_framework_bundle() {
+fn a_quiet_deny_keeps_a_granted_framework_bundle() {
     let bundle = Path::new("/Library/Developer/PrivateFrameworks/CoreDevice.framework");
     let Ok(entry) = std::fs::read_dir(bundle).and_then(|mut d| d.next().transpose()) else {
         return;
     };
     let Some(entry) = entry else { return };
-    let (root, work) = violation_workspace("v4-grant");
-    let mut policy = developer_policy(Base::V4, &work);
+    let (root, work) = violation_workspace("bundle");
+    let mut policy = developer_policy(Base::System, &work);
     let cage = Cage::new(&policy).unwrap();
     let listed = |cage: &Cage| {
         let mut cmd = Command::new("/bin/ls");
@@ -2549,7 +2460,10 @@ fn v4_keeps_a_granted_framework_bundle() {
         out.status.success()
             && String::from_utf8_lossy(&out.stdout).contains(entry.file_name().to_str().unwrap())
     };
-    assert!(!listed(&cage), "V4 refuses the bundle without a grant");
+    assert!(
+        !listed(&cage),
+        "the base refuses the bundle without a grant"
+    );
     policy
         .fs
         .push(rule(Access::Read, Path::new("/Library/Developer")));
@@ -2561,7 +2475,7 @@ fn v4_keeps_a_granted_framework_bundle() {
 
 fn program_only(exec: Exec) -> Cage {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.exec = exec;
     p.process.fork = true;
     Cage::new(&p).unwrap()
@@ -2592,7 +2506,7 @@ fn program_only_settings_need_a_base() {
     let mut p = Policy::default();
     p.process.exec = Exec::Never;
     let err = Cage::new(&p).map(|_| ()).unwrap_err();
-    assert!(err.to_string().contains("use Base::V1 or later"), "{err}");
+    assert!(err.to_string().contains("use Base::System"), "{err}");
 }
 
 /// A script would make its interpreter executable: refused before forking,
@@ -2657,23 +2571,26 @@ fn the_program_allowance_is_per_spawn() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "zsh-refused\n");
 }
 
-/// Base V4 lets TLS clients reach certificate trust evaluation; V3 does
-/// not. The lookup of `com.apple.TrustEvaluationAgent` is refused by the
-/// sandbox under V3 (`BOOTSTRAP_NOT_PRIVILEGED`) and allowed under V4
-/// (where no per-user agent runs, launchd answers "unknown service"
-/// instead). Where the network reaches `example.com`, `/usr/bin/curl` over
-/// HTTPS through the run's proxy fails certificate verification under V3
-/// and succeeds under V4.
+/// The base lets TLS clients reach certificate trust evaluation: the
+/// lookup of `com.apple.TrustEvaluationAgent` is refused by the sandbox
+/// without it (`BOOTSTRAP_NOT_PRIVILEGED`) and allowed with it (where no
+/// per-user agent runs, launchd answers "unknown service" instead). Where
+/// the network reaches `example.com`, `/usr/bin/curl` over HTTPS through
+/// the run's proxy verifies the certificate.
 #[test]
-fn v4_lets_tls_clients_evaluate_trust() {
+fn the_base_lets_tls_clients_evaluate_trust() {
     const NOT_PRIVILEGED: &str = "kr=1100";
     let lookup = |base: Base| {
         let mut policy = self::base();
         policy.base = base;
         in_child("lookup:com.apple.TrustEvaluationAgent", policy)
     };
-    assert_eq!(lookup(Base::V3), NOT_PRIVILEGED, "V3 refuses the lookup");
-    assert_ne!(lookup(Base::V4), NOT_PRIVILEGED, "V4 allows the lookup");
+    assert_eq!(
+        lookup(Base::None),
+        NOT_PRIVILEGED,
+        "refused without the base"
+    );
+    assert_ne!(lookup(Base::System), NOT_PRIVILEGED, "the base allows it");
 
     let reachable = Command::new("/usr/bin/curl")
         .args(["-sS", "-o", "/dev/null", "-m", "10", "https://example.com"])
@@ -2685,9 +2602,9 @@ fn v4_lets_tls_clients_evaluate_trust() {
         println!("example.com is not reachable over HTTPS here; the end-to-end check is skipped");
         return;
     }
-    let (root, work) = violation_workspace("v4-tls");
-    let https = |base: Base| {
-        let mut policy = developer_policy(base, &work);
+    let (root, work) = violation_workspace("tls");
+    let https = || {
+        let mut policy = developer_policy(Base::System, &work);
         policy.net = procage::policy::Network::Proxy(
             procage::policy::Allowlist::new(["example.com"]).unwrap(),
         );
@@ -2701,9 +2618,7 @@ fn v4_lets_tls_clients_evaluate_trust() {
             String::from_utf8_lossy(&out.stdout).into_owned(),
         )
     };
-    let (v3, _) = https(Base::V3);
-    assert_eq!(v3, Some(60), "V3: curl cannot verify the certificate");
-    let (v4, code) = https(Base::V4);
-    assert_eq!((v4, code.as_str()), (Some(0), "200"), "V4: HTTPS works");
+    let (status, code) = https();
+    assert_eq!((status, code.as_str()), (Some(0), "200"), "HTTPS works");
     let _ = std::fs::remove_dir_all(root);
 }

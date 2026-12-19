@@ -73,13 +73,26 @@ fn rule_json(rule: &FsRule) -> Value {
     serde_json::to_value(rule).unwrap_or(Value::Null)
 }
 
-pub fn by_json(by: &Decider) -> Value {
+/// The base's revision on `target` (`sha256:…`), as receipts record it.
+fn revision(base: procage::policy::Base, target: Target) -> Option<String> {
+    let system = match target {
+        Target::MacOs => procage::policy::base::BaseSystem::MacOs,
+        _ => procage::policy::base::BaseSystem::Linux,
+    };
+    procage::base_revision(base, system)
+}
+
+pub fn by_json(by: &Decider, target: Target) -> Value {
     match by {
         Decider::Rule(rule) => json!({"kind": "rule", "rule": rule_json(rule)}),
         Decider::Grant(name) => json!({"kind": "grant", "name": name.as_str()}),
         Decider::HardDeny(class) => json!({"kind": "hard-deny", "class": class.to_string()}),
         Decider::Base(base) => {
-            json!({"kind": "base", "base": serde_json::to_value(base).unwrap_or(Value::Null)})
+            json!({
+                "kind": "base",
+                "base": serde_json::to_value(base).unwrap_or(Value::Null),
+                "revision": revision(*base, target),
+            })
         }
         Decider::Layer => json!({"kind": "layer"}),
         Decider::Setting(name) => json!({"kind": "setting", "name": name}),
@@ -89,14 +102,15 @@ pub fn by_json(by: &Decider) -> Value {
     }
 }
 
-fn by_text(by: &Decider) -> String {
+fn by_text(by: &Decider, target: Target) -> String {
     match by {
         Decider::Rule(rule) => format!("the policy's rule {}", compact(&rule_json(rule))),
         Decider::Grant(name) => format!("the grant {}", name.as_str()),
         Decider::HardDeny(class) => format!("the {class} hard-deny class"),
         Decider::Base(base) => format!(
-            "the base profile {}",
-            compact(&serde_json::to_value(base).unwrap_or(Value::Null))
+            "the base {} (revision {})",
+            compact(&serde_json::to_value(base).unwrap_or(Value::Null)),
+            revision(*base, target).unwrap_or_default()
         ),
         Decider::Layer => "a rule of the policy's raw layer".into(),
         Decider::Setting(name) => format!("the policy's {name} setting"),
@@ -291,7 +305,7 @@ pub fn main(args: &mut Args) -> i32 {
             "path": path_json(&asked),
             "target": target::target_name(target),
             "decision": decision_name(answer.decision),
-            "by": by_json(&answer.by),
+            "by": by_json(&answer.by, target),
             "caveat": answer.caveat,
             "remedy": answer.remedy.as_ref().map(|r| json!({
                 "changes": r.changes.iter().map(change_json).collect::<Vec<_>>(),
@@ -314,7 +328,7 @@ pub fn main(args: &mut Args) -> i32 {
         op,
         path_text(&asked),
         target::target_name(target),
-        by_text(&answer.by)
+        by_text(&answer.by, target)
     ));
     if let Some(caveat) = answer.caveat {
         s.push_str(&format!("  caveat: {}\n", escape(caveat)));

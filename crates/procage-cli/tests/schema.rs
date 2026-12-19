@@ -76,22 +76,10 @@ fn every_preset() -> Vec<(String, Policy)> {
     let w = AbsPath::new("/w").unwrap();
     use presets::*;
     vec![
-        ("minimal@1".into(), minimal::v1()),
-        ("minimal@2".into(), minimal::v2()),
-        ("minimal@3".into(), minimal::v3()),
-        ("minimal@4".into(), minimal::v4()),
-        ("agent_readonly@1".into(), agent_readonly::v1(&w)),
-        ("agent_readonly@2".into(), agent_readonly::v2(&w)),
-        ("agent_readonly@3".into(), agent_readonly::v3(&w)),
-        ("agent_readonly@4".into(), agent_readonly::v4(&w)),
-        ("agent_workspace@1".into(), agent_workspace::v1(&w)),
-        ("agent_workspace@2".into(), agent_workspace::v2(&w)),
-        ("agent_workspace@3".into(), agent_workspace::v3(&w)),
-        ("agent_workspace@4".into(), agent_workspace::v4(&w)),
-        ("build@1".into(), build::v1(&w)),
-        ("build@2".into(), build::v2(&w)),
-        ("build@3".into(), build::v3(&w)),
-        ("build@4".into(), build::v4(&w)),
+        ("minimal".into(), minimal()),
+        ("agent_readonly".into(), agent_readonly(&w)),
+        ("agent_workspace".into(), agent_workspace(&w)),
+        ("build".into(), build(&w)),
     ]
 }
 

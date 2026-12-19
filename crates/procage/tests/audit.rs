@@ -28,7 +28,7 @@ fn workspace(name: &str) -> Scratch {
 /// Writes `ws`; the trust-handoff class is waived so the run can leave
 /// what the audit must find.
 fn policy(ws: &Path) -> Policy {
-    let mut p = presets::minimal::v3();
+    let mut p = presets::minimal();
     p.process.fork = true;
     p.fs.push(FsRule::new(
         Access::Write,
@@ -381,7 +381,7 @@ fn a_link_planted_between_spawns_refuses_the_next() {
     let outside = workspace("planted-outside");
     std::fs::create_dir_all(ws.join("secret")).unwrap();
     std::fs::write(ws.join("secret/key"), "k").unwrap();
-    let mut p = presets::minimal::v3();
+    let mut p = presets::minimal();
     p.fs.push(FsRule::new(
         Access::Protect,
         FsTarget::Subpath(AbsPath::new(ws.join("secret").to_str().unwrap()).unwrap()),

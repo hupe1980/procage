@@ -21,12 +21,12 @@ A `Policy` (`procage::policy`) says what a child may do, once for every OS. Ever
 | `env` | `EnvPolicy` | empty allowlist | The child's environment |
 | `limits` | `Rlimits` | core dumps off | Resource limits |
 | `tty` | `Tty` | `None` | The controlling terminal |
-| `base` | `Base` | `None` | A curated base profile |
+| `base` | `Base` | `None` | `System`: what programs and developer tools need to start |
 | `grants` | `Vec<Grant>` | empty | Paths bound per spawn |
 | `waive` | `BTreeSet<HardDenyClass>` | empty | [Hard-deny classes](@/docs/hard-deny.md) removed by name |
 | `preset` | `Option<PresetTag>` | `None` | The preset it was built from (informational) |
 | `workdir` | `Option<AbsPath>` | `None` | Where a command that names no directory starts; presets set it to the workspace |
-| `accept` | `BTreeSet<Construct>` | empty | Approximations the policy accepts by name (see [Lowering](#lowering)); presets v4 accept `grant-tmpdir` |
+| `accept` | `BTreeSet<Construct>` | empty | Approximations the policy accepts by name (see [Lowering](#lowering)); presets accept `grant-tmpdir` |
 | `seatbelt`, `linux` | backend layers | `None` | Raw rules for one backend |
 
 A `workdir` must be readable under the policy's own rules (a read, write or exec rule covers it, and no hide rule does): otherwise the policy is invalid (`PolicyError::Workdir`) and no cage is made. A command whose `current_dir` is set starts there instead. A missing `workdir` directory fails the spawn (`SpawnError::Workdir`) before anything runs.
@@ -112,22 +112,22 @@ Accept a gap with `LowerOptions::allow(Construct::ExecProgram)` (Python `allow=[
 - `Rlimits` sets `nproc`, `cpu_seconds`, `fsize_bytes`, `nofile` and `core_bytes` (0 by default: no core dumps).
 - `Tty::None` (default), `Tty::Inherit` or `Tty::NewPty` (a new pseudo-terminal). See [The terminal](@/docs/lifetime-and-hygiene.md#the-terminal).
 
-## Base profiles
+## The base
 
-Under a pure deny-everything policy most programs cannot start. A **base profile** is a frozen, opt-in set of rules that lets them start and grants nothing in your home, `/Volumes` or the temporary directories. Use `Base::V4`.
+Under a pure deny-everything policy most programs cannot start. `Base::System` (`"base": "system"`) lets them start and grants nothing in your home, `/Volumes` or the temporary directories.
 
-| Base | Adds | Linux |
+| | macOS | Linux |
 |---|---|---|
-| `V1` | System code and libraries, `/etc`, locale and time-zone data, standard devices, the sysctls the Rust runtime and `uname` read, a few system services (user names, notifications, certificate trust) | the same |
-| `V2` | V1 plus developer tools on macOS: Xcode, the Command Line Tools, `xcode-select`'s link, Homebrew's code directories (not its `etc` or `var`), OpenSSL configuration | as V1 |
-| `V3` | V2, with the probes every program makes (`logd`, `diagnosticd`, `dirhelper`, group lookups, the DTrace helper, `/dev/tty`) denied **quietly**: kept out of [violation records](@/docs/violations.md) | as V1 |
-| `V4` | V3, also quietly denying the free-space query (`system-info` type `vfs.disk-space`), Apple's private `CoreDevice` and `CoreSimulator` frameworks and the analytics services; and allowing `com.apple.TrustEvaluationAgent`, which `/usr/bin/curl` needs for HTTPS (the agent reads the trust settings; the child reads no keychain) | as V1 |
+| Allows | System code and libraries, `/etc`, locale and time-zone data, standard devices, sysctls, a few system services (user names, notifications, certificate trust, including `com.apple.TrustEvaluationAgent` for `curl` over HTTPS); developer tools: Xcode, the Command Line Tools, `xcode-select`'s link, Homebrew's code directories (not its `etc` or `var`), OpenSSL configuration | System code and libraries, `/etc`, standard devices |
+| Denies quietly | Probes every program makes: logging and analytics services, `dirhelper`, group lookups, the DTrace helper, `/dev/tty`, the free-space query, Apple's private `CoreDevice` and `CoreSimulator` frameworks. Kept out of [violation records](@/docs/violations.md) | — |
 
-Each version is frozen; a change is a new version. Quiet denies never cover a [hard-deny](@/docs/hard-deny.md) target, and a policy that grants a quiet target still gets it. Under `V1`, Xcode shims such as `/usr/bin/git` do not run. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig`: grant it if it exists.
+Quiet denies are not a security contract: any release may change them. Allows are: a new allow is a Security entry in the [changelog](https://github.com/hupe1980/procage/blob/main/CHANGELOG.md). Each [receipt](@/docs/receipts.md) records the base's revision (`base_revision`, a digest of its rules), and the policy digest covers the base's rules. To see everything the base allows, diff a policy against itself without a base (`procage diff`, `explain::diff`).
+
+Quiet denies never cover a [hard-deny](@/docs/hard-deny.md) target, and a policy that grants a quiet target still gets it. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig`: grant it if it exists.
 
 ## Grants
 
-A `Grant { name, access }` declares a slot for a path chosen per spawn with `SpawnArgs::grant` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)): a sandbox extension on macOS, a Landlock rule on Linux. The name `tmpdir` (`TMPDIR_GRANT`) is reserved for a private per-run `TMPDIR`, created empty and removed when the run ends. On Linux it is the one place the `trust-handoff` names are not denied (Landlock cannot deny inside a writable tree): the approximation `grant-tmpdir`, which presets v4 accept.
+A `Grant { name, access }` declares a slot for a path chosen per spawn with `SpawnArgs::grant` (see [Getting started](@/docs/getting-started.md#bind-a-path-per-spawn)): a sandbox extension on macOS, a Landlock rule on Linux. The name `tmpdir` (`TMPDIR_GRANT`) is reserved for a private per-run `TMPDIR`, created empty and removed when the run ends. On Linux it is the one place the `trust-handoff` names are not denied (Landlock cannot deny inside a writable tree): the approximation `grant-tmpdir`, which presets accept.
 
 ## Backend layers
 
@@ -162,7 +162,7 @@ assert!(lower(&policy, t2, &options).is_err());
 
 `LowerOptions::allow(construct)` accepts one approximation. `LowerOptions::accept_spawn_snapshot()` accepts every approximation that depends on the file system as procage reads it at spawn: masks of the data-driven hard-deny paths and of the service and engine sockets on tier T1, masked Unix sockets on T1 below ABI 9, piecewise hiding on T2, and `grant-tmpdir`.
 
-A policy can carry its own acceptances in `accept`, by construct name; the digest covers them. Presets v4 accept `grant-tmpdir` and nothing else. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
+A policy can carry its own acceptances in `accept`, by construct name; the digest covers them. Presets accept `grant-tmpdir` and nothing else. Reading the whole file system except secrets on Linux needs it together with `Construct::ProcOtherProcesses` (`proc-other-processes`), because a rule on `/` reaches other processes' `/proc` entries (see [Linux](@/docs/linux.md#reading-everything-except-secrets)).
 
 The full lowering table, one row per construct with the macOS, Linux T1 and Linux T2 outcome, is in the rustdoc of `procage_policy::lower`.
 

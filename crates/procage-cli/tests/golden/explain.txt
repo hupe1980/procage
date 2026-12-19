@@ -2,12 +2,12 @@ procage explain: why the caged command may or may not read, write or
 execute a path, by which rule, and the narrowest policy edit that would
 allow a denied one
 
-Usage: procage explain (-p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage explain (-p POLICY | --preset NAME [--workspace DIR])
                        [OPTIONS] read|write|exec PATH
 
 Options:
   -p, --policy FILE      A policy file; - for stdin
-  --preset NAME@V        A frozen preset (with --workspace DIR)
+  --preset NAME          A preset (with --workspace DIR)
   --target T             Answer for T with PATH as written (made canonical
                          for T); without it, this host resolves PATH as a
                          spawn would

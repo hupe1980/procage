@@ -31,7 +31,7 @@ sandbox: sh (pid 816) was denied file-write-create /Users/me/project/.git/hooks/
 
 ## Quiet records
 
-- **Base V4** denies the benign probes programs and developer tools make (logging, `dirhelper`, group lookups, `/dev/tty`, the free-space query, analytics) without reporting them: on macOS 27.2 about 95 % fewer reports than V2 for developer commands. Reads of your preferences and caches by Apple's Xcode shim stay reported, since they name your files.
+- **The base** denies the benign probes programs and developer tools make (logging, `dirhelper`, group lookups, `/dev/tty`, the free-space query, analytics) without reporting them. Any release may extend these quiet denies; reads of your preferences and caches by Apple's Xcode shim stay reported, since they name your files.
 - **Identical denials merge** into one entry per process, operation, target and rule, with `repeats` counting them (`xcodebuild` retries one refused lookup thousands of times).
 
 ## What each violation says

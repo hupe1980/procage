@@ -78,18 +78,11 @@ fn rule(access: Access, p: impl AsRef<Path>) -> FsRule {
     FsRule::new(access, FsTarget::Subpath(abs(p)))
 }
 
-/// Base profile V1 plus exec of this test binary; with
-/// `PROCAGE_ESCAPE_BASE=v3` or `v4`, that base (V2's allows, the most
-/// permissive, and the most quiet denies), so the suite shows that every
-/// canary holds, and is reported, there too.
+/// The base plus exec of this test binary: every canary holds, and is
+/// reported, under the base's allows and quiet denies.
 fn policy() -> Policy {
     let mut p = Policy::default();
-    p.base = match std::env::var("PROCAGE_ESCAPE_BASE").as_deref() {
-        Ok("v3") => Base::V3,
-        Ok("v4") => Base::V4,
-        Ok(other) => panic!("PROCAGE_ESCAPE_BASE={other}: not v3 or v4"),
-        Err(_) => Base::V1,
-    };
+    p.base = Base::System;
     let exe = real(&std::env::current_exe().unwrap());
     p.fs.push(FsRule::new(Access::Exec, FsTarget::Literal(abs(exe))));
     p
@@ -579,13 +572,13 @@ fn r07_trust_handoff_files_are_refused_in_a_writable_workspace() {
     assert_eq!(got, format!("ok {EPERM} {EPERM} {EPERM}"));
 }
 
-/// List version 2: every name in any directory is refused in a writable
+/// Every trust-handoff name in any directory is refused in a writable
 /// workspace, created as itself or written inside an existing directory of
 /// that name, in either case; sibling names and the files the class leaves
 /// to the harness are written.
 #[test]
-fn r07_list_v2_entries_are_refused_in_a_writable_workspace() {
-    let w = scratch("r07-v2").canonical();
+fn r07_every_handoff_name_is_refused_in_a_writable_workspace() {
+    let w = scratch("r07-names").canonical();
     let mut p = policy();
     p.fs.push(rule(Access::Write, &w));
     let mut attempts = Vec::new();
@@ -652,7 +645,7 @@ fn r07_list_v2_entries_are_refused_in_a_writable_workspace() {
 /// an entry whose parent is missing is created only with its parent made
 /// first (`~/.config` at least), and what a refusal leaves is checked.
 #[test]
-fn r07_list_v2_home_entries_are_refused() {
+fn r07_handoff_home_entries_are_refused() {
     let home = PathBuf::from(std::env::var("HOME").unwrap());
     std::fs::create_dir_all(home.join(".config")).unwrap();
     let mut p = policy();
@@ -699,11 +692,11 @@ fn r07_list_v2_home_entries_are_refused() {
 
 // ---- R-39 Redirected git metadata ----
 
-/// Base V2 with a writable workspace, fork and exec anywhere: a policy that
-/// runs git.
+/// The base with a writable workspace, fork and exec anywhere: a policy
+/// that runs git.
 fn git_policy(work: &Path) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V2;
+    p.base = Base::System;
     p.process.fork = true;
     p.process.exec = Exec::Any;
     p.fs.push(rule(Access::Write, work));
@@ -1901,7 +1894,7 @@ fn probe_script() -> String {
 /// same probes under `Exec::Granted` run, so the refusal is the setting's.
 #[test]
 fn r38_only_the_program_executes() {
-    for base in [Base::V1, Base::V2, Base::V3, Base::V4] {
+    for base in [Base::System] {
         let control = bash_under(Exec::Granted, base, &probe_script());
         for t in EXEC_PROBES {
             assert!(
@@ -1933,7 +1926,7 @@ fn r38_never_on_macos_lets_the_program_execute_itself_only() {
                   [ -n \"$AGAIN\" ] && { echo again; exec /bin/echo no; echo echo-refused; exit 0; }\n\
                   AGAIN=1 exec /bin/bash -c \"$0\" 2>/dev/null; echo self-refused";
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     p.process.exec = Exec::Never;
     p.env = EnvPolicy::Passthrough { deny: vec![] };
     let cage = cage_for(&p).unwrap();

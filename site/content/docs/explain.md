@@ -38,7 +38,7 @@ if let Some(remedy) = answer.remedy {
 ## What an answer holds
 
 - `decision`: `Allowed`, `Denied` or `NotModelled`.
-- `by`: the deciding rule: a file rule of the policy (an allow, a protect or a hide rule), a grant, a hard-deny class, the base profile, the raw layer, a setting, or the default deny. On Linux, `Unhandled` means Landlock does not handle the right (`Exec::Any`).
+- `by`: the deciding rule: a file rule of the policy (an allow, a protect or a hide rule), a grant, a hard-deny class, the base (with its revision), the raw layer, a setting, or the default deny. On Linux, `Unhandled` means Landlock does not handle the right (`Exec::Any`).
 - `caveat`: set when the answer holds only for what existed at spawn: on tier T1 the class covers are mounted over the paths found then; on tier T2 the tree around a hidden path is granted entry by entry as listed then.
 - `remedy`: for a denial, the narrowest change that allows it: a literal rule for the path, a waiver when a hard-deny class decides, or removing the deciding protect or hide rule (up to three, in order). It is confirmed by lowering the changed policy, names any approximation it needs, and carries its `diff`: everything else it allows.
 
@@ -48,12 +48,12 @@ An answer names the policy's rules. Show it to the user deciding about the polic
 
 ## Diff
 
-`explain::diff(&old, &new, &targets, &options)` lists, per target, every rule one plan has and the other lacks, with its operations, its paths, where it comes from, and whether it loosens (an added allow, a removed deny) or tightens. Every other difference (the base, the preset version, waivers, network, hygiene and the like) is listed as a changed setting. Any question whose answer differs between the two policies is covered by an entry with the right direction.
+`explain::diff(&old, &new, &targets, &options)` lists, per target, every rule one plan has and the other lacks, with its operations, its paths, where it comes from, and whether it loosens (an added allow, a removed deny) or tightens. Every other difference (the base, the preset, waivers, network, hygiene and the like) is listed as a changed setting. Any question whose answer differs between the two policies is covered by an entry with the right direction.
 
 ```rust
 use procage::policy::explain::{Direction, diff};
 
-let d = diff(&presets::build::v3(&root), &presets::build::v4(&root), &[Target::MacOs], &LowerOptions::default())?;
+let d = diff(&presets::agent_workspace(&root), &presets::build(&root), &[Target::MacOs], &LowerOptions::default())?;
 for e in d.entries.iter().filter(|e| e.direction == Direction::Loosens) {
     println!("{:?} now allows {:?} on {:?}", e.by, e.ops, e.paths);
 }

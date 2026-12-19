@@ -199,11 +199,11 @@ pub fn reference_policy(construct: Construct) -> Policy {
         // settings (`program_only_settings_need_a_base_on_macos`).
         Construct::ExecNever => {
             p.process.exec = Exec::Never;
-            p.base = Base::V1;
+            p.base = Base::System;
         }
         Construct::ExecProgram => {
             p.process.exec = Exec::Program;
-            p.base = Base::V1;
+            p.base = Base::System;
         }
         Construct::ForkDenied => p.process.fork = false,
         Construct::LifetimeRun => p.process.fork = true,
@@ -235,10 +235,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
             p.limits.nofile = Some(1024);
             p.tty = Tty::None;
         }
-        Construct::BaseV1 => p.base = Base::V1,
-        Construct::BaseV2 => p.base = Base::V2,
-        Construct::BaseV3 => p.base = Base::V3,
-        Construct::BaseV4 => p.base = Base::V4,
+        Construct::BaseSystem => p.base = Base::System,
         Construct::ProcOtherProcesses => p.fs.push(subpath(Access::Read, "/proc")),
         _ => p = hard_deny_base(),
     }
@@ -306,16 +303,13 @@ pub fn reference_policies() -> Vec<(String, Policy)> {
     out.push(("build".into(), build()));
     out.push(("read-only".into(), read_only()));
     let w = path("/work");
-    out.push(("preset-minimal".into(), presets::minimal::v1()));
-    out.push((
-        "preset-agent-readonly".into(),
-        presets::agent_readonly::v1(&w),
-    ));
+    out.push(("preset-minimal".into(), presets::minimal()));
+    out.push(("preset-agent-readonly".into(), presets::agent_readonly(&w)));
     out.push((
         "preset-agent-workspace".into(),
-        presets::agent_workspace::v1(&w),
+        presets::agent_workspace(&w),
     ));
-    out.push(("preset-build".into(), presets::build::v1(&w)));
+    out.push(("preset-build".into(), presets::build(&w)));
     out
 }
 

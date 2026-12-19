@@ -29,11 +29,11 @@ fn rule(access: Access, p: impl AsRef<Path>) -> FsRule {
     FsRule::new(access, FsTarget::Subpath(abs(p)))
 }
 
-/// Base V3 with forking (the shell runs programs) and a private `TMPDIR`
+/// The base with forking (the shell runs programs) and a private `TMPDIR`
 /// (editors keep their swap files there).
 fn interactive() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     p.tty = Tty::NewPty;
     p.process.fork = true;
     p.grants.push(Grant {
@@ -275,14 +275,14 @@ fn zombie(pid: i32) -> bool {
 
 /// The terminal works without the base's help: it starts at 80 by 24, and
 /// `set_size` changes what the child reads. On Linux there is no base; on
-/// macOS a program cannot start without one, so base V1, which has no
-/// terminal rule, stands in.
+/// macOS a program cannot start without one, so the base, whose terminal
+/// rules need `Tty::Inherit`, stands in.
 #[test]
 fn without_a_base_the_terminal_works_and_resizes() {
     let mut p = Policy::default();
     #[cfg(target_os = "macos")]
     {
-        p.base = Base::V1;
+        p.base = Base::System;
     }
     p.tty = Tty::NewPty;
     #[cfg(target_os = "macos")]

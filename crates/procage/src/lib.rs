@@ -22,7 +22,7 @@
 //! use procage::{Cage, policy::{AbsPath, presets}};
 //!
 //! let workspace = AbsPath::try_from(std::env::current_dir()?)?;
-//! let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
+//! let cage = Cage::new(&presets::agent_readonly(&workspace))?;
 //! let out = cage.output(&mut std::process::Command::new("ls"))?;
 //! print!("{}", String::from_utf8_lossy(&out.stdout));
 //! # Ok(())
@@ -60,7 +60,7 @@
 //! use procage::policy::{Base, Policy};
 //!
 //! let mut policy = Policy::default();
-//! policy.base = Base::V4;
+//! policy.base = Base::System;
 //! let cage = Cage::new(&policy).unwrap_or_else(|e| panic!("{e:#}"));
 //! let mut command = Command::new("/usr/bin/env");
 //! command.current_dir("/tmp"); // a directory the policy lets it read
@@ -175,8 +175,8 @@
 //! # Receipts: evidence of how a run was caged
 //!
 //! When a run has exited, its output (or [`Child::receipt`]) gives a
-//! [`Receipt`]: the policy's digest ([`policy_digest`]), the preset and base,
-//! the backend and tier, the OS release and build or the kernel release,
+//! [`Receipt`]: the policy's digest ([`policy_digest`]), the preset, the base
+//! and its revision ([`base_revision`]), the backend and tier, the OS release and build or the kernel release,
 //! everything the cage accepted short of the policy (approximations, `fit`
 //! relaxations, waivers, and one field that says whether there was any),
 //! the violation record's coverage and count, and how the run ended. Store
@@ -186,7 +186,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use procage::{Cage, policy::presets};
 //!
-//! let cage = Cage::new(&presets::minimal::v4())?;
+//! let cage = Cage::new(&presets::minimal())?;
 //! let out = cage.output(&mut std::process::Command::new("/bin/ls"))?;
 //! println!("{}", out.receipt.to_json());
 //! # Ok(())
@@ -293,10 +293,7 @@ pub fn end_session(pid: u32) {
 /// a policy path passes through, and of `/etc`, `/tmp` and `/var`: the
 /// kernel needs it to look up a path in the spelling the caller uses.
 ///
-/// **Limits:** the base profiles are curated for macOS 26.6.2 (V4's quiet
-/// denies for 27.2.1); [`Base::V1`](procage_policy::Base::V1) does not run
-/// Xcode's tool shims (`/usr/bin/git`, `/usr/bin/python3`): use
-/// [`Base::V4`](procage_policy::Base::V4). With `Tty::Inherit` the child runs
+/// **Limits:** with `Tty::Inherit` the child runs
 /// in its own process group, so its reads from the shared terminal stop with
 /// `SIGTTIN`, like a background job.
 #[cfg(target_os = "macos")]
@@ -417,7 +414,8 @@ mod unix;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use receipt::{
     Receipt, ReceiptApproximation, ReceiptAudit, ReceiptBackend, ReceiptCoverage, ReceiptError,
-    ReceiptExit, ReceiptLift, ReceiptPath, ReceiptRelaxation, ReceiptViolations, policy_digest,
+    ReceiptExit, ReceiptLift, ReceiptPath, ReceiptRelaxation, ReceiptViolations, base_revision,
+    policy_digest,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod violation;

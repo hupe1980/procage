@@ -52,7 +52,7 @@ fn policy() -> Policy {
     }
     #[cfg(target_os = "linux")]
     {
-        p.base = procage::policy::Base::V1;
+        p.base = procage::policy::Base::System;
         p.fs.push(FsRule::new(
             Access::Exec,
             FsTarget::Subpath(abs(exe().parent().unwrap())),

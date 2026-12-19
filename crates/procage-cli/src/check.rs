@@ -98,7 +98,7 @@ fn reason(gap: &CapabilityGap) -> String {
         text = stripped.to_string();
     }
     let text = text
-        .replace("use Base::V1 or later", "set \"base\" to v1 or later")
+        .replace("use Base::System", "set \"base\" to \"system\"")
         .replace(
             "(Cage::fit with Relax::waive; lifts the protection everywhere)",
             "(lifts the protection everywhere)",

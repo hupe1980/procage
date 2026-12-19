@@ -157,40 +157,23 @@ struct Policy {
 #[pymethods]
 impl Policy {
     /// A preset by name (`minimal`, `agent_readonly`, `agent_workspace`,
-    /// `build`) and version (1 to 4); every preset but `minimal` needs an
-    /// absolute `workspace`.
+    /// `build`); every preset but `minimal` needs an absolute `workspace`.
     #[staticmethod]
-    #[pyo3(signature = (name, version, workspace=None))]
-    fn preset(name: &str, version: u8, workspace: Option<PathBuf>) -> PyResult<Policy> {
-        use pp::presets::{agent_readonly, agent_workspace, build, minimal};
+    #[pyo3(signature = (name, workspace=None))]
+    fn preset(name: &str, workspace: Option<PathBuf>) -> PyResult<Policy> {
+        use pp::presets;
         let root = || -> PyResult<AbsPath> {
             let path = workspace
                 .as_deref()
                 .ok_or_else(|| PolicyError::new_err(format!("preset {name} needs a workspace")))?;
             abs(path, "workspace")
         };
-        let inner = match (name, version) {
-            ("minimal", 1) => minimal::v1(),
-            ("minimal", 2) => minimal::v2(),
-            ("minimal", 3) => minimal::v3(),
-            ("minimal", 4) => minimal::v4(),
-            ("agent_readonly", 1) => agent_readonly::v1(&root()?),
-            ("agent_readonly", 2) => agent_readonly::v2(&root()?),
-            ("agent_readonly", 3) => agent_readonly::v3(&root()?),
-            ("agent_readonly", 4) => agent_readonly::v4(&root()?),
-            ("agent_workspace", 1) => agent_workspace::v1(&root()?),
-            ("agent_workspace", 2) => agent_workspace::v2(&root()?),
-            ("agent_workspace", 3) => agent_workspace::v3(&root()?),
-            ("agent_workspace", 4) => agent_workspace::v4(&root()?),
-            ("build", 1) => build::v1(&root()?),
-            ("build", 2) => build::v2(&root()?),
-            ("build", 3) => build::v3(&root()?),
-            ("build", 4) => build::v4(&root()?),
-            _ => {
-                return Err(PolicyError::new_err(format!(
-                    "no preset {name} version {version}"
-                )));
-            }
+        let inner = match name {
+            "minimal" => presets::minimal(),
+            "agent_readonly" => presets::agent_readonly(&root()?),
+            "agent_workspace" => presets::agent_workspace(&root()?),
+            "build" => presets::build(&root()?),
+            _ => return Err(PolicyError::new_err(format!("no preset {name}"))),
         };
         Ok(Policy { inner })
     }
@@ -219,8 +202,7 @@ impl Policy {
     }
 
     /// The approximations the policy accepts, by construct name (presets
-    /// v4 accept `grant-tmpdir`); a `Cage` also accepts what its options
-    /// name.
+    /// accept `grant-tmpdir`); a `Cage` also accepts what its options name.
     #[getter]
     fn accept(&self) -> Vec<String> {
         self.inner

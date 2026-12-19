@@ -277,7 +277,7 @@ fn runnable(mut p: Policy) -> Policy {
 /// A policy with every rule kind the lane can express.
 fn kinds(lane: Lane, tree: &Tree) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     p.fs.push(FsRule::new(
         Access::Write,
         FsTarget::Subpath(abs(&tree.work)),
@@ -328,31 +328,21 @@ fn policies(lane: Lane, tree: &Tree) -> Vec<(String, Policy)> {
     use presets::*;
     let w = abs(&tree.work);
     let mut out: Vec<(String, Policy)> = vec![
-        ("minimal v1".into(), minimal::v1()),
-        ("minimal v2".into(), minimal::v2()),
-        ("minimal v3".into(), minimal::v3()),
-        ("agent_readonly v1".into(), agent_readonly::v1(&w)),
-        ("agent_readonly v2".into(), agent_readonly::v2(&w)),
-        ("agent_readonly v3".into(), agent_readonly::v3(&w)),
-        ("agent_workspace v1".into(), agent_workspace::v1(&w)),
-        ("agent_workspace v2".into(), agent_workspace::v2(&w)),
-        ("agent_workspace v3".into(), agent_workspace::v3(&w)),
-        ("build v1".into(), build::v1(&w)),
-        ("build v2".into(), build::v2(&w)),
-        ("build v3".into(), build::v3(&w)),
+        ("minimal".into(), minimal()),
+        ("agent_readonly".into(), agent_readonly(&w)),
+        ("agent_workspace".into(), agent_workspace(&w)),
+        ("build".into(), build(&w)),
     ];
     out = out.into_iter().map(|(n, p)| (n, runnable(p))).collect();
     out.push(("rule kinds".into(), kinds(lane, tree)));
     // The two program-only settings: the test binary is the program, and
     // nothing else executes.
     for (n, exec) in [("never", Exec::Never), ("program", Exec::Program)] {
-        for (v, base) in [("v1", Base::V1), ("v3", Base::V3)] {
-            let mut p = Policy::default();
-            p.base = base;
-            p.process.exec = exec;
-            p.process.fork = true;
-            out.push((format!("exec {n} {v}"), p));
-        }
+        let mut p = Policy::default();
+        p.base = Base::System;
+        p.process.exec = exec;
+        p.process.fork = true;
+        out.push((format!("exec {n}"), p));
     }
     out
 }

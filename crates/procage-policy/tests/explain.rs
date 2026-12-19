@@ -73,7 +73,7 @@ fn both(a: &Policy, b: &Policy, target: Target) -> LowerOptions {
 /// A policy with every rule kind for `target`.
 fn kinds(target: Target) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs("/work"))));
     if target != T2 {
         p.fs.push(FsRule::new(
@@ -136,7 +136,7 @@ fn every_rule_kind_on_macos() {
         a.remedy.unwrap().changes,
         [Change::Waive(HardDenyClass::TrustHandoff)]
     );
-    // List version 2 (names joined into alternations) and the git entries.
+    // The trust-handoff names (joined into alternations) and the git entries.
     for path in [
         "/work/.HUSKY/pre-commit",
         "/work/sub/lefthook.yml",
@@ -162,7 +162,7 @@ fn every_rule_kind_on_macos() {
     let a = ask(&ex, Op::Exec, "/usr/bin/true", &ctx);
     assert_eq!(
         (a.decision, a.by),
-        (Decision::Allowed, Decider::Base(Base::V3))
+        (Decision::Allowed, Decider::Base(Base::System))
     );
     let a = ex
         .explain(
@@ -215,7 +215,7 @@ fn every_rule_kind_on_linux() {
         if t == T1 {
             assert_eq!(a.by, Decider::HardDeny(HardDenyClass::TrustHandoff));
             assert!(a.caveat.is_some());
-            // List version 2: hook managers, and the control files of a
+            // Hook managers, and the control files of a
             // submodule's git directory.
             for path in [
                 "/work/.husky/pre-commit",
@@ -251,7 +251,7 @@ fn every_rule_kind_on_linux() {
         let a = ask(&ex, Op::Exec, "/usr/bin/true", &ctx);
         assert_eq!(
             (a.decision, &a.by),
-            (Decision::Allowed, &Decider::Base(Base::V3)),
+            (Decision::Allowed, &Decider::Base(Base::System)),
             "{t}"
         );
         let a = ask(&ex, Op::Write, "/out/x", &ctx);
@@ -278,22 +278,10 @@ fn exec_any_is_unhandled_on_linux() {
 fn every_preset(root: &AbsPath) -> Vec<Policy> {
     use presets::*;
     vec![
-        minimal::v1(),
-        minimal::v2(),
-        minimal::v3(),
-        minimal::v4(),
-        agent_readonly::v1(root),
-        agent_readonly::v2(root),
-        agent_readonly::v3(root),
-        agent_readonly::v4(root),
-        agent_workspace::v1(root),
-        agent_workspace::v2(root),
-        agent_workspace::v3(root),
-        agent_workspace::v4(root),
-        build::v1(root),
-        build::v2(root),
-        build::v3(root),
-        build::v4(root),
+        minimal(),
+        agent_readonly(root),
+        agent_workspace(root),
+        build(root),
     ]
 }
 
@@ -459,7 +447,6 @@ fn mutations(p: &Policy) -> Vec<Policy> {
         ))
     });
     add(&|q| q.fs.retain(|r| r.access != Access::Write));
-    add(&|q| q.base = Base::V1);
     add(&|q| q.base = Base::None);
     for &class in HardDenyClass::ALL {
         add(&|q| {
@@ -480,8 +467,7 @@ fn diff_covers_every_changed_answer() {
     let root = abs("/work");
     for t in TARGETS {
         let ctx = context(t);
-        let v3 = every_preset(&root).into_iter().skip(2).step_by(3);
-        for a in v3.chain([kinds(t)]) {
+        for a in every_preset(&root).into_iter().chain([kinds(t)]) {
             for b in mutations(&a) {
                 let opts = options(&a, t);
                 let opts = {
@@ -527,7 +513,7 @@ fn diff_covers_every_changed_answer() {
 #[test]
 fn one_more_writable_path_or_waiver() {
     let root = abs("/work");
-    let a = presets::agent_workspace::v3(&root);
+    let a = presets::agent_workspace(&root);
     for t in TARGETS {
         if lowers(&a, t).is_none() {
             continue;
@@ -584,66 +570,42 @@ fn entries_are_tagged_with_their_target() {
     assert!(d.entries.iter().all(|e| e.target == T1), "{:?}", d.entries);
 }
 
+/// The diff from no base to the base shows what the base allows: every
+/// entry is the base's (its quiet denies show as tightening on macOS); on
+/// macOS it includes the trust evaluation agent `curl` needs.
 #[test]
-fn preset_versions_differ_only_in_their_base() {
-    let root = abs("/work");
-    let all = every_preset(&root);
-    for chunk in all.chunks(4) {
-        for pair in chunk.windows(2) {
-            for t in TARGETS {
-                if lowers(&pair[0], t).is_none() || lowers(&pair[1], t).is_none() {
-                    continue;
-                }
-                let opts = both(&pair[0], &pair[1], t);
-                let d = diff(&pair[0], &pair[1], &[t], &opts).unwrap();
-                assert!(d.settings.contains(&(t, "base")), "{t}");
-                assert!(d.settings.contains(&(t, "preset")), "{t}");
-                // v3 and v4 add quiet denies to the version before; v4
-                // also allows the trust evaluation agent on macOS.
-                if matches!(pair[1].base, Base::V3 | Base::V4) {
-                    let trust = |e: &&procage_policy::explain::DiffEntry| {
-                        pair[1].base == Base::V4
-                            && t == Target::MacOs
-                            && format!("{:?}", e.paths).contains("com.apple.TrustEvaluationAgent")
-                    };
-                    assert!(
-                        d.entries
-                            .iter()
-                            .filter(|e| !trust(e))
-                            .all(|e| e.direction == Direction::Tightens),
-                        "{t}: {:?}",
-                        d.entries
-                    );
-                    assert_eq!(
-                        d.entries.iter().filter(trust).count(),
-                        usize::from(pair[1].base == Base::V4 && t == Target::MacOs),
-                        "{t}: {:?}",
-                        d.entries
-                    );
-                }
-                // `build` v2 also allows Unix sockets in the workspace.
-                let sockets = pair[0].ipc.unix_sockets != pair[1].ipc.unix_sockets;
-                for e in &d.entries {
-                    // On Linux the socket rule that admitted no Unix socket
-                    // is the network setting's.
-                    let ok = matches!(e.by, Decider::Base(_))
-                        || (sockets && e.by == Decider::Setting("ipc.unix_sockets"))
-                        || (sockets
-                            && e.by == Decider::Setting("network")
-                            && format!("{:?}", e.ops) == r#"[Other("socket")]"#)
-                        // With Unix sockets the socket classes are reachable
-                        // and checked at spawn.
-                        || (sockets
-                            && matches!(
-                                e.by,
-                                Decider::HardDeny(
-                                    HardDenyClass::ServiceHandoff
-                                        | HardDenyClass::ContainerEngines
-                                )
-                            ));
-                    assert!(ok, "{t} {e:?}");
-                }
-            }
+fn diff_shows_what_the_base_allows() {
+    for t in TARGETS {
+        let a = Policy::default();
+        let mut b = a.clone();
+        b.base = Base::System;
+        if lowers(&a, t).is_none() || lowers(&b, t).is_none() {
+            continue;
+        }
+        let d = diff(&a, &b, &[t], &both(&a, &b, t)).unwrap();
+        assert!(d.settings.contains(&(t, "base")), "{t}");
+        assert!(!d.entries.is_empty(), "{t}");
+        let odd: Vec<_> = d
+            .entries
+            .iter()
+            .filter(|e| {
+                e.by != Decider::Base(Base::System)
+                    || (e.direction == Direction::Tightens && t != Target::MacOs)
+            })
+            .collect();
+        assert!(odd.is_empty(), "{t}: {odd:?}");
+        assert!(
+            d.entries.iter().any(|e| e.direction == Direction::Loosens),
+            "{t}"
+        );
+        if t == Target::MacOs {
+            assert!(
+                d.entries
+                    .iter()
+                    .any(|e| format!("{:?}", e.paths).contains("com.apple.TrustEvaluationAgent")),
+                "{:?}",
+                d.entries
+            );
         }
     }
 }
@@ -676,7 +638,7 @@ fn diff_is_fast_on_large_policies() {
 #[test]
 fn explain_is_fast_on_long_paths() {
     let root = abs("/work");
-    let p = presets::agent_workspace::v3(&root);
+    let p = presets::agent_workspace(&root);
     let long = format!(
         "/work{}",
         "/abcdefghijklmnopqrstuvwxyz0123456789".repeat(110)

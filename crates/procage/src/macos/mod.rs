@@ -726,7 +726,7 @@ impl Cage {
     /// use procage::policy::{Base, Policy};
     ///
     /// let mut policy = Policy::default();
-    /// policy.base = Base::V1;
+    /// policy.base = Base::System;
     /// let cage = Cage::new(&policy).unwrap_or_else(|e| panic!("{e}"));
     /// let err = cage.exec(&mut Command::new("/bin/date"), &SpawnArgs::new());
     /// eprintln!("helper: {err}");

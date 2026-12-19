@@ -27,7 +27,7 @@ impl Ws {
         let outside = Scratch::new(&format!("{tag}-out"));
         let out = procage([
             "preset".as_ref(),
-            "agent_workspace@4".as_ref(),
+            "agent_workspace".as_ref(),
             "--workspace".as_ref(),
             dir.path().as_os_str(),
         ]);
@@ -113,7 +113,7 @@ fn a_command_that_did_not_start_is_125_126_or_127() {
     let gap = if cfg!(target_os = "macos") {
         r#"{"version": 2, "process": {"exec": "never"}}"#
     } else {
-        r#"{"version": 2, "base": "v4", "fs": [{"access": "read", "target": {"glob": "/usr/**/*.so"}}]}"#
+        r#"{"version": 2, "base": "system", "fs": [{"access": "read", "target": {"glob": "/usr/**/*.so"}}]}"#
     };
     let p = ws.outside.write("gap.json", gap);
     let marker = ws.outside.join("ran");
@@ -386,7 +386,7 @@ fn denials_are_escaped_and_suggestions_marked() {
     let p = ws.outside.write(
         "protect.json",
         &format!(
-            r#"{{"version": 2, "base": "v4", "workdir": "{w}",
+            r#"{{"version": 2, "base": "system", "workdir": "{w}",
                 "fs": [{{"access": "write", "target": {{"subpath": "{w}"}}}},
                        {{"access": "exec", "target": {{"subpath": "{w}"}}}},
                        {{"access": "protect", "target": {{"subpath": "{w}/locked"}}}}],

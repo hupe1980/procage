@@ -44,12 +44,11 @@ It does **not**:
 - filter what a child writes to its new terminal (`Tty::NewPty`): the
   controller side carries the cage's untrusted bytes, escape sequences
   included;
-- keep its base profiles' quiet records exact on macOS releases other than
-  those measured (26.6.2 and 27.0 in CI, 27.2.1 for base V4): a later
-  release can add probes that show up as violation records (on 27.2, base
-  V3 keeps only about half of developer tools' records out; V4 was made for
-  it). A base never allows more on a new release; a needed entry becomes a
-  new base version;
+- keep the base's quiet records exact on every macOS release: a new
+  release can add probes that show up as violation records until a later
+  procage release quiets them. Quiet rules may change in any release; a new
+  allow is a Security entry in the changelog, and each receipt records the
+  base's revision;
 - deny the `secrets`, `trust-handoff` and `persistence` paths on Linux where
   a rule reaches them, except through approximations the caller accepts
   (masks taken at spawn on T1; entry-by-entry grants for read-only reach on
@@ -220,7 +219,7 @@ why the numbering has gaps.
 | R-04 | Ancestor rename | Renaming a parent directory moves protected files out from under path-based rules. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r04_a_protected_ancestor_cannot_be_renamed, tests/escape_linux.rs::r04_a_protected_file_stays_protected_when_an_ancestor_is_renamed, tests/escape_linux.rs::r04_files_move_between_writable_directories_and_gain_no_right | — |
 | R-05 | Writes through read-only descriptors | Some file-control operations modify a file through a descriptor that was opened read-only. | macOS | mitigate | mitigated | tests/escape_macos.rs::r05_modifying_fcntl_commands_are_refused | — |
 | R-06 | Work handed to unsandboxed services | Launch Services, Apple events, the pasteboard or XPC services act on the child's behalf outside the sandbox. | macOS | mitigate | mitigated | tests/escape_macos.rs::r06_service_handoff_lookups_are_refused | — |
-| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, hook managers' scripts, shell startup files, agent, editor and dev-container configuration that starts programs, programs on the search path. procage denies writes to the known locations (`trust-handoff` list version 2); with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and git directories the run created or changed, for the harness to review. | macOS, Linux | harness | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_list_v2_entries_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_list_v2_home_entries_are_refused, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace, tests/escape_linux.rs::r07_list_v2_entries_are_protected | — |
+| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, hook managers' scripts, shell startup files, agent, editor and dev-container configuration that starts programs, programs on the search path. procage denies writes to the known locations (the `trust-handoff` class); with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and git directories the run created or changed, for the harness to review. | macOS, Linux | harness | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_every_handoff_name_is_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_handoff_home_entries_are_refused, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace, tests/escape_linux.rs::r07_handoff_tool_entries_are_protected | — |
 | R-08 | Pre-existing hard links | A hard link created before the run gives a protected file a second name that a literal-path deny does not cover. Before every spawn procage examines the protected and hidden targets and the credential files of the classes, and refuses the spawn (by default) when one has a name outside them or a literal target has become a symbolic link; report mode lists them instead. A subtree the caller exempts by name (a store never rewritten in place, such as `.git/objects`) is not examined for protected files; hidden files are examined everywhere. No second name for a protected or hidden file can be made during the run. Large application data and privacy-guarded folders in the homes (browser profiles, Mail, Messages, Safari, Cookies) are not examined. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_macos.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_macos.rs::r08_no_hard_link_can_be_made_during_the_run, tests/escape_linux.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_linux.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_linux.rs::r08_no_hard_link_can_be_made_during_the_run | — |
 | R-09 | Local daemons | Loopback ports or Unix-domain sockets reach privileged local daemons, such as a container engine's socket. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r09_other_ports_and_daemon_sockets_are_unreachable, tests/escape_macos.rs::r09_unix_sockets_reach_only_their_paths, tests/escape_linux.rs::r09_daemons_are_unreachable_without_network_access, tests/escape_linux.rs::r09_unix_sockets_reach_only_their_paths, tests/escape_linux.rs::r09_loopback_reaches_only_its_ports, tests/escape_linux.rs::r09_loopback_any_port, tests/escape_linux.rs::r09_the_build_preset_serves_on_loopback | — |
 | R-10 | Shared temporary directory | Runs that share the per-user temporary directory can read or change each other's files. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r10_runs_do_not_share_temporary_files, tests/escape_linux.rs::r10_runs_do_not_share_temporary_files | — |
@@ -249,8 +248,8 @@ why the numbering has gaps.
 ### Harness responsibilities
 
 - **R-07** On macOS, procage denies writes to the known
-  trust-handoff locations in every policy, last and waivable only by name
-  (list version 2): version-control hooks and config, hook managers'
+  trust-handoff locations in every policy, last and waivable only by name:
+  version-control hooks and config, hook managers'
   scripts and configuration (husky, lefthook, pre-commit, `.githooks`),
   shell startup files, common tool configuration, agent, editor and
   dev-container configuration that starts programs, user program

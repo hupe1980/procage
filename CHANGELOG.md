@@ -13,8 +13,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 ### Security
 
-- `trust-handoff` hard-deny list version 2, in every policy and preset
-  (R-07, R-39, R-40). Now denied: creating, renaming or rewriting `.git`
+- The `trust-handoff` hard-deny class, in every policy and preset, now
+  also denies (R-07, R-39, R-40): creating, renaming or rewriting `.git`
   in any form (file, link, directory, hard link); `.git/commondir`,
   `.git/config.worktree` and the `config`, `config.worktree`, `commondir`
   and `hooks` of git directories under `.git/modules` and
@@ -27,13 +27,18 @@ shims). Every replacement is listed under Changed and Removed.
   `.bash_login`, `.zlogin`; in every home `.config/git`, `.config/fish`,
   `.config/zed`, `.config/husky` and the program-starting files
   (configuration, hooks, MCP servers, plugins) of `.config/opencode`,
-  `.config/devin`, `.codeium/windsurf` and `.copilot`. On Linux tier T1 the git structure that exists at spawn is
-  pinned and its control files are read-only. **Migration:** `git
+  `.config/devin`, `.codeium/windsurf` and `.copilot`. On Linux tier T1
+  the git structure that exists at spawn is pinned and its control files are read-only. **Migration:** `git
   worktree add`, `remove` and `prune` now need the class waived, like
   `git init` and `clone`; in a husky project `npm install` succeeds
   without installing hooks (`HUSKY=0` silences it); a submodule branch
   named `config` or `hooks` cannot be updated in a cage. A new policy
   compiles about 1–2 ms slower; cached spawns are unchanged.
+- `Base::System` allows, beyond 0.8.0's `Base::V3`, the lookup of
+  `com.apple.TrustEvaluationAgent` (macOS), without which `curl` fails
+  every HTTPS request. Policies on `Base::V1` now also get the developer
+  tools' read and exec paths (Xcode, the Command Line Tools, Homebrew's
+  code) and path-lookup metadata that `V2` added.
 - The handoff audit finds git directories by layout, whatever their name,
   and reports created git directories and changed `config`,
   `config.worktree`, `commondir`, hooks and `.git` files (R-40).
@@ -70,12 +75,12 @@ shims). Every replacement is listed under Changed and Removed.
   `procage-proxy`.
 - The receipt's `backend.network` (Linux) names what enforces the
   network: `namespace`, `transparent`, `supervisor` or `filter`.
-- `Base::V4` (JSON `"v4"`) and presets `minimal::v4`,
-  `agent_readonly::v4`, `agent_workspace::v4`, `build::v4` (recommended):
-  V3 with the benign probes of developer tools on macOS 27.2 denied
-  quietly, plus `com.apple.TrustEvaluationAgent`, so `curl` and `git`
-  reach HTTPS hosts. On Linux V4 is V2. Python and Node.js accept preset
-  version 4.
+- Receipts record `base_revision`, the digest of the base's rules on the
+  run's system (`procage::base_revision`); `explain` and `diff` show it
+  for the base's answers, and the policy digest covers the base's rules.
+  The base also quietly denies the benign probes developer tools make on
+  macOS 27.2 (the free-space query, Apple's private device and simulator
+  frameworks, analytics).
 - `Cage::output` and `Output` (exit status, stdout, stderr, violations,
   receipt, `timed_out`, `truncated`); `Child::output`,
   `Child::output_timeout`, `Child::wait_timeout` (woken by the kernel);
@@ -84,11 +89,10 @@ shims). Every replacement is listed under Changed and Removed.
   workspace presets set it. An unreadable `workdir` fails the cage
   (`PolicyError::Workdir`), a missing one the spawn (`SpawnError::Workdir`).
 - `Policy::accept`: approximations a policy accepts by construct name, in
-  its digest, plan, `explain` and receipts. Presets v4 accept
+  its digest, plan, `explain` and receipts. The presets accept
   `grant-tmpdir` (on Linux the run's own temporary directory is the one
-  place the `trust-handoff` names are not denied), so
-  `agent_readonly::v4` builds on macOS and both Linux tiers without
-  options.
+  place the `trust-handoff` names are not denied), so `agent_readonly`
+  builds on macOS and both Linux tiers without options.
 - `CageError::hint` and `SpawnError::hint`: what to do, with remedies
   that lift a protection marked; `{:#}` prints the message, one line per
   item, and the hint. Capability-gap hints name the exact option.
@@ -122,6 +126,15 @@ shims). Every replacement is listed under Changed and Removed.
 ### Changed
 
 - **Breaking:**
+  - Bases and presets are unversioned: `Base::V1`–`V3` → `Base::System`
+    (JSON `"system"`); `presets::agent_readonly::v3(&ws)` →
+    `presets::agent_readonly(&ws)`, likewise `minimal()`,
+    `agent_workspace`, `build`; Python `Policy.preset(name, workspace=…)`,
+    Node.js `Policy.preset(name, { workspace })`, `procage --preset NAME`.
+    `PresetTag` has only `name`; the construct `base-v1`…`base-v3` →
+    `base-system`. The base's quiet denies may change in any release; a
+    new allow is a Security entry here. Receipts record the base's
+    revision.
   - `procage::native::*` and the same names in `procage::macos` and
     `procage::linux` → the crate root (`procage::{Cage, Child,
     CageOptions, …}`).
@@ -192,6 +205,8 @@ shims). Every replacement is listed under Changed and Removed.
   `CageError::{Lower, Explain, CaseSensitive, LimitExceeded}`.
 - `PolicyError::EmptyProxy` (an allowlist is never empty).
 - `presets::git_dir` → `presets::git_entries`.
+- `Base::V1`, `V2`, `V3` and the versioned preset modules
+  (`presets::minimal::v1` …) → `Base::System` and `presets::minimal()` ….
 - Reading policy format version 1.
 
 ### Fixed

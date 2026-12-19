@@ -60,7 +60,7 @@ fn entry_json(e: &DiffEntry) -> Value {
         "direction": if e.direction == Direction::Loosens { "loosens" } else { "tightens" },
         "ops": e.ops.iter().map(|o| o.to_string()).collect::<Vec<_>>(),
         "paths": paths_json(&e.paths),
-        "by": crate::explain::by_json(&e.by),
+        "by": crate::explain::by_json(&e.by, e.target),
     })
 }
 

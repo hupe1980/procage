@@ -34,7 +34,7 @@ function cage(policy, options = {}) {
   return new Cage(policy, { ...linux, ...options });
 }
 
-const preset = (ws) => Policy.preset("agent_workspace", 4, { workspace: ws });
+const preset = (ws) => Policy.preset("agent_workspace", { workspace: ws });
 
 /**
  * `policy` that may also run this Node binary, wherever it is installed (a
@@ -131,57 +131,54 @@ describe("policies", () => {
 
   it("only format version 2 is read; $schema is accepted", () => {
     assert.throws(() => Policy.fromJSON({ version: 1 }), (e) => e instanceof PolicyError && /version 2/.test(e.message));
-    const doc = Policy.preset("minimal", 4).toJSON();
+    const doc = Policy.preset("minimal").toJSON();
     assert.equal(doc.version, 2);
     Policy.fromJSON({ ...doc, $schema: "https://example.invalid/policy.json" });
   });
 
   it("a proxy policy is an allowlist", () => {
-    const doc = { ...Policy.preset("minimal", 4).toJSON(), net: { proxy: ["example.com", "*.crates.io"] } };
+    const doc = { ...Policy.preset("minimal").toJSON(), net: { proxy: ["example.com", "*.crates.io"] } };
     assert.deepEqual(Policy.fromJSON(doc).toJSON().net, { proxy: ["example.com", "*.crates.io"] });
     assert.throws(() => Policy.fromJSON({ ...doc, net: { proxy: [] } }), PolicyError);
   });
 
   it("presets need a known name and an absolute workspace", () => {
-    for (const [name, version, ws] of [["nope", 3, "/tmp"], ["agent_workspace", 9, "/tmp"], ["agent_workspace", 3, "rel"]]) {
-      assert.throws(() => Policy.preset(name, version, { workspace: ws }), PolicyError);
+    for (const [name, ws] of [["nope", "/tmp"], ["agent_workspace", "rel"]]) {
+      assert.throws(() => Policy.preset(name, { workspace: ws }), PolicyError);
     }
-    assert.throws(() => Policy.preset("agent_workspace", 4), PolicyError);
+    assert.throws(() => Policy.preset("agent_workspace"), PolicyError);
   });
 
   it("the read-only preset runs without options on every OS", async () => {
     const ws = workspace();
-    const p = Policy.preset("agent_readonly", 4, { workspace: ws });
+    const p = Policy.preset("agent_readonly", { workspace: ws });
     assert.deepEqual([...p.accept], ["grant-tmpdir"]);
     assert.deepEqual(p.toJSON().accept, ["grant-tmpdir"]);
-    assert.deepEqual([...Policy.preset("agent_readonly", 3, { workspace: ws }).accept], []);
+    assert.deepEqual([...Policy.preset("minimal").accept], []);
     const done = await run(new Cage(p), ["ls"]);
     assert.equal(done.exitCode, 0);
   });
 
-  it("preset version N is on base VN", () => {
+  it("presets are on the system base", () => {
     for (const name of ["minimal", "agent_readonly", "agent_workspace", "build"]) {
-      for (const version of [1, 2, 3, 4]) {
-        const doc = Policy.preset(name, version, { workspace: workspace() }).toJSON();
-        assert.equal(doc.base, `v${version}`, `${name} ${version}`);
-        assert.equal(doc.preset.version, version, `${name} ${version}`);
-      }
-      assert.throws(() => Policy.preset(name, 5, { workspace: workspace() }), PolicyError);
+      const doc = Policy.preset(name, { workspace: workspace() }).toJSON();
+      assert.equal(doc.base, "system", name);
+      assert.deepEqual(doc.preset, { name }, name);
     }
   });
 
   it("JSON round-trips, and URLs are paths", () => {
     const ws = workspace();
-    const p = Policy.preset("agent_readonly", 4, { workspace: new URL(`file://${ws}/`) });
+    const p = Policy.preset("agent_readonly", { workspace: new URL(`file://${ws}/`) });
     assert.equal(p.workspace, ws);
     assert.equal(p.toJSON().workdir, ws);
-    assert.equal(Policy.preset("minimal", 4).workspace, null);
+    assert.equal(Policy.preset("minimal").workspace, null);
     assert.deepEqual(Policy.fromJSON(JSON.stringify(p)).toJSON(), p.toJSON());
   });
 
   it("a gap throws with the gaps", () => {
     // The other system's layer is an approximation either way.
-    const doc = Policy.preset("minimal", 4).toJSON();
+    const doc = Policy.preset("minimal").toJSON();
     let construct;
     if (MACOS) {
       doc.linux = { syscalls_deny: [], landlock_extra: [] };
@@ -216,7 +213,7 @@ describe("policies", () => {
   it("exec program runs the program only", async () => {
     // By the policy JSON; on Linux an approximation accepted by name,
     // which the gap spells out.
-    const policy = Policy.fromJSON({ version: 2, base: "v1", process: { exec: "program", fork: true } });
+    const policy = Policy.fromJSON({ version: 2, base: "system", process: { exec: "program", fork: true } });
     let c;
     if (MACOS) {
       c = new Cage(policy);
@@ -232,11 +229,11 @@ describe("policies", () => {
   });
 
   it("an allowed construct is checked", () => {
-    assert.throws(() => new Cage(Policy.preset("minimal", 4), { allow: ["no-such-construct"] }), PolicyError);
+    assert.throws(() => new Cage(Policy.preset("minimal"), { allow: ["no-such-construct"] }), PolicyError);
   });
 
   it("a relaxation name is checked", () => {
-    assert.throws(() => new Cage(Policy.preset("minimal", 4), { relax: ["waive:nope"] }), PolicyError);
+    assert.throws(() => new Cage(Policy.preset("minimal"), { relax: ["waive:nope"] }), PolicyError);
   });
 });
 
@@ -292,7 +289,7 @@ describe("lifetime", () => {
     const script = `
       import { Cage, Policy } from "procage";
       const linux = ${MACOS} ? {} : { acceptSpawnSnapshot: true, relax: ["waive:trust-handoff"] };
-      const c = new Cage(Policy.preset("agent_workspace", 4, { workspace: ${JSON.stringify(ws)} }), linux);
+      const c = new Cage(Policy.preset("agent_workspace", { workspace: ${JSON.stringify(ws)} }), linux);
       const r = await c.spawn(["/bin/sleep", "300"]);
       console.log(r.pid);`;
     const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("..", import.meta.url)) }));
@@ -694,7 +691,7 @@ describe("explain and diff", () => {
   });
 
   it("a diff lists the added grant per target", () => {
-    const a = Policy.fromJSON({ ...Policy.preset("agent_readonly", 4, { workspace: ws }).toJSON(), waive: ["trust-handoff"] });
+    const a = Policy.fromJSON({ ...Policy.preset("agent_readonly", { workspace: ws }).toJSON(), waive: ["trust-handoff"] });
     const b = withRule(a, { access: "write", target: { subpath: join(ws, "out") } });
     const targets = ["macos", "linux-t1", "linux-t2"];
     const d = a.diff(b, { targets, acceptSpawnSnapshot: true });
@@ -742,7 +739,7 @@ describe("terminal", () => {
   it("one-shot runs and pipes are refused", async () => {
     await assert.rejects(run(c, ["/usr/bin/true"]), UnsupportedError);
     await assert.rejects(c.spawn(["/usr/bin/true"], { stdin: true }), TypeError);
-    assert.throws(() => Policy.preset("minimal", 4).withNewPty().withNewPty(), PolicyError);
+    assert.throws(() => Policy.preset("minimal").withNewPty().withNewPty(), PolicyError);
   });
 });
 

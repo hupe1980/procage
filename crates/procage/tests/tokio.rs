@@ -52,7 +52,7 @@ fn policy() -> Policy {
 #[cfg(target_os = "linux")]
 fn policy() -> Policy {
     let mut p = Policy::default();
-    p.base = procage::policy::Base::V1;
+    p.base = procage::policy::Base::System;
     p.fs.push(FsRule::new(
         Access::Exec,
         FsTarget::Subpath(abs(exe().parent().unwrap())),
@@ -445,7 +445,7 @@ fn exec_never_starts_the_program_async() {
     let rt = runtime();
     for (name, options) in variants() {
         let mut p = Policy::default();
-        p.base = Base::V1;
+        p.base = Base::System;
         p.process.exec = Exec::Never;
         for options in [options.clone(), options.with_violations()] {
             let cage =

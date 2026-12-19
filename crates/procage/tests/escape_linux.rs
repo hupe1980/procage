@@ -93,10 +93,10 @@ fn t1(canary: &str) -> bool {
     yes
 }
 
-/// Base profile V1 plus exec of this test binary's directory.
+/// The base plus exec of this test binary's directory.
 fn policy() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
     p.fs.push(FsRule::new(
         Access::Exec,
@@ -821,13 +821,13 @@ fn r07_trust_handoff_files_are_protected_in_a_writable_workspace() {
     );
 }
 
-/// List version 2 on T1: the hook-manager and tool entries that exist at
+/// On T1 the hook-manager and tool entries that exist at
 /// spawn are read-only, in the workspace and in a home; their siblings are
 /// written. On T2 a write rule on the home's `.config` reaches the class.
 #[test]
-fn r07_list_v2_entries_are_protected() {
-    let w = scratch("r07-v2");
-    let home = scratch("r07-v2-home");
+fn r07_handoff_tool_entries_are_protected() {
+    let w = scratch("r07-tools");
+    let home = scratch("r07-tools-home");
     let files = [
         ".husky/pre-commit",
         "lefthook.yml",
@@ -851,7 +851,7 @@ fn r07_list_v2_entries_are_protected() {
     let mut p = policy();
     p.fs.push(rule(Access::Write, &w));
     p.fs.push(rule(Access::Write, &home));
-    if t1("r07-v2") {
+    if t1("r07-tools") {
         let mut attempts: Vec<String> = files
             .iter()
             .map(|f| format!("write:{}", w.join(f).display()))
@@ -1425,8 +1425,13 @@ fn r09_the_build_preset_serves_on_loopback() {
     let d = scratch("r09-build");
     let root = abs(&d);
     for tier in tiers() {
-        let mut p = procage::policy::presets::build::v1(&root);
+        let mut p = procage::policy::presets::build(&root);
         p.fs.push(policy().fs[0].clone());
+        // The loopback network alone: the preset's Unix sockets need
+        // Landlock ABI 9 on T2 (their own canaries cover them).
+        if abi() < 9 {
+            p.ipc.unix_sockets.clear();
+        }
         // Below Landlock ABI 6 signals cannot be scoped to the run (their
         // own canaries cover that).
         if abi() < 6 {
@@ -3510,7 +3515,7 @@ fn exec_refused(line: &str) -> bool {
 #[test]
 fn r38_only_the_program_executes() {
     for tier in tiers() {
-        for base in [Base::V1, Base::V2, Base::V3] {
+        for base in [Base::System] {
             let control = bash_under(tier, Exec::Granted, base, &probe_script());
             for t in EXEC_PROBES {
                 assert!(
@@ -3548,7 +3553,7 @@ fn r38_never_refuses_every_exec_after_the_first() {
          exec /bin/bash -c 'echo replaced'\n"
     );
     for tier in tiers() {
-        let out = bash_under(tier, Exec::Never, Base::V1, &script);
+        let out = bash_under(tier, Exec::Never, Base::System, &script);
         for probe in ["self", "loader"] {
             let line = out
                 .lines()
@@ -3562,7 +3567,7 @@ fn r38_never_refuses_every_exec_after_the_first() {
         // The program itself (not a fork) cannot replace itself either.
         assert!(!out.contains("replaced"), "{tier}: {out}");
         // `Exec::Program` lets the program execute itself (control).
-        let out = bash_under(tier, Exec::Program, Base::V1, &script);
+        let out = bash_under(tier, Exec::Program, Base::System, &script);
         assert!(out.contains("self:ran"), "{tier} program: {out}");
     }
 }
@@ -3575,23 +3580,23 @@ fn r38_the_program_holds_no_supervisor_descriptor() {
         let out = bash_under(
             tier,
             Exec::Never,
-            Base::V1,
+            Base::System,
             "for f in /proc/self/fd/*; do n=${f##*/}; [ \"$n\" -gt 2 ] && [ \"$n\" != 255 ] && echo extra:$n; done; echo done",
         );
         assert_eq!(out.trim(), "done", "{tier}: {out}");
     }
 }
 
-/// The read-only preset v4 builds a cage on both tiers without options:
+/// The read-only preset builds a cage on both tiers without options:
 /// the trust-handoff class holds exactly outside the run's own temporary
 /// directory (a handoff name in the workspace and outside it is refused),
 /// the named approximation is what it says (a handoff name inside
 /// `TMPDIR` is written), and the receipt lists it.
 #[test]
-fn readonly_preset_v4_needs_no_option_and_names_its_approximation() {
-    let ws = scratch("ro-v4");
-    let outside = scratch("ro-v4-out");
-    let mut p = procage::policy::presets::agent_readonly::v4(&abs(&*ws));
+fn readonly_preset_needs_no_option_and_names_its_approximation() {
+    let ws = scratch("ro");
+    let outside = scratch("ro-out");
+    let mut p = procage::policy::presets::agent_readonly(&abs(&*ws));
     let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
     p.fs.push(rule(Access::Exec, exe.parent().unwrap()));
     for tier in tiers() {

@@ -1,6 +1,6 @@
-//! The base profiles: their content is pinned (each is frozen), they land in
-//! the allow block, they name a terminal only when asked, and they grant
-//! nothing personal.
+//! The base: its allows are pinned (a new allow is a Security change), they
+//! land in the allow block, they name a terminal only when asked, they grant
+//! nothing personal, and its quiet denies hide no hard-deny target.
 
 mod common;
 
@@ -8,16 +8,16 @@ use common::*;
 use procage_policy::linux::RuleTarget;
 use procage_policy::*;
 
-const MACOS_V1: &[&str] = &[
+const MACOS_ALLOWS: &[&str] = &[
     r#"(allow file-read* (literal "/"))"#,
     r#"(allow file-read* (require-any (literal "/dev/random") (literal "/dev/urandom")))"#,
-    r#"(allow file-read* (require-any (subpath "/Library/Preferences/Logging") (subpath "/private/etc") (subpath "/private/var/db/timezone") (subpath "/private/var/select") (subpath "/usr/share")))"#,
+    r#"(allow file-read* (require-any (subpath "/Library/Preferences/Logging") (subpath "/private/etc") (subpath "/private/var/db/timezone") (subpath "/private/var/select") (subpath "/usr/share") (subpath "/Library/Perl") (subpath "/Library/Ruby") (literal "/Library/Preferences/.GlobalPreferences.plist") (literal "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/dev/autofs_nowait") (literal "/private/var/db/xcode_select_link") (regex "^/Users/[^/]+/\\.CFUserTextEncoding$") (regex "^/(opt/homebrew|usr/local)/etc/(openssl@[0-9.]+/(openssl\\.cnf|cert\\.pem|certs(/.*)?)|ca-certificates/cert\\.pem)$")))"#,
     r#"(allow file-read* file-write-data (require-any (literal "/dev/dtracehelper") (literal "/dev/null") (literal "/dev/zero")))"#,
     r#"(allow file-read* file-write-data (subpath "/dev/fd"))"#,
-    r#"(allow file-read* process-exec* file-map-executable (require-any (subpath "/System") (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/libexec") (subpath "/usr/sbin")))"#,
-    r#"(allow file-read-metadata (require-any (literal "/Library") (literal "/etc") (literal "/private") (literal "/private/var") (literal "/tmp") (literal "/usr") (literal "/var")))"#,
+    r#"(allow file-read* process-exec* file-map-executable (require-any (subpath "/System") (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/libexec") (subpath "/usr/sbin") (subpath "/Library/Developer/CommandLineTools") (subpath "/opt/homebrew/Caskroom") (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/Frameworks") (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/include") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/libexec") (subpath "/opt/homebrew/opt") (subpath "/opt/homebrew/sbin") (subpath "/opt/homebrew/share") (subpath "/usr/local/Cellar") (subpath "/usr/local/Frameworks") (subpath "/usr/local/bin") (subpath "/usr/local/include") (subpath "/usr/local/lib") (subpath "/usr/local/libexec") (subpath "/usr/local/opt") (subpath "/usr/local/sbin") (subpath "/usr/local/share") (regex "^/Applications/Xcode[^/]*\\.app/Contents/")))"#,
+    r#"(allow file-read-metadata (require-any (literal "/Library") (literal "/etc") (literal "/private") (literal "/private/var") (literal "/tmp") (literal "/usr") (literal "/var") (literal "/Applications") (literal "/Library/Developer") (literal "/Users") (literal "/opt") (literal "/opt/homebrew") (literal "/opt/homebrew/etc") (literal "/private/var/db") (literal "/usr/local") (literal "/usr/local/etc") (regex "^/private/var/folders(/[^/]+){0,3}$") (regex "^/Users/[^/]+$") (regex "^/Applications/Xcode[^/]*\\.app(/Contents)?$")))"#,
     r#"(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))"#,
-    r#"(allow mach-lookup (require-any (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.oahd") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent")))"#,
+    r#"(allow mach-lookup (require-any (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.oahd") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent")))"#,
     // From the process-access class, on every base.
     r#"(allow process-info-pidinfo (target same-sandbox))"#,
     r#"(allow sysctl-read)"#,
@@ -25,7 +25,7 @@ const MACOS_V1: &[&str] = &[
 
 const MACOS_TTY: &str = r#"(allow file-read* file-write-data file-ioctl (require-any (literal "/dev/tty") (regex "^/dev/ttys[0-9]+$")))"#;
 
-const LINUX_V1_ABI6: &[(&str, &str, u64)] = &[
+const LINUX_ABI6: &[(&str, &str, u64)] = &[
     ("path", "/dev/null", 0x6),
     ("path", "/dev/random", 0x4),
     ("path", "/dev/urandom", 0x4),
@@ -41,7 +41,7 @@ const LINUX_V1_ABI6: &[(&str, &str, u64)] = &[
 
 fn base(tty: Tty) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.tty = tty;
     p
 }
@@ -57,8 +57,8 @@ fn allows(p: &Policy) -> Vec<String> {
 
 #[test]
 fn macos_content_is_pinned() {
-    assert_eq!(allows(&base(Tty::None)), MACOS_V1);
-    let mut with_tty: Vec<&str> = MACOS_V1.to_vec();
+    assert_eq!(allows(&base(Tty::None)), MACOS_ALLOWS);
+    let mut with_tty: Vec<&str> = MACOS_ALLOWS.to_vec();
     with_tty.insert(5, MACOS_TTY);
     assert_eq!(allows(&base(Tty::Inherit)), with_tty);
 }
@@ -82,7 +82,7 @@ fn linux_content_is_pinned() {
             other => panic!("unexpected base target {other:?}"),
         })
         .collect();
-    let want: Vec<(&str, String, u64)> = LINUX_V1_ABI6
+    let want: Vec<(&str, String, u64)> = LINUX_ABI6
         .iter()
         .map(|(k, p, a)| (*k, p.to_string(), *a))
         .collect();
@@ -181,18 +181,30 @@ fn base_services_are_not_hard_denied_services() {
     }
 }
 
+/// The base reads no file under a home, a volume or a temporary directory:
+/// it names `/Users` and the per-user folders only for metadata, and each
+/// home only for CoreFoundation's text-encoding file.
 #[test]
 fn base_names_nothing_personal() {
     for p in [base(Tty::None), base(Tty::Inherit)] {
         for line in allows(&p) {
             for personal in [
-                "/Users",
-                "/private/var/folders",
+                "subpath \"/Users",
+                "subpath \"/private/var/folders",
                 "/private/tmp",
                 "/Volumes",
                 "network",
             ] {
                 assert!(!line.contains(personal), "{personal} in {line}");
+            }
+            if !line.starts_with("(allow file-read-metadata") {
+                for (at, _) in line.match_indices("/Users") {
+                    assert!(
+                        line[at..].starts_with("/Users/[^/]+/\\\\.CFUserTextEncoding$"),
+                        "{line}"
+                    );
+                }
+                assert!(!line.contains("/private/var/folders"), "{line}");
             }
         }
     }
@@ -204,50 +216,11 @@ fn base_names_nothing_personal() {
     );
 }
 
-/// What base V2 adds to V1, rendered (frozen).
-const MACOS_V2_ADDED: &[&str] = &[
-    r#"(allow file-read* (require-any (subpath "/Library/Perl") (subpath "/Library/Ruby") (literal "/Library/Preferences/.GlobalPreferences.plist") (literal "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/dev/autofs_nowait") (literal "/private/var/db/xcode_select_link") (regex "^/Users/[^/]+/\\.CFUserTextEncoding$") (regex "^/(opt/homebrew|usr/local)/etc/(openssl@[0-9.]+/(openssl\\.cnf|cert\\.pem|certs(/.*)?)|ca-certificates/cert\\.pem)$")))"#,
-    r#"(allow file-read* process-exec* file-map-executable (require-any (subpath "/Library/Developer/CommandLineTools") (subpath "/opt/homebrew/Caskroom") (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/Frameworks") (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/include") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/libexec") (subpath "/opt/homebrew/opt") (subpath "/opt/homebrew/sbin") (subpath "/opt/homebrew/share") (subpath "/usr/local/Cellar") (subpath "/usr/local/Frameworks") (subpath "/usr/local/bin") (subpath "/usr/local/include") (subpath "/usr/local/lib") (subpath "/usr/local/libexec") (subpath "/usr/local/opt") (subpath "/usr/local/sbin") (subpath "/usr/local/share") (regex "^/Applications/Xcode[^/]*\\.app/Contents/")))"#,
-    r#"(allow file-read-metadata (require-any (literal "/Applications") (literal "/Library/Developer") (literal "/Users") (literal "/opt") (literal "/opt/homebrew") (literal "/opt/homebrew/etc") (literal "/private/var/db") (literal "/usr/local") (literal "/usr/local/etc") (regex "^/private/var/folders(/[^/]+){0,3}$") (regex "^/Users/[^/]+$") (regex "^/Applications/Xcode[^/]*\\.app(/Contents)?$")))"#,
-];
-
-fn v2(tty: Tty) -> Policy {
-    let mut p = base(tty);
-    p.base = Base::V2;
-    p
-}
-
-#[test]
-fn macos_v2_is_v1_plus_its_pinned_additions() {
-    for tty in [Tty::None, Tty::Inherit] {
-        let v1 = allows(&base(tty));
-        let v2 = allows(&v2(tty));
-        assert!(v1.iter().all(|l| v2.contains(l)), "V2 must contain V1");
-        let added: Vec<&str> = v2
-            .iter()
-            .filter(|l| !v1.contains(l))
-            .map(String::as_str)
-            .collect();
-        let mut expected = MACOS_V2_ADDED.to_vec();
-        expected.sort_unstable();
-        let mut added_sorted = added.clone();
-        added_sorted.sort_unstable();
-        assert_eq!(added_sorted, expected, "{tty:?}");
-    }
-    // V1 itself is unchanged by V2's existence.
-    assert_eq!(allows(&base(Tty::None)), MACOS_V1);
-}
-
 /// An SBPL rule with no filter applies everywhere: no base rule may lack
-/// one, except V1's unconditional `sysctl-read`.
+/// one, except the unconditional `sysctl-read`.
 #[test]
 fn every_base_rule_has_a_filter() {
-    for p in [
-        base(Tty::None),
-        base(Tty::Inherit),
-        v2(Tty::None),
-        v2(Tty::Inherit),
-    ] {
+    for p in [base(Tty::None), base(Tty::Inherit)] {
         for line in allows(&p) {
             if line == "(allow sysctl-read)" {
                 continue;
@@ -258,7 +231,7 @@ fn every_base_rule_has_a_filter() {
             );
         }
     }
-    let rules = procage_policy::base::macos_v2(Tty::Inherit);
+    let rules = base::macos_allow(Tty::Inherit);
     assert!(
         rules
             .iter()
@@ -266,19 +239,12 @@ fn every_base_rule_has_a_filter() {
     );
 }
 
-/// V2 looks up no Mach service beyond V1: `com.apple.bsd.dirhelper` and
-/// `com.apple.system.opendirectoryd.membership` would make tools use the
-/// user's shared temporary directory.
+/// The base looks up neither `com.apple.bsd.dirhelper` nor
+/// `com.apple.system.opendirectoryd.membership`: with either, tools would
+/// use the user's shared temporary directory.
 #[test]
-fn v2_adds_no_service() {
-    let services = |p: &Policy| -> Vec<String> {
-        allows(p)
-            .into_iter()
-            .filter(|l| l.contains("mach-lookup") || l.contains("global-name"))
-            .collect()
-    };
-    assert_eq!(services(&v2(Tty::None)), services(&base(Tty::None)));
-    for line in allows(&v2(Tty::None)) {
+fn base_allows_no_shared_temporary_directory_service() {
+    for line in allows(&base(Tty::None)) {
         assert!(
             !line.contains("dirhelper") && !line.contains("membership"),
             "{line}"
@@ -286,45 +252,21 @@ fn v2_adds_no_service() {
     }
 }
 
+/// The directories on the way to the policy's own paths can be examined
+/// (not listed), so resolving a granted path works.
 #[test]
-fn linux_v2_is_linux_v1() {
-    for target in [
-        Target::Linux {
-            tier: Tier::T1,
-            landlock_abi: 6,
-        },
-        Target::Linux {
-            tier: Tier::T2,
-            landlock_abi: 6,
-        },
-    ] {
-        let rules = |p: &Policy| match lower(p, target, &LowerOptions::default()) {
-            Ok(Plan::Linux(plan)) => plan.landlock.rules,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(rules(&v2(Tty::None)), rules(&base(Tty::None)));
-        assert_eq!(rules(&v2(Tty::Inherit)), rules(&base(Tty::Inherit)));
-    }
-}
-
-/// Under V2 the directories on the way to the policy's own paths can be
-/// examined (not listed), so resolving a granted path works; V1 does not.
-#[test]
-fn v2_allows_metadata_of_the_policys_ancestors() {
+fn base_allows_metadata_of_the_policys_ancestors() {
     let rule = r#"(allow file-read-metadata (require-any (literal "/Users") (literal "/Users/a") (literal "/Users/a/proj")))"#;
-    let mut p = v2(Tty::None);
+    let mut p = base(Tty::None);
     p.fs.push(FsRule::new(
         Access::Write,
         FsTarget::Subpath(AbsPath::new("/Users/a/proj/ws").unwrap()),
     ));
     assert!(allows(&p).iter().any(|l| l == rule), "{:#?}", allows(&p));
-    p.base = Base::V1;
+    p.base = Base::None;
     assert!(!allows(&p).iter().any(|l| l == rule));
     // A policy without paths below the root adds nothing.
-    assert_eq!(
-        allows(&v2(Tty::None)).len(),
-        MACOS_V1.len() + MACOS_V2_ADDED.len()
-    );
+    assert_eq!(allows(&base(Tty::None)).len(), MACOS_ALLOWS.len());
 }
 
 fn macos_profile(p: &Policy) -> String {
@@ -334,40 +276,47 @@ fn macos_profile(p: &Policy) -> String {
     }
 }
 
-/// V3 allows nothing V2 does not: removing its quiet lines gives the
-/// V2 profile of the same policy, for every reference policy.
+fn quiet_lines(profile: &str) -> Vec<&str> {
+    // Without the process-access class's early deny, in every profile.
+    profile
+        .lines()
+        .filter(|l| l.ends_with(" (with no-report))") && !l.contains("process-info-pidinfo"))
+        .collect()
+}
+
+/// The quiet rules only deny, and come before every allow: removing them
+/// gives the same allows, for every reference policy.
 #[test]
-fn v3_is_v2_plus_quiet_denies() {
+fn quiet_rules_deny_only_and_precede_every_allow() {
     for (name, mut policy) in reference_policies() {
-        policy.base = Base::V2;
-        let v2 = macos_profile(&policy);
-        policy.base = Base::V3;
-        let v3 = macos_profile(&policy);
-        let stripped: String = v3
-            .lines()
-            // V3's own quiet denies (the process-access class's early deny
-            // is in every profile).
-            .filter(|l| !l.ends_with(" (with no-report))") || l.contains("process-info-pidinfo"))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        assert_eq!(stripped, v2, "{name}");
-        assert_eq!(v3.lines().count() - v2.lines().count(), 3, "{name}");
+        policy.base = Base::System;
+        let profile = macos_profile(&policy);
+        let quiet = quiet_lines(&profile);
+        assert!(!quiet.is_empty(), "{name}");
+        assert!(quiet.iter().all(|l| l.starts_with("(deny ")), "{name}");
+        let lines: Vec<&str> = profile.lines().collect();
+        let last_quiet = lines.iter().rposition(|l| quiet.contains(l)).unwrap();
+        let first_allow = lines.iter().position(|l| l.starts_with("(allow")).unwrap();
+        assert!(last_quiet < first_allow, "{name}");
     }
 }
 
-/// No quiet target is the target of a hard-deny or data-class rule,
-/// so silencing never hides an attempt on them.
+/// No quiet target is the target of a hard-deny or data-class rule, a
+/// home directory, `/Volumes` or a temporary directory, so silencing never
+/// hides an attempt on them; `system-info` is quiet for one information
+/// type only.
 #[test]
 fn quiet_targets_are_not_hard_deny_targets() {
-    let mut policy = hard_deny_base();
-    policy.base = Base::V3;
     let hard: Vec<String> = macos_profile(&hard_deny_base())
         .lines()
         .filter(|l| l.starts_with("(deny") && !l.starts_with("(deny default"))
         .map(String::from)
         .collect();
-    for service in base::MACOS_V3_QUIET_SERVICES {
+    for service in base::MACOS_QUIET_SERVICES {
         assert!(hard.iter().all(|l| !l.contains(service)), "{service}");
+        // The service-handoff class denies `com.apple.lsd.` by prefix.
+        assert!(!service.starts_with("com.apple.lsd."), "{service}");
+        assert!(!service.contains('*'), "{service}");
     }
     for path in ["/dev/dtracehelper", "/dev/tty"] {
         assert!(
@@ -375,98 +324,7 @@ fn quiet_targets_are_not_hard_deny_targets() {
             "{path}"
         );
     }
-    // V3's quiet denies, without the process-access class's early deny.
-    let quiet: Vec<String> = macos_profile(&policy)
-        .lines()
-        .filter(|l| l.ends_with(" (with no-report))") && !l.contains("process-info-pidinfo"))
-        .map(String::from)
-        .collect();
-    assert_eq!(quiet.len(), 3, "{quiet:?}");
-}
-
-/// On Linux, V3 is V2.
-#[test]
-fn v3_lowers_like_v2_on_linux() {
-    for (name, mut policy) in reference_policies() {
-        for target in targets().into_iter().filter(|t| *t != Target::MacOs) {
-            policy.base = Base::V2;
-            let v2 = lower(&policy, target, &allow_all());
-            policy.base = Base::V3;
-            let v3 = lower(&policy, target, &allow_all());
-            assert_eq!(v2, v3, "{name} on {target}");
-        }
-    }
-}
-
-/// The quiet denies base V4 adds to V3's, pinned: V4 is frozen at its first
-/// release.
-const MACOS_V4_ADDED: &[&str] = &[
-    r#"(deny file-read* (require-any (subpath "/Library/Developer/PrivateFrameworks/CoreDevice.framework") (subpath "/Library/Developer/PrivateFrameworks/CoreSimulator.framework")) (with no-report))"#,
-    r#"(deny mach-lookup (require-any (global-name "com.apple.analyticsd") (global-name "com.apple.analyticsd.messagetracer") (global-name "com.apple.system.logger")) (with no-report))"#,
-    r#"(deny system-info (info-type "vfs.disk-space") (with no-report))"#,
-];
-
-/// The one allow base V4 adds to V3's rules, pinned: certificate trust
-/// evaluation for TLS clients.
-const MACOS_V4_ALLOWED: &[&str] =
-    &[r#"(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))"#];
-
-/// V4 allows one service V3 does not: removing its added quiet lines and
-/// that allow gives the V3 profile of the same policy, for every reference
-/// policy.
-#[test]
-fn v4_is_v3_plus_quiet_denies() {
-    for (name, mut policy) in reference_policies() {
-        policy.base = Base::V3;
-        let v3 = macos_profile(&policy);
-        policy.base = Base::V4;
-        let v4 = macos_profile(&policy);
-        let added: Vec<&str> = v4
-            .lines()
-            .filter(|l| !v3.lines().any(|m| m == *l))
-            .collect();
-        // Under `Exec::Never`/`Program` the base keeps no exec; quiet
-        // denies carry none, so the lines are the same.
-        let expected: Vec<&str> = MACOS_V4_ADDED
-            .iter()
-            .chain(MACOS_V4_ALLOWED)
-            .copied()
-            .collect();
-        assert_eq!(added, expected, "{name}");
-        let stripped: String = v4
-            .lines()
-            .filter(|l| !expected.contains(l))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        assert_eq!(stripped, v3, "{name}");
-        // The quiet block comes before every allow.
-        let lines: Vec<&str> = v4.lines().collect();
-        let last_quiet = lines
-            .iter()
-            .rposition(|l| MACOS_V4_ADDED.contains(l))
-            .unwrap();
-        let first_allow = v4.lines().position(|l| l.starts_with("(allow")).unwrap();
-        assert!(last_quiet < first_allow, "{name}");
-    }
-}
-
-/// Every V4 quiet entry is named exactly and reaches no hard-deny or
-/// data-class target, no home directory, `/Volumes` or temporary directory;
-/// `system-info` is quiet for one information type only.
-#[test]
-fn v4_quiet_entries_follow_the_list_rules() {
-    let hard: Vec<String> = macos_profile(&hard_deny_base())
-        .lines()
-        .filter(|l| l.starts_with("(deny") && !l.starts_with("(deny default"))
-        .map(String::from)
-        .collect();
-    for service in base::MACOS_V4_QUIET_SERVICES {
-        assert!(hard.iter().all(|l| !l.contains(service)), "{service}");
-        // The service-handoff class denies `com.apple.lsd.` by prefix.
-        assert!(!service.starts_with("com.apple.lsd."), "{service}");
-        assert!(!service.contains('*'), "{service}");
-    }
-    for bundle in base::MACOS_V4_QUIET_BUNDLES {
+    for bundle in base::MACOS_QUIET_BUNDLES {
         assert!(hard.iter().all(|l| !l.contains(bundle)), "{bundle}");
         for root in [
             "/Users",
@@ -480,31 +338,35 @@ fn v4_quiet_entries_follow_the_list_rules() {
         }
         assert!(bundle.ends_with(".framework"), "one bundle: {bundle}");
     }
-    assert_eq!(base::MACOS_V4_QUIET_INFO_TYPES, ["vfs.disk-space"]);
-    // No quiet rule without a filter.
-    let mut policy = Policy::default();
-    policy.base = Base::V4;
-    for line in macos_profile(&policy)
-        .lines()
-        .filter(|l| l.ends_with(" (with no-report))"))
-    {
+    assert_eq!(base::MACOS_QUIET_INFO_TYPES, ["vfs.disk-space"]);
+    for line in quiet_lines(&macos_profile(&base(Tty::None))) {
         assert!(line.contains(" ("), "unfiltered: {line}");
         assert!(!line.starts_with("(deny system-info (with"), "{line}");
     }
 }
 
-/// On Linux, V4 is V2.
+/// The base's rules as text, the input of its revision: empty without a
+/// base, and changed by any rule, quiet or not.
 #[test]
-fn v4_lowers_like_v2_on_linux() {
-    for (name, mut policy) in reference_policies() {
-        for target in targets().into_iter().filter(|t| *t != Target::MacOs) {
-            policy.base = Base::V2;
-            let v2 = lower(&policy, target, &allow_all());
-            policy.base = Base::V4;
-            let v4 = lower(&policy, target, &allow_all());
-            assert_eq!(v2, v4, "{name} on {target}");
-        }
+fn rules_text_covers_every_rule() {
+    for system in [base::BaseSystem::MacOs, base::BaseSystem::Linux] {
+        assert!(base::rules_text(Base::None, system).is_empty());
+        assert!(!base::rules_text(Base::System, system).is_empty());
     }
+    let mac = base::rules_text(Base::System, base::BaseSystem::MacOs);
+    for needle in [
+        "com.apple.TrustEvaluationAgent",
+        "com.apple.logd",
+        "vfs.disk-space",
+        "/dev/ttys",
+    ] {
+        assert!(mac.contains(needle), "{needle}");
+    }
+    let linux = base::rules_text(Base::System, base::BaseSystem::Linux);
+    assert!(
+        linux.contains("/dev/pts") && linux.contains("/usr"),
+        "{linux}"
+    );
 }
 
 /// Under `Exec::Never` and `Exec::Program` the base reads and maps its code
@@ -512,7 +374,7 @@ fn v4_lowers_like_v2_on_linux() {
 #[test]
 fn program_only_settings_take_exec_from_the_base() {
     for exec in [Exec::Never, Exec::Program] {
-        for b in [Base::V1, Base::V2, Base::V3, Base::V4] {
+        for b in [Base::System] {
             let mut p = Policy::default();
             p.base = b;
             p.process.exec = exec;
@@ -571,7 +433,7 @@ fn program_only_settings_take_exec_from_the_base() {
 #[test]
 fn program_is_approximated_on_linux_only() {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.exec = Exec::Program;
     assert!(lower(&p, Target::MacOs, &LowerOptions::default()).is_ok());
     let target = Target::Linux {
@@ -616,7 +478,7 @@ fn program_only_settings_need_a_base_on_macos() {
         };
         assert_eq!(gaps[0].kind, GapKind::Unsupported);
         assert!(
-            gaps[0].to_string().contains("use Base::V1 or later"),
+            gaps[0].to_string().contains("use Base::System"),
             "{}",
             gaps[0]
         );

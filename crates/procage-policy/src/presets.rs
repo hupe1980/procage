@@ -1,8 +1,7 @@
-//! Data-driven hard-deny classes and frozen presets.
+//! Data-driven hard-deny classes and presets.
 //!
 //! **Hard-deny lists** (macOS; emitted last in every profile, case-folded,
-//! waivable only by class name; `trust-handoff` is at list version 2, the
-//! others at version 1):
+//! waivable only by class name):
 //!
 //! - [`HardDenyClass::Secrets`] denies reading and writing [`SECRETS_HOME`]
 //!   in every home under `/Users`.
@@ -25,7 +24,7 @@
 //!   Engines at other paths (a custom `DOCKER_HOST`) are not covered: hide
 //!   them in the policy.
 //!
-//! **Linux lists** (the same list versions; see [`linux_class_paths`]): homes are `/root`
+//! **Linux lists** (see [`linux_class_paths`]): homes are `/root`
 //! and every directory under `/home` ([`LINUX_HOMES`]).
 //!
 //! - `secrets`: [`SECRETS_HOME_LINUX`] in every home.
@@ -37,7 +36,7 @@
 //! - `persistence`: [`PERSISTENCE_HOME_LINUX`] in every home and
 //!   [`PERSISTENCE_SYSTEM_LINUX`].
 //!
-//! **Linux sockets** (version 1; see [`linux_socket_paths`]):
+//! **Linux sockets** (see [`linux_socket_paths`]):
 //!
 //! - `service-handoff`: the D-Bus buses and the systemd managers —
 //!   [`SERVICE_SOCKETS_LINUX`], [`SERVICE_SOCKET_DIRS_LINUX`], and in every
@@ -60,27 +59,26 @@
 //! approximation: paths created later are not covered) and tier T2 cannot
 //! enforce the class; the lowering table gives the details.
 //!
-//! **Presets** (frozen; use version 4). Each returns an ordinary [`Policy`]
-//! with the base profile of its version, the full hard-deny tier, an
-//! environment allowlist of [`PRESET_ENV`], and a [`PresetTag`]:
+//! **Presets**. Each returns an ordinary [`Policy`] with
+//! [`Base::System`], the full hard-deny tier, an environment allowlist of
+//! [`PRESET_ENV`], and a [`PresetTag`]:
 //!
 //! | Preset | Adds |
 //! |---|---|
-//! | [`minimal::v1`], [`minimal::v2`], [`minimal::v3`], [`minimal::v4`] | nothing |
-//! | [`agent_readonly::v1`] to [`agent_readonly::v4`] | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
-//! | [`agent_workspace::v1`] to [`agent_workspace::v4`] | as `agent_readonly`, plus write and exec on the workspace |
-//! | [`build::v1`] | as `agent_workspace`, plus loopback network |
-//! | [`build::v2`], [`build::v3`], [`build::v4`] | as `build::v1`, plus Unix sockets in the workspace |
+//! | [`minimal`] | nothing |
+//! | [`agent_readonly`] | read of the workspace, the `tmpdir` grant, fork, signals to self and children |
+//! | [`agent_workspace`] | as `agent_readonly`, plus write and exec on the workspace |
+//! | [`build`] | as `agent_workspace`, plus loopback network and Unix sockets in the workspace |
 //!
 //! Every preset that takes a workspace sets [`Policy::workdir`](crate::Policy::workdir)
-//! to it: a run whose command names no directory starts there. From
-//! version 4 those presets also accept, in [`Policy::accept`](crate::Policy::accept),
-//! the one approximation of their `tmpdir` grant on Linux,
+//! to it: a run whose command names no directory starts there. Those
+//! presets also accept, in [`Policy::accept`](crate::Policy::accept), the
+//! one approximation of their `tmpdir` grant on Linux,
 //! [`Construct::GrantTmpdir`](crate::Construct::GrantTmpdir): the run's
 //! private temporary directory is writable, so Landlock cannot keep the
-//! trust-handoff names out of it. `agent_readonly::v4` therefore builds a
-//! cage on macOS and both Linux tiers without options; the plan, `explain`
-//! and every receipt list the approximation.
+//! trust-handoff names out of it. `agent_readonly` therefore builds a cage
+//! on macOS and both Linux tiers without options; the plan, `explain` and
+//! every receipt list the approximation.
 //!
 //! Every preset keeps the default [`Lifetime::Run`](crate::Lifetime::Run):
 //! the processes a forking preset's child starts end with the run. On Linux
@@ -127,13 +125,12 @@ pub const SECRETS_HOME: &[&str] = &[
     "Library/Safari",
 ];
 
-/// Trust-handoff names, in any directory (list version 2: version 1 plus
-/// the git control files, hook managers and tools that start programs from
-/// project configuration). Every entry is read automatically by a program
+/// Trust-handoff names, in any directory: git's control files, shell
+/// startup files, hook managers and tools that start programs from project
+/// configuration. Every entry is read automatically by a program
 /// people run outside the sandbox, on a routine action, and its documented
 /// format can start a program without asking again after a change.
 pub const HANDOFF_ANYWHERE: &[&str] = &[
-    // Version 1.
     ".bash_profile",
     ".bashrc",
     ".cargo/config",
@@ -154,8 +151,8 @@ pub const HANDOFF_ANYWHERE: &[&str] = &[
     ".zprofile",
     ".zshenv",
     ".zshrc",
-    // Version 2: git control files (`commondir` redirects `config` and
-    // `hooks`; `config.worktree` is read with `extensions.worktreeConfig`).
+    // Git control files (`commondir` redirects `config` and `hooks`;
+    // `config.worktree` is read with `extensions.worktreeConfig`).
     ".git/commondir",
     ".git/config.worktree",
     // Login shells.
@@ -218,16 +215,14 @@ pub const HANDOFF_ANYWHERE: &[&str] = &[
     ".devcontainer.json",
 ];
 
-/// Trust-handoff paths, relative to each home (list version 2). A tool's
+/// Trust-handoff paths, relative to each home. A tool's
 /// home directory that also holds sessions, logs or packages is named by
 /// the entries that start programs, so the per-spawn link check stays
 /// small.
 pub const HANDOFF_HOME: &[&str] = &[
-    // Version 1.
     ".cargo/bin",
     ".local/bin",
     ".ssh/config",
-    // Version 2.
     ".codeium/windsurf/hooks.json",
     ".codeium/windsurf/mcp_config.json",
     ".config/devin/config.json",
@@ -521,27 +516,18 @@ pub fn git_entries() -> Vec<Glob> {
         .collect()
 }
 
-/// The common start of preset `name` on `base`: version N is on base VN.
-fn base(name: &str, base: Base) -> Policy {
-    let version = match base {
-        Base::V1 => 1,
-        Base::V2 => 2,
-        Base::V3 => 3,
-        Base::V4 => 4,
-        Base::None => unreachable!("every preset has a base"),
-    };
+/// The common start of preset `name`.
+fn start(name: &str) -> Policy {
     Policy {
-        base,
+        base: Base::System,
         env: EnvPolicy::Allowlist(PRESET_ENV.iter().map(|v| v.to_string()).collect()),
-        preset: Some(PresetTag {
-            name: name.into(),
-            version,
-        }),
+        preset: Some(PresetTag { name: name.into() }),
         ..Policy::default()
     }
 }
 
-fn workspace(p: &mut Policy, root: &AbsPath, access: &[Access]) {
+fn workspace(name: &str, root: &AbsPath, access: &[Access]) -> Policy {
+    let mut p = start(name);
     for &a in access {
         p.fs.push(FsRule::new(a, FsTarget::Subpath(root.clone())));
     }
@@ -552,142 +538,32 @@ fn workspace(p: &mut Policy, root: &AbsPath, access: &[Access]) {
     p.process.fork = true;
     p.process.signals = Signals::SelfAndChildren;
     p.workdir = Some(root.clone());
-    // From version 4 the preset states that the run's own temporary
-    // directory is outside the trust-handoff class on Linux (Landlock cannot
-    // deny inside it); earlier versions keep their meaning.
-    if p.base == Base::V4 {
-        p.accept.insert(crate::Construct::GrantTmpdir);
-    }
+    // The run's own temporary directory is outside the trust-handoff class
+    // on Linux (Landlock cannot deny inside it).
+    p.accept.insert(crate::Construct::GrantTmpdir);
+    p
 }
 
-/// `minimal`: a base profile and nothing else.
-pub mod minimal {
-    use super::*;
-
-    /// Version 1.
-    pub fn v1() -> Policy {
-        base("minimal", Base::V1)
-    }
-
-    /// Version 2: base profile V2.
-    pub fn v2() -> Policy {
-        base("minimal", Base::V2)
-    }
-
-    /// Version 3: base profile V3.
-    pub fn v3() -> Policy {
-        base("minimal", Base::V3)
-    }
-
-    /// Version 4: base profile V4.
-    pub fn v4() -> Policy {
-        base("minimal", Base::V4)
-    }
+/// `minimal`: the base and nothing else.
+pub fn minimal() -> Policy {
+    start("minimal")
 }
 
 /// `agent_readonly`: read a workspace, no network.
-pub mod agent_readonly {
-    use super::*;
-
-    /// Version 1.
-    pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", Base::V1);
-        workspace(&mut p, root, &[Access::Read]);
-        p
-    }
-
-    /// Version 2: as version 1 on base profile V2.
-    pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", Base::V2);
-        workspace(&mut p, root, &[Access::Read]);
-        p
-    }
-
-    /// Version 3: as version 2 on base profile V3.
-    pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", Base::V3);
-        workspace(&mut p, root, &[Access::Read]);
-        p
-    }
-
-    /// Version 4: as version 3 on base profile V4.
-    pub fn v4(root: &AbsPath) -> Policy {
-        let mut p = base("agent_readonly", Base::V4);
-        workspace(&mut p, root, &[Access::Read]);
-        p
-    }
+pub fn agent_readonly(root: &AbsPath) -> Policy {
+    workspace("agent_readonly", root, &[Access::Read])
 }
 
 /// `agent_workspace`: read, write and execute in a workspace, no network.
-pub mod agent_workspace {
-    use super::*;
-
-    /// Version 1.
-    pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", Base::V1);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p
-    }
-
-    /// Version 2: as version 1 on base profile V2.
-    pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", Base::V2);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p
-    }
-
-    /// Version 3: as version 2 on base profile V3.
-    pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", Base::V3);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p
-    }
-
-    /// Version 4: as version 3 on base profile V4.
-    pub fn v4(root: &AbsPath) -> Policy {
-        let mut p = base("agent_workspace", Base::V4);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p
-    }
+pub fn agent_workspace(root: &AbsPath) -> Policy {
+    workspace("agent_workspace", root, &[Access::Write, Access::Exec])
 }
 
-/// `build`: as `agent_workspace`, plus loopback network for test servers.
-pub mod build {
-    use super::*;
-
-    /// Version 1.
-    pub fn v1(root: &AbsPath) -> Policy {
-        let mut p = base("build", Base::V1);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p.net = Network::Loopback(Ports::Any);
-        p
-    }
-
-    /// Version 2: as version 1 on base profile V2, plus Unix sockets in the
-    /// workspace (test servers).
-    pub fn v2(root: &AbsPath) -> Policy {
-        let mut p = base("build", Base::V2);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p.net = Network::Loopback(Ports::Any);
-        p.ipc.unix_sockets = alloc::vec![root.clone()];
-        p
-    }
-
-    /// Version 3: as version 2 on base profile V3.
-    pub fn v3(root: &AbsPath) -> Policy {
-        let mut p = base("build", Base::V3);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p.net = Network::Loopback(Ports::Any);
-        p.ipc.unix_sockets = alloc::vec![root.clone()];
-        p
-    }
-
-    /// Version 4: as version 3 on base profile V4.
-    pub fn v4(root: &AbsPath) -> Policy {
-        let mut p = base("build", Base::V4);
-        workspace(&mut p, root, &[Access::Write, Access::Exec]);
-        p.net = Network::Loopback(Ports::Any);
-        p.ipc.unix_sockets = alloc::vec![root.clone()];
-        p
-    }
+/// `build`: as [`agent_workspace`], plus loopback network and Unix sockets
+/// in the workspace, for test servers.
+pub fn build(root: &AbsPath) -> Policy {
+    let mut p = workspace("build", root, &[Access::Write, Access::Exec]);
+    p.net = Network::Loopback(Ports::Any);
+    p.ipc.unix_sockets = alloc::vec![root.clone()];
+    p
 }

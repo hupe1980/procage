@@ -134,10 +134,7 @@ constructs! {
     SeatbeltLayer => "seatbelt-layer",
     LinuxLayer => "linux-layer",
     Hygiene => "hygiene",
-    BaseV1 => "base-v1",
-    BaseV2 => "base-v2",
-    BaseV3 => "base-v3",
-    BaseV4 => "base-v4",
+    BaseSystem => "base-system",
     TtyNewPty => "tty-new-pty",
     ProcOtherProcesses => "proc-other-processes",
     HdFcntlModify => "hd-fcntl-modify",
@@ -281,7 +278,7 @@ impl fmt::Display for CapabilityGap {
             GapKind::Approximation if self.construct == Construct::GrantTmpdir => f.write_str(
                 "only approximated: the trust-handoff names are not kept out of the run's \
                  private temporary directory (created empty for the run, removed when it \
-                 ends). Accept it in the policy's `accept` (presets v4 do), with \
+                 ends). Accept it in the policy's `accept` (presets do), with \
                  LowerOptions::accept_spawn_snapshot, or by name with \
                  LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=[\"grant-tmpdir\"], \
                  Node.js: allow: [\"grant-tmpdir\"])",
@@ -327,7 +324,7 @@ impl fmt::Display for CapabilityGap {
                 f.write_str(
                     "not supported without a base: every macOS program maps the system's \
                      code, which only a base allows when no Exec rule may exist; use \
-                     Base::V1 or later",
+                     Base::System",
                 )?
             }
             GapKind::Unsupported
@@ -499,7 +496,7 @@ impl LowerOptions {
     ///   directories, are covered;
     /// - `grant-tmpdir` on both tiers: the run's private temporary
     ///   directory, empty at spawn, is writable, so the `trust-handoff`
-    ///   names are not kept out of it (presets v4 accept this one in the
+    ///   names are not kept out of it (presets accept this one in the
     ///   policy).
     ///
     /// Paths created after the spawn are not covered by a mask; entries

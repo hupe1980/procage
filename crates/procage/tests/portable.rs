@@ -12,7 +12,7 @@ use procage::{Cage, CageError, CageOptions, Child, SpawnArgs, SpawnError};
 
 fn policy() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.grants.push(Grant {
         name: GrantName::new("data").unwrap(),
         access: Access::Read,

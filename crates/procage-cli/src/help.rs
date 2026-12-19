@@ -16,7 +16,7 @@ Commands:
   help      Print help for a command
 
 Examples:
-  procage run --preset agent_workspace@4 --workspace . -- make test
+  procage run --preset agent_workspace --workspace . -- make test
   procage check policy.json --target linux-t2
   procage explain -p policy.json write ~/.ssh/config
   procage diff old.json new.json
@@ -33,12 +33,12 @@ pub const RUN: &str = "\
 procage run: run a command in a cage, pass its status through, and show
 what the cage denied with the change that would allow each denial
 
-Usage: procage run (-p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage run (-p POLICY | --preset NAME [--workspace DIR])
                    [OPTIONS] -- COMMAND [ARG]...
 
 Policy:
   -p, --policy FILE      A policy file (format version 2); - for stdin
-  --preset NAME@V        A frozen preset, e.g. agent_workspace@4
+  --preset NAME          A preset, e.g. agent_workspace
   --workspace DIR        The preset's workspace (. for this directory)
 
 Additions (each listed after the run and in the report):
@@ -89,11 +89,11 @@ procage check: is a policy valid, and can this host (or a target) enforce
 it as written? If not, each gap with the argument that accepts it and what
 would lift it.
 
-Usage: procage check (POLICY | --preset NAME@V [--workspace DIR]) [OPTIONS]
+Usage: procage check (POLICY | --preset NAME [--workspace DIR]) [OPTIONS]
 
 Options:
   POLICY                 A policy file; - for stdin
-  --preset NAME@V        A frozen preset (with --workspace DIR)
+  --preset NAME          A preset (with --workspace DIR)
   --target T             Lower for T without probing: macos, linux-t1,
                          linux-t2, optionally :ABI (Landlock; default 11).
                          Without it: this host, as run would build the cage
@@ -113,12 +113,12 @@ procage explain: why the caged command may or may not read, write or
 execute a path, by which rule, and the narrowest policy edit that would
 allow a denied one
 
-Usage: procage explain (-p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage explain (-p POLICY | --preset NAME [--workspace DIR])
                        [OPTIONS] read|write|exec PATH
 
 Options:
   -p, --policy FILE      A policy file; - for stdin
-  --preset NAME@V        A frozen preset (with --workspace DIR)
+  --preset NAME          A preset (with --workspace DIR)
   --target T             Answer for T with PATH as written (made canonical
                          for T); without it, this host resolves PATH as a
                          spawn would
@@ -162,7 +162,7 @@ pub const LOWER: &str = "\
 procage lower: print what a policy lowers to: the Seatbelt profile for
 macOS, the plan for Linux. Diagnostic output; it may change in any release.
 
-Usage: procage lower (POLICY | -p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage lower (POLICY | -p POLICY | --preset NAME [--workspace DIR])
                      [--target T] [--accept CONSTRUCT]...
 
 Options:
@@ -194,16 +194,16 @@ Exit status: 0 printed, 2 an unknown version
 ";
 
 pub const PRESET: &str = "\
-procage preset: list the presets and their versions, or print one as a
+procage preset: list the presets, or print one as a
 policy file to start from
 
-Usage: procage preset [NAME@V [--workspace DIR]]
+Usage: procage preset [NAME [--workspace DIR]]
 
 Examples:
   procage preset
-  procage preset agent_workspace@4 --workspace . > policy.json
+  procage preset agent_workspace --workspace . > policy.json
 
-Exit status: 0 printed, 2 an unknown preset or version
+Exit status: 0 printed, 2 an unknown preset
 ";
 
 /// The help of a subcommand.

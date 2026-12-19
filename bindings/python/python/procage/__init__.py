@@ -6,7 +6,7 @@ JSON format; Python never writes sandbox rules itself.
 
     import procage
 
-    policy = procage.Policy.preset("agent_workspace", 4, workspace="/abs/project")
+    policy = procage.Policy.preset("agent_workspace", workspace="/abs/project")
     done = procage.run(policy, "git status", shell=True, text=True)
     print(done.returncode, done.stdout, done.violations)
 

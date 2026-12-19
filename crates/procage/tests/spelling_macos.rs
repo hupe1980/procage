@@ -44,11 +44,11 @@ fn literal(access: Access, p: impl AsRef<Path>) -> FsRule {
     FsRule::new(access, FsTarget::Literal(abs(p)))
 }
 
-/// Base profile V3 (ordinary programs start), exec of the system's
+/// The base (ordinary programs start), exec of the system's
 /// programs and read of `/` itself.
 fn base() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     for dir in ["/usr/lib", "/System", "/bin", "/usr/bin"] {
         p.fs.push(rule(Access::Exec, dir));
     }

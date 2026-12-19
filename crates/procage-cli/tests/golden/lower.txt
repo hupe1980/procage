@@ -1,7 +1,7 @@
 procage lower: print what a policy lowers to: the Seatbelt profile for
 macOS, the plan for Linux. Diagnostic output; it may change in any release.
 
-Usage: procage lower (POLICY | -p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage lower (POLICY | -p POLICY | --preset NAME [--workspace DIR])
                      [--target T] [--accept CONSTRUCT]...
 
 Options:

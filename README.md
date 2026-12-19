@@ -19,7 +19,7 @@ use procage::Cage;
 use procage::policy::{AbsPath, presets};
 
 let workspace = AbsPath::try_from(std::env::current_dir()?)?;
-let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
+let cage = Cage::new(&presets::agent_readonly(&workspace))?;
 let out = cage.output(&mut std::process::Command::new("ls"))?;
 print!("{}", String::from_utf8_lossy(&out.stdout));
 ```
@@ -37,7 +37,7 @@ Reaching crates.io, and nothing else:
 ```rust
 use procage::policy::{Allowlist, Network};
 
-let mut policy = presets::agent_workspace::v4(&workspace);
+let mut policy = presets::agent_workspace(&workspace);
 policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
 let out = Cage::new(&policy)?.output(std::process::Command::new("cargo").arg("fetch"))?;
 ```
@@ -47,7 +47,7 @@ From Python (`pip install procage`; macOS arm64 and Linux, CPython 3.11+ and fre
 ```python
 import procage
 
-policy = procage.Policy.preset("agent_readonly", 4, workspace="/path/to/project")
+policy = procage.Policy.preset("agent_readonly", workspace="/path/to/project")
 done = procage.run(policy, ["make"])  # runs in the workspace
 ```
 
@@ -56,7 +56,7 @@ From Node.js (`npm install procage`; macOS arm64 and Linux, Node.js 22.12+):
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_readonly", 4, { workspace: "/path/to/project" });
+const policy = Policy.preset("agent_readonly", { workspace: "/path/to/project" });
 const done = await run(policy, ["make"]);
 ```
 
@@ -64,7 +64,7 @@ From the shell (`cargo install procage-cli`; optional, the library needs
 no helper binary):
 
 ```sh
-procage run --preset agent_readonly@4 --workspace . -- make
+procage run --preset agent_readonly --workspace . -- make
 procage check policy.json --target linux-t2   # what a host cannot enforce, and why
 ```
 
@@ -111,8 +111,8 @@ procage check policy.json --target linux-t2   # what a host cannot enforce, and 
   completion with its violations and receipt. Errors say what to do
   (`{e:#}`, `hint()`). With the `tokio` feature, `Cage::spawn_async`
   returns an awaitable child, and violations arrive as a stream.
-- 📦 **Frozen presets and base profiles** that let ordinary programs and
-  developer tools start, and `Cage::exec` and `Cage::exec_session` for
+- 📦 **Presets and a base** that let ordinary programs and developer
+  tools start (receipts record the base's revision), and `Cage::exec` and `Cage::exec_session` for
   helpers that become the caged command.
 - 🚫 **Exec control.** `Exec::Never` runs the program and nothing after it
   (on Linux a seccomp supervisor counts the one exec); `Exec::Program`
@@ -143,7 +143,7 @@ kernel facts and all suites on each of these runners.
 T1 needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, the
 setting Ubuntu documents; the tests run as an ordinary user. CI also boots
 mainline kernels 5.15 to 7.3 (Landlock ABI 1 to 11). Untested: macOS 15
-and earlier (on 15.8.2 the developer tools fail under base V2 and later),
+and earlier (on 15.8.2 the developer tools fail under the base),
 Intel Macs.
 
 **Known limits:** no Linux PID namespace; loopback networking on Linux is

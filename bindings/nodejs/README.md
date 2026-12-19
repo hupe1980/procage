@@ -19,7 +19,7 @@ packed package, on Node.js 22.12 and 26.
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_workspace", 4, { workspace: "/abs/project" });
+const policy = Policy.preset("agent_workspace", { workspace: "/abs/project" });
 const done = await run(policy, "npm test", { shell: true, timeout: 600_000 });
 console.log(done.exitCode, done.stdout, done.violations);
 ```
@@ -111,7 +111,7 @@ Homebrew). A Node installed elsewhere (nvm, Volta, a CI tool cache) needs
 an exec rule for its directory:
 
 ```ts
-const doc = Policy.preset("agent_workspace", 4, { workspace }).toJSON();
+const doc = Policy.preset("agent_workspace", { workspace }).toJSON();
 doc.fs.push({ access: "exec", target: { subpath: path.dirname(fs.realpathSync(process.execPath)) } });
 const policy = Policy.fromJSON(doc);
 ```

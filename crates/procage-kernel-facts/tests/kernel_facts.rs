@@ -817,7 +817,7 @@ mod macos {
         result
     }
 
-    /// `(with no-report)`, which base V3 relies on: the quiet read is refused
+    /// `(with no-report)`, which the base relies on: the quiet read is refused
     /// and never logged (it would come before the default's line), the
     /// overridden one is allowed, the default deny is logged.
     fn m30(c: &Ctx) -> Check {

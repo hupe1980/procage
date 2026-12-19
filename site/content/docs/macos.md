@@ -44,7 +44,7 @@ and only then executes the target. If any step fails, the target never runs and 
 
 Before the first spawn, procage checks that the in-child apply method works on this macOS release (`procage::macos::probe()`); before the first forking spawn, it checks the query that finds a run's processes. Either failing is an `Unsupported` error, never a fallback to running unsandboxed.
 
-A denied file access fails with "Operation not permitted". Under `Base::V1` alone, common tools (`sh`, `bash`, `zsh`, `cat`, `sed`, `awk`, `perl`, `tar`) run, while the home directory, temporary files and the network stay refused. The [threat model](@/docs/threat-model.md) lists the escape canaries.
+A denied file access fails with "Operation not permitted". Under `Base::System` alone, common tools (`sh`, `bash`, `zsh`, `cat`, `sed`, `awk`, `perl`, `tar`) run, while the home directory, temporary files and the network stay refused. The [threat model](@/docs/threat-model.md) lists the escape canaries.
 
 ## Finding a run's processes
 
@@ -53,7 +53,7 @@ Seatbelt cannot filter `setsid`, so a descendant can leave the child's session a
 ## Limits
 
 - **Process introspection.** The `process-access` class denies reading other processes' arguments and environment (`kern.procargs*`), their information, task ports and signals; the run's own processes stay readable. `ps` (setuid) and `pgrep` (needs `sysmond`) fail in any cage.
-- A new macOS release can add probes that show up as violation records. CI runs weekly on the newest runner images; a needed entry becomes a new base version.
+- A new macOS release can add probes that show up as violation records. CI runs weekly on the newest runner images; a later release quiets them.
 - Apple may change or remove the private libsandbox interface in any release. procage reports a missing symbol or a failed probe as `Unsupported`, naming the macOS build.
 
 ## Useful calls

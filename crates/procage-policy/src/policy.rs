@@ -359,8 +359,12 @@ pub enum Tty {
     NewPty,
 }
 
-/// A curated, frozen set of rules that lets ordinary programs start (see
-/// [`crate::base`]). A policy has none unless it names a version.
+/// The rules that let ordinary programs and developer tools start (see
+/// [`crate::base`]). A policy has none unless it names one.
+///
+/// Quiet denies (benign probes kept out of the violation record) may change
+/// in any release; a new allow is a Security entry in the changelog.
+/// Receipts record the base's revision, a digest of its rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -372,27 +376,9 @@ pub enum Base {
     /// No base: only what the policy states.
     #[default]
     None,
-    /// Base profile version 1 (measured on macOS 26.6.2). Frozen.
-    V1,
-    /// Base profile version 2: version 1 plus what developer tools need
-    /// (measured on macOS 26.6.2 with Apple's tool shims, Xcode, the Command
-    /// Line Tools and Homebrew). Frozen.
-    V2,
-    /// Base profile version 3: version 2, with the benign probes every
-    /// program makes (logging services, the DTrace helper, `dirhelper`,
-    /// group membership, `/dev/tty` without a terminal) denied quietly, so
-    /// violation records show only what matters. It allows nothing version
-    /// 2 does not (measured on macOS 26.6.2). On Linux the same as version 2.
-    /// Frozen.
-    V3,
-    /// Base profile version 4: version 3, with the benign probes developer
-    /// tools make on macOS 27.2 also denied quietly (the free-space query,
-    /// Apple's private device and simulator frameworks, the remaining
-    /// logging and analytics services). It allows one thing version 3 does
-    /// not: the lookup of `com.apple.TrustEvaluationAgent`, without which
-    /// `/usr/bin/curl` fails every HTTPS request (measured on macOS
-    /// 27.2.1). On Linux the same as version 2. Frozen at its first release.
-    V4,
+    /// System code, data, devices and services, and developer tools (Xcode,
+    /// the Command Line Tools, Homebrew); benign probes denied quietly.
+    System,
 }
 
 /// A member of the hard-deny tier, emitted last in every plan.
@@ -538,8 +524,6 @@ impl fmt::Display for HardDenyClass {
 pub struct PresetTag {
     /// The preset's name, e.g. `agent_workspace`.
     pub name: String,
-    /// The preset's version.
-    pub version: u32,
 }
 
 /// A named slot for a path that is bound per spawn.
@@ -601,7 +585,7 @@ pub struct Policy {
     /// target can only approximate one of them, the cage is built and the
     /// plan, the receipt and `explain` list the approximation, as for
     /// [`LowerOptions::allow_degrade`](crate::LowerOptions::allow_degrade).
-    /// Part of the policy, so of its digest. Presets v4 accept
+    /// Part of the policy, so of its digest. Presets accept
     /// [`Construct::GrantTmpdir`](crate::Construct::GrantTmpdir) only.
     pub accept: BTreeSet<crate::lower::Construct>,
     /// Per-spawn grants.

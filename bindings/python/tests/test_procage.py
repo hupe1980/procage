@@ -54,7 +54,7 @@ class EscapeSubset(unittest.TestCase):
         self.ws = workspace()
         self.outside = workspace()
         Path(self.outside, "f").write_text("outside")
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws))
 
     def test_the_workspace_is_usable(self) -> None:
         done = sh(self.cage, "echo hi > f && cat f", cwd=self.ws)
@@ -115,13 +115,13 @@ class Policies(unittest.TestCase):
         with self.assertRaises(procage.PolicyError) as caught:
             procage.Policy.from_json('{"version": 1}')
         self.assertIn("version 2", str(caught.exception))
-        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
+        doc = json.loads(procage.Policy.preset("minimal").to_json())
         self.assertEqual(doc["version"], 2)
         doc["$schema"] = "https://example.invalid/policy.json"
         procage.Policy.from_json(json.dumps(doc))
 
     def test_a_proxy_policy_is_an_allowlist(self) -> None:
-        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
+        doc = json.loads(procage.Policy.preset("minimal").to_json())
         doc["net"] = {"proxy": ["example.com", "*.crates.io"]}
         again = json.loads(procage.Policy.from_json(json.dumps(doc)).to_json())
         self.assertEqual(again["net"], {"proxy": ["example.com", "*.crates.io"]})
@@ -130,31 +130,29 @@ class Policies(unittest.TestCase):
             procage.Policy.from_json(json.dumps(doc))
 
     def test_presets_need_a_known_name_and_an_absolute_workspace(self) -> None:
-        for args in (("nope", 3, "/tmp"), ("agent_workspace", 9, "/tmp"), ("agent_workspace", 3, "rel")):
+        for args in (("nope", "/tmp"), ("agent_workspace", "rel")):
             with self.assertRaises(procage.PolicyError, msg=str(args)):
                 procage.Policy.preset(*args)
         with self.assertRaises(procage.PolicyError):
-            procage.Policy.preset("agent_workspace", 4)
+            procage.Policy.preset("agent_workspace")
         # A trailing slash names the same directory.
-        procage.Policy.preset("agent_workspace", 4, workspace=workspace() + "/")
+        procage.Policy.preset("agent_workspace", workspace=workspace() + "/")
 
-    def test_preset_version_n_is_on_base_vn(self) -> None:
+    def test_presets_are_on_the_system_base(self) -> None:
         for name in ("minimal", "agent_readonly", "agent_workspace", "build"):
-            for version in (1, 2, 3, 4):
-                doc = json.loads(procage.Policy.preset(name, version, workspace=workspace()).to_json())
-                self.assertEqual(doc["base"], f"v{version}", (name, version))
-                self.assertEqual(doc["preset"]["version"], version, (name, version))
-            with self.assertRaises(procage.PolicyError):
-                procage.Policy.preset(name, 5, workspace=workspace())
+            ws = None if name == "minimal" else workspace()
+            doc = json.loads(procage.Policy.preset(name, workspace=ws).to_json())
+            self.assertEqual(doc["base"], "system", name)
+            self.assertEqual(doc["preset"], {"name": name})
 
     def test_json_round_trips(self) -> None:
-        p = procage.Policy.preset("agent_readonly", 4, workspace=workspace())
+        p = procage.Policy.preset("agent_readonly", workspace=workspace())
         again = procage.Policy.from_json(p.to_json())
         self.assertEqual(json.loads(again.to_json()), json.loads(p.to_json()))
 
     def test_a_gap_raises_with_the_gaps(self) -> None:
         # The other system's layer is an approximation either way.
-        doc = json.loads(procage.Policy.preset("minimal", 4).to_json())
+        doc = json.loads(procage.Policy.preset("minimal").to_json())
         if MACOS:
             doc["linux"] = {"syscalls_deny": [], "landlock_extra": []}
             construct = "linux-layer"
@@ -171,7 +169,7 @@ class Policies(unittest.TestCase):
     def test_a_gap_says_which_option_accepts_it(self) -> None:
         # The data classes are approximations a caller accepts by name; the
         # message says how, and nothing is accepted without it.
-        doc = json.loads(procage.Policy.preset("agent_workspace", 4, workspace=workspace()).to_json())
+        doc = json.loads(procage.Policy.preset("agent_workspace", workspace=workspace()).to_json())
         policy = procage.Policy.from_json(json.dumps(doc))
         if MACOS:
             doc["linux"] = {"syscalls_deny": [], "landlock_extra": []}
@@ -193,7 +191,7 @@ class Policies(unittest.TestCase):
     def test_exec_program_runs_the_program_only(self) -> None:
         # The program only, by the policy JSON; on Linux an approximation
         # accepted by name, which the gap spells out.
-        doc = {"version": 2, "base": "v1", "process": {"exec": "program", "fork": True}}
+        doc = {"version": 2, "base": "system", "process": {"exec": "program", "fork": True}}
         policy = procage.Policy.from_json(json.dumps(doc))
         if MACOS:
             c = procage.Cage(policy)
@@ -207,17 +205,17 @@ class Policies(unittest.TestCase):
 
     def test_an_allowed_construct_is_checked(self) -> None:
         with self.assertRaises(procage.PolicyError):
-            procage.Cage(procage.Policy.preset("minimal", 4), allow=["no-such-construct"])
+            procage.Cage(procage.Policy.preset("minimal"), allow=["no-such-construct"])
 
     def test_a_relaxation_name_is_checked(self) -> None:
         with self.assertRaises(procage.PolicyError):
-            procage.Cage(procage.Policy.preset("minimal", 4), relax=["waive:nope"])
+            procage.Cage(procage.Policy.preset("minimal"), relax=["waive:nope"])
 
 
 class Lifetime(unittest.TestCase):
     def setUp(self) -> None:
         self.ws = workspace()
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws))
 
     def test_collecting_a_run_kills_it(self) -> None:
         r = self.cage.spawn(["/bin/sleep", "300"], cwd=self.ws)
@@ -231,7 +229,7 @@ class Lifetime(unittest.TestCase):
             f"""
             import procage, sys
             cage = procage.Cage(
-                procage.Policy.preset("agent_workspace", 4, workspace={self.ws!r}),
+                procage.Policy.preset("agent_workspace", workspace={self.ws!r}),
                 {'' if MACOS else 'accept_spawn_snapshot=True, relax=["waive:trust-handoff"],'}
             )
             run = cage.spawn(["/bin/sleep", "300"], cwd={self.ws!r})
@@ -256,7 +254,7 @@ class Lifetime(unittest.TestCase):
 class Concurrency(unittest.TestCase):
     def setUp(self) -> None:
         self.ws = workspace()
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws))
 
     def test_spawns_from_several_threads_complete(self) -> None:
         errors: list[BaseException] = []
@@ -331,7 +329,7 @@ class LikeSubprocess(unittest.TestCase):
 
     def setUp(self) -> None:
         self.ws = Path(workspace())
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws))
 
     def test_text_shell_and_paths(self) -> None:
         done = procage.run(self.cage, "echo $((6*7))", shell=True, cwd=self.ws, text=True)
@@ -347,19 +345,19 @@ class LikeSubprocess(unittest.TestCase):
     def test_a_preset_runs_in_its_workspace(self) -> None:
         done = procage.run(self.cage, "pwd", shell=True, text=True)
         self.assertEqual(done.stdout.strip(), str(self.ws))
-        self.assertEqual(procage.Policy.preset("minimal", 4).workspace, None)
-        p = procage.Policy.preset("agent_workspace", 4, workspace=str(self.ws) + "/")
+        self.assertEqual(procage.Policy.preset("minimal").workspace, None)
+        p = procage.Policy.preset("agent_workspace", workspace=str(self.ws) + "/")
         self.assertEqual(str(p.workspace), str(self.ws))
-        doc = json.loads(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).to_json())
+        doc = json.loads(procage.Policy.preset("agent_workspace", workspace=self.ws).to_json())
         self.assertEqual(doc["workdir"], str(self.ws))
 
     def test_the_readonly_preset_runs_without_options(self) -> None:
-        # Presets v4 accept the run's own temporary directory by name; on
+        # The presets accept the run's own temporary directory by name; on
         # every OS and tier the read-only preset needs no option.
-        p = procage.Policy.preset("agent_readonly", 4, workspace=self.ws)
+        p = procage.Policy.preset("agent_readonly", workspace=self.ws)
         self.assertEqual(p.accept, ["grant-tmpdir"])
         self.assertEqual(json.loads(p.to_json())["accept"], ["grant-tmpdir"])
-        self.assertEqual(procage.Policy.preset("agent_readonly", 3, workspace=self.ws).accept, [])
+        self.assertEqual(procage.Policy.preset("minimal").accept, [])
         done = procage.run(procage.Cage(p), ["ls"], text=True)
         self.assertEqual(done.returncode, 0)
 
@@ -374,7 +372,7 @@ class Records(unittest.TestCase):
     def test_violations_name_what_was_denied(self) -> None:
         ws, outside = workspace(), workspace()
         Path(outside, "f").write_text("x")
-        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws), violations=True)
+        c = cage(procage.Policy.preset("agent_workspace", workspace=ws), violations=True)
         if MACOS:
             done = sh(c, f"cat '{outside}/f'", cwd=ws)
             targets = [v["target"] for v in done.violations]
@@ -391,13 +389,13 @@ class Records(unittest.TestCase):
 
     def test_the_receipt_parses(self) -> None:
         ws = workspace()
-        done = procage.run(cage(procage.Policy.preset("agent_workspace", 4, workspace=ws)), ["/usr/bin/true"], cwd=ws)
+        done = procage.run(cage(procage.Policy.preset("agent_workspace", workspace=ws)), ["/usr/bin/true"], cwd=ws)
         self.assertEqual(done.returncode, 0)
         self.assertIn("backend", done.receipt)
 
     def test_an_undeclared_grant_is_refused(self) -> None:
         ws = workspace()
-        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws))
+        c = cage(procage.Policy.preset("agent_workspace", workspace=ws))
         with self.assertRaises(procage.GrantError) as caught:
             c.spawn(["/usr/bin/true"], grants={"nope": ws})
         self.assertIn("declare the grant", caught.exception.hint)
@@ -507,7 +505,7 @@ class Proxy(unittest.TestCase):
         self.ws = workspace()
         self.upstream = Upstream()
         self.addCleanup(self.upstream.close)
-        self.policy = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1"])
+        self.policy = procage.Policy.preset("agent_workspace", workspace=self.ws).with_proxy(["127.0.0.1"])
 
     def proxied(self, **kw) -> procage.Cage | None:
         """The proxied cage, or `None` on Linux T2 where a seccomp profile
@@ -555,7 +553,7 @@ class Proxy(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_the_receipt_shows_and_digests_the_allowlist(self) -> None:
-        other = procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_proxy(["127.0.0.1", "10.9.9.9"])
+        other = procage.Policy.preset("agent_workspace", workspace=self.ws).with_proxy(["127.0.0.1", "10.9.9.9"])
         if self.proxied() is None:
             return
         receipts = [
@@ -567,7 +565,7 @@ class Proxy(unittest.TestCase):
         self.assertEqual(receipts[1]["policy"]["net"], {"proxy": ["127.0.0.1/32", "10.9.9.9/32"]})
 
     def test_with_proxy_refuses_any_other_network(self) -> None:
-        base = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+        base = procage.Policy.preset("agent_workspace", workspace=self.ws)
         for net, name in (({"loopback": "any"}, "loopback"), ("ip", "ip"), ("all", "all")):
             with self.assertRaises(procage.PolicyError) as caught:
                 with_net(base, net).with_proxy(["crates.io"])
@@ -582,7 +580,7 @@ class Proxy(unittest.TestCase):
             self.assertIn(named, str(caught.exception))
 
     def test_the_cage_takes_no_proxy_option(self) -> None:
-        base = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+        base = procage.Policy.preset("agent_workspace", workspace=self.ws)
         with self.assertRaises(TypeError):
             procage.Cage(base, proxy=["127.0.0.1"])  # type: ignore[call-arg]
 
@@ -593,7 +591,7 @@ class Streams(unittest.TestCase):
         self.outside = workspace()
         for i in range(4):
             Path(self.outside, f"f{i}").write_text("x")
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws), violations=True)
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws), violations=True)
 
     def test_output_arrives_as_it_is_written(self) -> None:
         start = time.monotonic()
@@ -693,7 +691,7 @@ class Streams(unittest.TestCase):
             self.assertIsNone(r.poll())
 
     def test_no_stream_without_recording(self) -> None:
-        plain = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws))
+        plain = cage(procage.Policy.preset("agent_workspace", workspace=self.ws))
         with plain.spawn(["/usr/bin/true"], cwd=self.ws) as r:
             with self.assertRaises(procage.UnsupportedError):
                 r.violation_stream()
@@ -703,7 +701,7 @@ class Suggest(unittest.TestCase):
     def setUp(self) -> None:
         self.ws = workspace()
         self.outside = workspace()
-        self.policy = procage.Policy.preset("agent_workspace", 4, workspace=self.ws)
+        self.policy = procage.Policy.preset("agent_workspace", workspace=self.ws)
 
     def test_a_denied_write_suggests_that_path_and_the_retry_succeeds(self) -> None:
         # An existing file: Landlock grants only paths that exist at spawn.
@@ -741,7 +739,7 @@ class Suggest(unittest.TestCase):
         again = sh(retry, f"echo x > '{target}'", cwd=self.ws)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(Path(target).read_text(), "x\n")
-        self.assertEqual(json.loads(self.policy.to_json()), json.loads(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).to_json()))
+        self.assertEqual(json.loads(self.policy.to_json()), json.loads(procage.Policy.preset("agent_workspace", workspace=self.ws).to_json()))
 
     def test_a_protect_rule_suggestion_weakens(self) -> None:
         locked = f"{self.ws}/locked"
@@ -767,7 +765,7 @@ class Explain(unittest.TestCase):
 
     def test_a_protected_path_is_explained_denied_and_the_kernel_agrees(self) -> None:
         p = with_rule(
-            procage.Policy.preset("agent_workspace", 4, workspace=self.ws),
+            procage.Policy.preset("agent_workspace", workspace=self.ws),
             {"access": "protect", "target": {"subpath": self.locked}},
         )
         if tier() == "T2":
@@ -790,7 +788,7 @@ class Explain(unittest.TestCase):
     def test_a_diff_lists_the_added_grant_per_target(self) -> None:
         # Linux keeps the trust-handoff class beside a write grant only as
         # approximated (T1) or waived (T2), as a Linux cage would need.
-        doc = json.loads(procage.Policy.preset("agent_readonly", 4, workspace=self.ws).to_json())
+        doc = json.loads(procage.Policy.preset("agent_readonly", workspace=self.ws).to_json())
         doc["waive"] = ["trust-handoff"]
         a = procage.Policy.from_json(json.dumps(doc))
         b = with_rule(a, {"access": "write", "target": {"subpath": f"{self.ws}/out"}})
@@ -815,7 +813,7 @@ class Explain(unittest.TestCase):
 class Terminal(unittest.TestCase):
     def setUp(self) -> None:
         self.ws = workspace()
-        self.cage = cage(procage.Policy.preset("agent_workspace", 4, workspace=self.ws).with_new_pty())
+        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws).with_new_pty())
 
     def test_the_run_has_a_terminal_of_its_own(self) -> None:
         script = "tty; read a; stty size; read b; stty size; echo got:$b"
@@ -856,7 +854,7 @@ class Terminal(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cage.spawn(["/usr/bin/true"], stdout="pipe")
         with self.assertRaises(procage.PolicyError):
-            procage.Policy.preset("minimal", 4).with_new_pty().with_new_pty()
+            procage.Policy.preset("minimal").with_new_pty().with_new_pty()
 
 
 class FreeThreading(unittest.TestCase):
@@ -864,7 +862,7 @@ class FreeThreading(unittest.TestCase):
         # Linux sends a child the parent-death signal when the thread that
         # spawned it exits; the binding spawns on a thread that never does.
         ws = workspace()
-        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws))
+        c = cage(procage.Policy.preset("agent_workspace", workspace=ws))
         started: list[procage.Run] = []
         t = threading.Thread(target=lambda: started.append(c.spawn(["/bin/sh", "-c", "sleep 1; echo alive"])))
         t.start()
@@ -875,7 +873,7 @@ class FreeThreading(unittest.TestCase):
 
     def test_sixteen_threads_share_a_cage(self) -> None:
         ws = workspace()
-        c = cage(procage.Policy.preset("agent_workspace", 4, workspace=ws), violations=True)
+        c = cage(procage.Policy.preset("agent_workspace", workspace=ws), violations=True)
         pids: list[int] = []
         errors: list[BaseException] = []
         lock = threading.Lock()

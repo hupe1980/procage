@@ -29,7 +29,7 @@ fn main() {
 fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = AbsPath::try_from(std::env::current_dir()?)?;
     let cage = Cage::with_options(
-        &presets::agent_workspace::v3(&workspace),
+        &presets::agent_workspace(&workspace),
         &CageOptions::default().with_violations(),
     )?;
     let mut out = std::io::stdout().lock();

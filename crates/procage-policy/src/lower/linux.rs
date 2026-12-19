@@ -735,22 +735,11 @@ pub(super) fn lower(
     let base_from = landlock.rules.len();
     match policy.base {
         Base::None => {}
-        Base::V1 => {
-            ledger.outcome(Construct::BaseV1, Outcome::Exact, None, "");
+        Base::System => {
+            ledger.outcome(Construct::BaseSystem, Outcome::Exact, None, "");
             landlock
                 .rules
-                .extend(crate::base::linux_v1(policy.tty, handled));
-        }
-        Base::V2 | Base::V3 | Base::V4 => {
-            let construct = match policy.base {
-                Base::V3 => Construct::BaseV3,
-                Base::V4 => Construct::BaseV4,
-                _ => Construct::BaseV2,
-            };
-            ledger.outcome(construct, Outcome::Exact, None, "");
-            landlock
-                .rules
-                .extend(crate::base::linux_v2(policy.tty, handled));
+                .extend(crate::base::linux_allow(policy.tty, handled));
         }
     }
     // Under `Never` and `Program` the base keeps reading its code but

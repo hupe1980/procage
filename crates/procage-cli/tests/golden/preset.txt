@@ -1,10 +1,10 @@
-procage preset: list the presets and their versions, or print one as a
+procage preset: list the presets, or print one as a
 policy file to start from
 
-Usage: procage preset [NAME@V [--workspace DIR]]
+Usage: procage preset [NAME [--workspace DIR]]
 
 Examples:
   procage preset
-  procage preset agent_workspace@4 --workspace . > policy.json
+  procage preset agent_workspace --workspace . > policy.json
 
-Exit status: 0 printed, 2 an unknown preset or version
+Exit status: 0 printed, 2 an unknown preset

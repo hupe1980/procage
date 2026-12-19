@@ -588,22 +588,10 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
     };
     match policy.base {
         Base::None => {}
-        Base::V1 => {
-            ledger.outcome(Construct::BaseV1, Outcome::Exact, None, "");
-            allow.extend(base(crate::base::macos_v1(policy.tty)));
-        }
-        Base::V2 | Base::V3 | Base::V4 => {
-            let (construct, rules) = match policy.base {
-                Base::V3 => (Construct::BaseV3, crate::base::macos_v3_quiet()),
-                Base::V4 => (Construct::BaseV4, crate::base::macos_v4_quiet()),
-                _ => (Construct::BaseV2, Vec::new()),
-            };
-            ledger.outcome(construct, Outcome::Exact, None, "");
-            quiet.extend(base(rules));
-            allow.extend(base(crate::base::macos_v2(policy.tty)));
-            if policy.base == Base::V4 {
-                allow.extend(base(crate::base::macos_v4_allow()));
-            }
+        Base::System => {
+            ledger.outcome(Construct::BaseSystem, Outcome::Exact, None, "");
+            quiet.extend(base(crate::base::macos_quiet()));
+            allow.extend(base(crate::base::macos_allow(policy.tty)));
             let paths = policy
                 .fs
                 .iter()
@@ -613,7 +601,7 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
                 })
                 .chain(&policy.ipc.unix_sockets);
             allow.extend(base(
-                crate::base::macos_v2_ancestors(paths).into_iter().collect(),
+                crate::base::macos_ancestors(paths).into_iter().collect(),
             ));
         }
     }

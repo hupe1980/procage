@@ -19,7 +19,7 @@ platform runs the binding's tests in CI on 3.11, 3.15 and 3.15t.
 ```python
 import procage
 
-policy = procage.Policy.preset("agent_workspace", 4, workspace="/abs/project")
+policy = procage.Policy.preset("agent_workspace", workspace="/abs/project")
 done = procage.run(policy, "make test", shell=True, text=True, timeout=600)
 print(done.returncode, done.stdout)
 ```

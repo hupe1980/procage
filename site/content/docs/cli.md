@@ -32,11 +32,11 @@ It reads no configuration file and no environment variable, so a command line me
 ## Run a command in a cage
 
 ```sh
-procage run --preset agent_workspace@4 --workspace . -- make test
+procage run --preset agent_workspace --workspace . -- make test
 procage run -p policy.json --write /tmp/out -- ./build.sh
 ```
 
-The policy is a file (`-p FILE`, `-` for standard input) or a frozen preset (`--preset NAME@V`, version required). The command starts in `-C DIR`, else the policy's `workdir`, else the current directory. Its standard streams are yours and its exit status is `procage`'s. After it exits, a summary goes to standard error (`-q` silences it; `--no-violations` records none):
+The policy is a file (`-p FILE`, `-` for standard input) or a preset (`--preset NAME`). The command starts in `-C DIR`, else the policy's `workdir`, else the current directory. Its standard streams are yours and its exit status is `procage`'s. After it exits, a summary goes to standard error (`-q` silences it; `--no-violations` records none):
 
 ```text
 procage: policy.json: exit status 3; enforced as written
@@ -151,8 +151,8 @@ The schema is editor support; `procage check` is the authority on what a policy 
 ## Start from a preset
 
 ```sh
-procage preset                                          # names and versions
-procage preset agent_workspace@4 --workspace . > policy.json
+procage preset                                          # the presets
+procage preset agent_workspace --workspace . > policy.json
 ```
 
 The printed policy is the preset as data; edit it and run it with `-p`. See [presets](@/docs/presets.md).

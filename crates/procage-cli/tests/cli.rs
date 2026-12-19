@@ -70,16 +70,16 @@ fn version_and_usage_errors() {
         "{err}"
     );
     // `run`'s usage errors are 125, like any refusal to start the command.
-    let out = procage(["run", "--preset", "minimal@4"]);
+    let out = procage(["run", "--preset", "minimal"]);
     assert_eq!(out.status.code(), Some(125));
     assert!(text(&out.stderr).contains("put it after `--`"));
-    let out = procage(["run", "--preset", "minimal@4", "--no-such", "--", "true"]);
+    let out = procage(["run", "--preset", "minimal", "--no-such", "--", "true"]);
     assert_eq!(out.status.code(), Some(125));
     // A help flag after `--` belongs to the command.
     let out = procage([
         "run",
         "--preset",
-        "minimal@4",
+        "minimal",
         "--dry-run",
         "--",
         "x",
@@ -92,7 +92,7 @@ fn version_and_usage_errors() {
 #[test]
 fn check_a_valid_policy_on_each_target() {
     let s = Scratch::new("check");
-    let p = s.write("p.json", r#"{"version": 2, "base": "v4"}"#);
+    let p = s.write("p.json", r#"{"version": 2, "base": "system"}"#);
     for target in ["macos", "linux-t1", "linux-t2:6"] {
         let out = procage([
             "check".as_ref(),
@@ -258,29 +258,26 @@ fn check_stops_reading_after_one_mebibyte() {
 fn check_is_fast_for_every_preset() {
     let s = Scratch::new("fast");
     for name in ["minimal", "agent_readonly", "agent_workspace", "build"] {
-        for v in 1..=4 {
-            let spec = format!("{name}@{v}");
-            let mut args = vec![
-                "check".to_string(),
-                "--preset".into(),
-                spec.clone(),
-                "--target".into(),
-                "linux-t1".into(),
-            ];
-            if name != "minimal" {
-                args.extend(["--workspace".into(), s.path().display().to_string()]);
-            }
-            let start = Instant::now();
-            let out = procage(&args);
-            let took = start.elapsed();
-            assert!(
-                matches!(out.status.code(), Some(0 | 1)),
-                "{spec}: {}",
-                text(&out.stderr)
-            );
-            // SC-006: under 100 ms (generous for a debug build on a loaded lane).
-            assert!(took < Duration::from_millis(1000), "{spec}: {took:?}");
+        let mut args = vec![
+            "check".to_string(),
+            "--preset".into(),
+            name.into(),
+            "--target".into(),
+            "linux-t1".into(),
+        ];
+        if name != "minimal" {
+            args.extend(["--workspace".into(), s.path().display().to_string()]);
         }
+        let start = Instant::now();
+        let out = procage(&args);
+        let took = start.elapsed();
+        assert!(
+            matches!(out.status.code(), Some(0 | 1)),
+            "{name}: {}",
+            text(&out.stderr)
+        );
+        // SC-006: under 100 ms (generous for a debug build on a loaded lane).
+        assert!(took < Duration::from_millis(1000), "{name}: {took:?}");
     }
 }
 
@@ -335,13 +332,7 @@ fn explain_names_the_rule_and_the_remedy() {
     // yet is answered for its form, and said so.
     let out = Command::new(exe())
         .current_dir(&s.0)
-        .args([
-            "explain",
-            "--preset",
-            "agent_workspace@4",
-            "--workspace",
-            ".",
-        ])
+        .args(["explain", "--preset", "agent_workspace", "--workspace", "."])
         .args(["write", "not/yet/there"])
         .args(support::host_consent())
         .output()
@@ -356,9 +347,9 @@ fn diff_lists_what_changed_per_target() {
     let s = Scratch::new("diff");
     let old = s.write(
         "old.json",
-        r#"{"version": 2, "base": "v4", "fs": [{"access": "read", "target": {"subpath": "/w"}}]}"#,
+        r#"{"version": 2, "base": "system", "fs": [{"access": "read", "target": {"subpath": "/w"}}]}"#,
     );
-    let new = s.write("new.json", r#"{"version": 2, "base": "v4", "fs": [{"access": "read", "target": {"subpath": "/w"}}, {"access": "read", "target": {"subpath": "/data"}}]}"#);
+    let new = s.write("new.json", r#"{"version": 2, "base": "system", "fs": [{"access": "read", "target": {"subpath": "/w"}}, {"access": "read", "target": {"subpath": "/data"}}]}"#);
     let out = procage(["diff".as_ref(), old.as_os_str(), old.as_os_str()]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     let out = procage([
@@ -414,7 +405,7 @@ fn diff_lists_what_changed_per_target() {
 #[test]
 fn lower_prints_the_profile_or_the_plan() {
     let s = Scratch::new("lower");
-    let p = s.write("p.json", r#"{"version": 2, "base": "v4"}"#);
+    let p = s.write("p.json", r#"{"version": 2, "base": "system"}"#);
     let out = procage([
         "lower".as_ref(),
         p.as_os_str(),
@@ -438,11 +429,11 @@ fn lower_prints_the_profile_or_the_plan() {
 fn presets_are_listed_and_printed() {
     let out = procage(["preset"]);
     assert_eq!(out.status.code(), Some(0));
-    assert!(text(&out.stdout).contains("agent_workspace@4 --workspace DIR"));
+    assert!(text(&out.stdout).contains("agent_workspace --workspace DIR"));
     let s = Scratch::new("preset");
     let out = procage([
         "preset".as_ref(),
-        "agent_readonly@4".as_ref(),
+        "agent_readonly".as_ref(),
         "--workspace".as_ref(),
         s.path().as_os_str(),
     ]);
@@ -452,7 +443,7 @@ fn presets_are_listed_and_printed() {
     assert_eq!(doc["workdir"], json!(s.path().to_str().unwrap()));
     let out = procage(["preset", "agent_readonly"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("agent_readonly@4"));
+    assert!(text(&out.stderr).contains("agent_readonly"));
 }
 
 /// SR-006: nothing but the arguments changes a policy.
@@ -462,7 +453,7 @@ fn no_file_or_variable_changes_the_effective_policy() {
     let home = Scratch::new("home");
     let dry = |ambient: bool| {
         let mut cmd = Command::new(exe());
-        cmd.args(["run", "--preset", "agent_workspace@4", "--workspace"])
+        cmd.args(["run", "--preset", "agent_workspace", "--workspace"])
             .arg(s.path())
             .args(["--write", "/tmp/added", "--dry-run", "--", "true"])
             .current_dir(s.path())

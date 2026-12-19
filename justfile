@@ -257,7 +257,6 @@ escape:
     @echo "==> gate: escape (macOS)"
     cargo test --locked -p procage --test escape_macos --test spelling_macos
     PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
-    PROCAGE_ESCAPE_BASE=v4 PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
     PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_macos --test tokio --test proxy
 
 # The README's quick start, verbatim, in a fresh workspace (a local disk:

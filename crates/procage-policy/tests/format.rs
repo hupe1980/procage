@@ -142,7 +142,7 @@ fn workdir_must_be_granted() {
     assert!(p.validate().is_ok());
     p.fs.push(FsRule::tree(Access::Hide, AbsPath::new("/work").unwrap()));
     assert!(p.validate().is_err());
-    let preset = presets::agent_readonly::v3(&AbsPath::new("/w").unwrap());
+    let preset = presets::agent_readonly(&AbsPath::new("/w").unwrap());
     assert_eq!(preset.workdir, Some(AbsPath::new("/w").unwrap()));
     assert!(preset.validate().is_ok());
 }
@@ -281,13 +281,13 @@ fn same_user_signals_have_a_kebab_name() {
 #[test]
 fn accept_is_written_by_name_and_only_when_set() {
     let w = AbsPath::new("/work").unwrap();
-    let v3 = presets::agent_readonly::v3(&w);
-    let text = serde_json::to_value(&v3).unwrap();
+    let minimal = presets::minimal();
+    let text = serde_json::to_value(&minimal).unwrap();
     assert!(text.get("accept").is_none(), "{text}");
-    let v4 = presets::agent_readonly::v4(&w);
-    let text = serde_json::to_value(&v4).unwrap();
+    let readonly = presets::agent_readonly(&w);
+    let text = serde_json::to_value(&readonly).unwrap();
     assert_eq!(text["accept"], json!(["grant-tmpdir"]));
-    assert_eq!(round_trip(&v4), v4);
+    assert_eq!(round_trip(&readonly), readonly);
     let err = read(json!({"version": 2, "accept": ["no-such-construct"]})).unwrap_err();
     assert!(err.contains("no-such-construct"), "{err}");
 }

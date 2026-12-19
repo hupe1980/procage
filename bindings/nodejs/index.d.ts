@@ -43,13 +43,13 @@ export type PresetName = "minimal" | "agent_readonly" | "agent_workspace" | "bui
 export class Policy {
   private constructor();
   /** Every preset but `minimal` needs an absolute workspace, which becomes the policy's `workdir`. */
-  static preset(name: PresetName, version: 1 | 2 | 3 | 4, options?: { workspace?: string | URL }): Policy;
+  static preset(name: PresetName, options?: { workspace?: string | URL }): Policy;
   /** A policy from the policy format, version 2; another version or an unknown field throws `PolicyError`. */
   static fromJSON(doc: string | object): Policy;
   toJSON(): object;
   /** The policy's `workdir` (a preset's workspace): where its runs start; else `null`. */
   readonly workspace: string | null;
-  /** The approximations the policy accepts, by construct name (presets v4 accept `"grant-tmpdir"`); a cage also accepts what its options name. */
+  /** The approximations the policy accepts, by construct name (presets accept `"grant-tmpdir"`); a cage also accepts what its options name. */
   readonly accept: readonly string[];
   /** Whether the policy's runs get a terminal of their own (`withNewPty`). */
   readonly newPty: boolean;

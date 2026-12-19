@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn with_proxy_applies_only_to_a_policy_without_network() {
-        let p = presets::agent_workspace::v4(&ws());
+        let p = presets::agent_workspace(&ws());
         let q = with_proxy(&p, &["crates.io".into()]).unwrap();
         assert!(matches!(q.net, Network::Proxy(_)));
         assert_eq!(p.net, Network::None);
@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn with_new_pty_applies_only_to_a_policy_without_a_terminal() {
-        let p = presets::minimal::v4();
+        let p = presets::minimal();
         let q = with_new_pty(&p).unwrap();
         assert!(has_new_pty(&q) && !has_new_pty(&p));
         assert!(with_new_pty(&q).is_err());
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_diff_lists_the_added_grant_for_each_target() {
-        let a = presets::agent_readonly::v4(&ws());
+        let a = presets::agent_readonly(&ws());
         let mut b = a.clone();
         b.fs.push(pp::FsRule::new(
             pp::Access::Write,

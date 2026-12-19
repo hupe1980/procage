@@ -125,36 +125,23 @@ pub struct Policy {
 #[napi]
 impl Policy {
     /// A preset by name (`minimal`, `agent_readonly`, `agent_workspace`,
-    /// `build`) and version (1 to 4); every preset but `minimal` needs an
-    /// absolute workspace, which becomes the policy's `workdir`: where its
-    /// runs start.
+    /// `build`); every preset but `minimal` needs an absolute workspace,
+    /// which becomes the policy's `workdir`: where its runs start.
     #[napi(factory)]
-    pub fn preset(name: String, version: u32, workspace: Option<String>) -> Result<Policy> {
-        use pp::presets::{agent_readonly, agent_workspace, build, minimal};
+    pub fn preset(name: String, workspace: Option<String>) -> Result<Policy> {
+        use pp::presets;
         let root = || -> Result<AbsPath> {
             let path = workspace
                 .as_deref()
                 .ok_or_else(|| policy_error(format!("preset {name} needs a workspace")))?;
             AbsPath::new(path).map_err(|e| policy_error(format!("workspace {path}: {e}")))
         };
-        let inner = match (name.as_str(), version) {
-            ("minimal", 1) => minimal::v1(),
-            ("minimal", 2) => minimal::v2(),
-            ("minimal", 3) => minimal::v3(),
-            ("minimal", 4) => minimal::v4(),
-            ("agent_readonly", 1) => agent_readonly::v1(&root()?),
-            ("agent_readonly", 2) => agent_readonly::v2(&root()?),
-            ("agent_readonly", 3) => agent_readonly::v3(&root()?),
-            ("agent_readonly", 4) => agent_readonly::v4(&root()?),
-            ("agent_workspace", 1) => agent_workspace::v1(&root()?),
-            ("agent_workspace", 2) => agent_workspace::v2(&root()?),
-            ("agent_workspace", 3) => agent_workspace::v3(&root()?),
-            ("agent_workspace", 4) => agent_workspace::v4(&root()?),
-            ("build", 1) => build::v1(&root()?),
-            ("build", 2) => build::v2(&root()?),
-            ("build", 3) => build::v3(&root()?),
-            ("build", 4) => build::v4(&root()?),
-            _ => return Err(policy_error(format!("no preset {name} version {version}"))),
+        let inner = match name.as_str() {
+            "minimal" => presets::minimal(),
+            "agent_readonly" => presets::agent_readonly(&root()?),
+            "agent_workspace" => presets::agent_workspace(&root()?),
+            "build" => presets::build(&root()?),
+            _ => return Err(policy_error(format!("no preset {name}"))),
         };
         Ok(Policy { inner })
     }
@@ -183,7 +170,7 @@ impl Policy {
             .map(|p| String::from_utf8_lossy(p.as_bytes()).into_owned())
     }
 
-    /// The approximations the policy accepts, by construct name (presets v4
+    /// The approximations the policy accepts, by construct name (presets
     /// accept `grant-tmpdir`); a cage also accepts what its options name.
     #[napi(getter)]
     pub fn accept(&self) -> Vec<String> {

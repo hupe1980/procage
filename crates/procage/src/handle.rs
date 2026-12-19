@@ -69,7 +69,7 @@ impl Cage {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use procage::{Cage, policy::presets};
     ///
-    /// let cage = Cage::new(&presets::minimal::v4())?;
+    /// let cage = Cage::new(&presets::minimal())?;
     /// let out = cage.output(&mut std::process::Command::new("/bin/echo").arg("hi"))?;
     /// assert_eq!(out.stdout, b"hi\n");
     /// # Ok(())

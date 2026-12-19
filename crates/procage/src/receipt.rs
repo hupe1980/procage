@@ -1,7 +1,7 @@
 //! Receipts: the record of how one run was caged.
 //!
 //! A [`Receipt`] says which policy a run had (by digest), from which preset
-//! and base, on which backend and tier, on which OS build or kernel, what the
+//! and base (with the base's revision), on which backend and tier, on which OS build or kernel, what the
 //! cage accepted short of the policy (approximations, `fit` relaxations,
 //! waived hard-deny classes), what was reported denied, and how the run
 //! ended. A harness stores it with the command's output as evidence that the
@@ -32,6 +32,7 @@
 
 use std::sync::Arc;
 
+use procage_policy::base::BaseSystem;
 use procage_policy::{Base, Construct, HardDenyClass, Policy, PresetTag, Relaxed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -47,14 +48,43 @@ const VERSION: u32 = 1;
 /// The canonical form is the versioned policy format of a copy whose
 /// order-insensitive lists are sorted (file rules, grants, Unix-socket paths,
 /// the environment lists, the Linux layer); the Seatbelt layer keeps its
-/// order, which changes its meaning. Two policies that differ in any rule
-/// have different digests; the same policy has the same digest on every
-/// system.
+/// order, which changes its meaning. With a base, the base's rules on
+/// every system follow the document, so the digest changes when the base
+/// does. Two policies that differ in any rule have different digests; the
+/// same policy has the same digest on every system.
 pub fn policy_digest(policy: &Policy) -> String {
     let canonical = canonical(policy);
-    let json = serde_json::to_vec(&canonical)
+    let mut input = serde_json::to_vec(&canonical)
         .unwrap_or_else(|_| unreachable!("a policy always serialises: its fields are plain data"));
-    let digest = Sha256::digest(&json);
+    if policy.base != Base::None {
+        for system in [BaseSystem::MacOs, BaseSystem::Linux] {
+            input.push(0);
+            input.extend(procage_policy::base::rules_text(policy.base, system).as_bytes());
+        }
+    }
+    hex_digest(&input)
+}
+
+/// The revision of `base` on `system`: the SHA-256 digest of its rules
+/// ([`procage_policy::base::rules_text`]), written `sha256:<hex>`; `None`
+/// for [`Base::None`]. The base's quiet rules may change in any release, so
+/// the revision says which rules a run had.
+pub fn base_revision(base: Base, system: BaseSystem) -> Option<String> {
+    (base != Base::None)
+        .then(|| hex_digest(procage_policy::base::rules_text(base, system).as_bytes()))
+}
+
+/// The base's system on this host.
+pub(crate) fn host_system() -> BaseSystem {
+    if cfg!(target_os = "macos") {
+        BaseSystem::MacOs
+    } else {
+        BaseSystem::Linux
+    }
+}
+
+fn hex_digest(input: &[u8]) -> String {
+    let digest = Sha256::digest(input);
     let mut out = String::from("sha256:");
     for byte in digest {
         out.push_str(&format!("{byte:02x}"));
@@ -107,8 +137,12 @@ pub struct Receipt {
     /// The preset the policy was built from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<PresetTag>,
-    /// The base profile.
+    /// The base.
     pub base: Base,
+    /// [`base_revision`] of the base on the run's system (absent without a
+    /// base).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<String>,
     /// The names of the grants bound for this run, sorted (never paths).
     pub grants: Vec<String>,
     /// The backend and the host it ran on.
@@ -345,6 +379,7 @@ pub(crate) struct CageFacts {
     policy: Option<Policy>,
     preset: Option<PresetTag>,
     base: Base,
+    base_revision: Option<String>,
     backend: ReceiptBackend,
     approximations: Vec<ReceiptApproximation>,
     relaxations: Vec<ReceiptRelaxation>,
@@ -377,6 +412,7 @@ impl CageFacts {
             policy: include_policy.then(|| policy.clone()),
             preset: policy.preset.clone(),
             base: policy.base,
+            base_revision: base_revision(policy.base, host_system()),
             backend,
             approximations,
             relaxations,
@@ -443,6 +479,7 @@ impl RunFacts {
             policy: c.policy.clone(),
             preset: c.preset.clone(),
             base: c.base,
+            base_revision: c.base_revision.clone(),
             grants: self.grants.clone(),
             backend: c.backend.clone(),
             enforced_as_written: approximations.is_empty()

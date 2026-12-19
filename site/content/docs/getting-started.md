@@ -31,7 +31,7 @@ use procage::policy::{AbsPath, Access, Base, FsRule, Policy};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut policy = Policy::default(); // denies everything
-    policy.base = Base::V4; // what ordinary programs and developer tools need to start
+    policy.base = Base::System; // what ordinary programs and developer tools need to start
     policy.fs.push(FsRule::tree(Access::Read, AbsPath::new("/tmp/project")?));
 
     let cage = Cage::new(&policy)?; // lowered (and on macOS compiled) once
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - `Policy::default()` grants nothing: no files, network, process creation, environment or terminal.
-- `Base::V4` lets ordinary programs and developer tools start; it grants nothing in your home. See [base profiles](@/docs/policies.md#base-profiles).
+- `Base::System` lets ordinary programs and developer tools start; it grants nothing in your home. See [the base](@/docs/policies.md#the-base).
 - `Cage::new` resolves paths (macOS: `/tmp` becomes `/private/tmp`) and lowers the policy once. A `Cage` serves any number of spawns, from any thread.
 - `output` runs a `std::process::Command` to completion: standard input from `/dev/null`, output and error collected up to 64 MiB each (`CageOptions::with_output_limit`). `Output` has `status`, `stdout`, `stderr`, `violations`, `receipt`, `timed_out` and `truncated`.
 - `spawn` returns a `Child` instead (`wait`, `wait_timeout`, `take_stdout`, `output_timeout`, …). `kill` or dropping the handle ends the whole run. See [Lifetime](@/docs/lifetime-and-hygiene.md#lifetime).
@@ -56,12 +56,12 @@ Presets cover common shapes and carry the full hard-deny tier:
 use procage::policy::{presets, AbsPath};
 
 let workspace = AbsPath::new("/path/to/project")?;
-let policy = presets::agent_workspace::v4(&workspace); // read, write and exec in the workspace
+let policy = presets::agent_workspace(&workspace); // read, write and exec in the workspace
 ```
 
 A preset sets the policy's `workdir` to the workspace: a command without `current_dir` starts there. See [Presets](@/docs/presets.md).
 
-On Linux, `agent_readonly::v4` runs on both tiers as is. A writable workspace (`agent_workspace`, `build`) needs consent: on tier T1 `LowerOptions::accept_spawn_snapshot()`, on tier T2 a waiver of `trust-handoff`. The error names the option; see [Fitting a policy](@/docs/fitting.md).
+On Linux, `agent_readonly` runs on both tiers as is. A writable workspace (`agent_workspace`, `build`) needs consent: on tier T1 `LowerOptions::accept_spawn_snapshot()`, on tier T2 a waiver of `trust-handoff`. The error names the option; see [Fitting a policy](@/docs/fitting.md).
 
 ## Examples
 
@@ -83,7 +83,7 @@ use procage::{Cage, SpawnArgs};
 use procage::policy::{Access, Base, Grant, GrantName, Policy};
 
 let mut policy = Policy::default();
-policy.base = Base::V1;
+policy.base = Base::System;
 policy.grants.push(Grant { name: GrantName::new("data")?, access: Access::Read });
 
 let cage = Cage::new(&policy)?;

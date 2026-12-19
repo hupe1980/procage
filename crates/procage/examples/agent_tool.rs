@@ -40,7 +40,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         target.display()
     );
 
-    let mut policy = presets::agent_workspace::v3(&AbsPath::try_from(workspace.as_path())?);
+    let mut policy = presets::agent_workspace(&AbsPath::try_from(workspace.as_path())?);
     let first = tool(&policy, &script)?;
     println!("first run: {}", first.status);
     let mut approved = 0;

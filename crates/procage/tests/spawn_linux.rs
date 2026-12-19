@@ -62,7 +62,7 @@ fn t1(test: &str) -> bool {
 
 fn base() -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p
 }
 
@@ -1362,12 +1362,12 @@ fn t1_hide_leaves_nothing_readable() {
     );
 }
 
-/// Base V2 is V1 on Linux: the same programs run, on every tier.
+/// Ordinary programs run under the base, on every tier.
 #[test]
-fn base_v2_runs_programs_on_linux() {
+fn the_base_runs_programs_on_linux() {
     for tier in tiers() {
         let mut p = Policy::default();
-        p.base = procage::policy::Base::V2;
+        p.base = procage::policy::Base::System;
         p.process.fork = true;
         let cage = Cage::with_options(&p, &options(tier)).unwrap();
         let mut cmd = Command::new("/bin/sh");
@@ -2226,7 +2226,7 @@ fn run_program(cage: &Cage, program: &str, args: &[&str]) -> (String, bool) {
 fn program_only_settings_start_the_program() {
     for tier in tiers() {
         for exec in [Exec::Never, Exec::Program] {
-            for base in [Base::None, Base::V1] {
+            for base in [Base::None, Base::System] {
                 let cage = exec_cage(tier, exec, base, false).unwrap();
                 for program in ["/bin/echo", "echo"] {
                     let (out, ok) = run_program(&cage, program, &["started"]);
@@ -2263,7 +2263,7 @@ fn program_only_settings_refuse_scripts_and_bad_interpreters() {
     let bad = d.join("bad");
     std::fs::write(&bad, &elf).unwrap();
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let cage = exec_cage(host_tier(), Exec::Never, Base::V1, false).unwrap();
+    let cage = exec_cage(host_tier(), Exec::Never, Base::System, false).unwrap();
     let err = cage
         .spawn(&mut Command::new(&script))
         .map(|_| ())
@@ -2281,7 +2281,7 @@ fn program_only_settings_refuse_scripts_and_bad_interpreters() {
 fn a_refused_exec_is_reported() {
     use procage::DeniedBy;
     for tier in tiers() {
-        let cage = exec_cage(tier, Exec::Never, Base::V1, true).unwrap();
+        let cage = exec_cage(tier, Exec::Never, Base::System, true).unwrap();
         let mut c = Command::new("/bin/bash");
         c.args(["-c", "echo started; /bin/echo no 2>/dev/null; exit 0"])
             .stdin(Stdio::null())
@@ -2308,8 +2308,9 @@ fn a_refused_exec_is_reported() {
 #[test]
 fn exec_never_spawns_from_many_threads() {
     for reporting in [false, true] {
-        let cage =
-            std::sync::Arc::new(exec_cage(host_tier(), Exec::Never, Base::V1, reporting).unwrap());
+        let cage = std::sync::Arc::new(
+            exec_cage(host_tier(), Exec::Never, Base::System, reporting).unwrap(),
+        );
         let threads: Vec<_> = (0..8)
             .map(|_| {
                 let cage = cage.clone();
@@ -2336,7 +2337,7 @@ fn exec_never_without_a_listener_is_a_gap() {
     let _outer = testing::install_outer_listener().unwrap();
     let tier = host_tier();
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.exec = Exec::Never;
     p.process.fork = true;
     let opts = CageOptions::default().with_tier(tier).with_lower(masked());
@@ -2392,7 +2393,7 @@ fn exec_never_without_a_listener_is_a_gap() {
 fn program_reexecutes_itself_and_nothing_else() {
     let tier = host_tier();
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.exec = Exec::Program;
     let opts = CageOptions::default().with_tier(tier).with_lower(masked());
     let Err(CageError::Lower(LowerError::Gaps(gaps))) = Cage::with_options(&p, &opts) else {
@@ -2404,7 +2405,7 @@ fn program_reexecutes_itself_and_nothing_else() {
         gaps[0]
     );
     for tier in tiers() {
-        let cage = exec_cage(tier, Exec::Program, Base::V1, false).unwrap();
+        let cage = exec_cage(tier, Exec::Program, Base::System, false).unwrap();
         let mut c = Command::new("/bin/bash");
         c.args([
             "-c",
@@ -2460,7 +2461,7 @@ fn the_program_allowance_is_per_spawn_and_per_file() {
     let d = scratch("exec-allowance");
     let tier = host_tier();
     let mut p = Policy::default();
-    p.base = Base::V1;
+    p.base = Base::System;
     p.process.exec = Exec::Program;
     p.process.fork = true;
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs(&*d))));

@@ -1,12 +1,12 @@
 procage run: run a command in a cage, pass its status through, and show
 what the cage denied with the change that would allow each denial
 
-Usage: procage run (-p POLICY | --preset NAME@V [--workspace DIR])
+Usage: procage run (-p POLICY | --preset NAME [--workspace DIR])
                    [OPTIONS] -- COMMAND [ARG]...
 
 Policy:
   -p, --policy FILE      A policy file (format version 2); - for stdin
-  --preset NAME@V        A frozen preset, e.g. agent_workspace@4
+  --preset NAME          A preset, e.g. agent_workspace
   --workspace DIR        The preset's workspace (. for this directory)
 
 Additions (each listed after the run and in the report):

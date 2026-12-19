@@ -61,7 +61,7 @@ fn workspace(tag: &str) -> Workspace {
 
 fn policy(ws: &Workspace) -> Policy {
     let mut p = Policy::default();
-    p.base = Base::V3;
+    p.base = Base::System;
     p.process.fork = true;
     p.fs.push(FsRule::new(Access::Write, FsTarget::Subpath(abs(&ws.work))));
     p
@@ -130,7 +130,7 @@ fn case(
     match &got {
         Suggestion::Allow(rule) | Suggestion::LeaveOut(rule) => {
             // The rule itself, and what comes with its path: the base's
-            // metadata reads on the way to it (V2 and V3) and, for a
+            // metadata reads on the way to it and, for a
             // protect rule, the rename-anchors deny on its ancestors.
             let path = match &rule.target {
                 FsTarget::Literal(p) | FsTarget::Subpath(p) => p.as_bytes().to_vec(),

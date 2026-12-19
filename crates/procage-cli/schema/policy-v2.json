@@ -48,12 +48,9 @@
     "base": {
       "enum": [
         "none",
-        "v1",
-        "v2",
-        "v3",
-        "v4"
+        "system"
       ],
-      "description": "The base profile (the system's own needs)."
+      "description": "The base: what system programs and developer tools need to start."
     },
     "preset": {
       "oneOf": [
@@ -64,16 +61,11 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "name",
-            "version"
+            "name"
           ],
           "properties": {
             "name": {
               "type": "string"
-            },
-            "version": {
-              "type": "integer",
-              "minimum": 0
             }
           }
         }
@@ -456,10 +448,7 @@
         "seatbelt-layer",
         "linux-layer",
         "hygiene",
-        "base-v1",
-        "base-v2",
-        "base-v3",
-        "base-v4",
+        "base-system",
         "tty-new-pty",
         "proc-other-processes",
         "hd-fcntl-modify",

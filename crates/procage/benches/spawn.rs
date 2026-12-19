@@ -141,7 +141,7 @@ fn main() {
         eprintln!("refusing to measure inside another sandbox: run from a plain terminal");
         std::process::exit(2);
     }
-    let policy: Policy = presets::minimal::v3();
+    let policy: Policy = presets::minimal();
     let mut rows: Vec<(String, Stats)> = Vec::new();
     rows.push((
         "plain spawn".into(),
@@ -336,7 +336,7 @@ fn main() {
         );
     }
     println!(
-        "explain, agent_workspace v3, a 4,000-byte path: {:.3} ms per question (median)",
+        "explain, agent_workspace, a 4,000-byte path: {:.3} ms per question (median)",
         explain.as_secs_f64() * 1e3
     );
     #[cfg(all(feature = "proxy", target_os = "macos"))]
@@ -394,7 +394,7 @@ fn explain_time(n: usize) -> Duration {
         landlock_abi: 6,
     };
     let root = procage::policy::AbsPath::new("/work").unwrap();
-    let policy = presets::agent_workspace::v3(&root);
+    let policy = presets::agent_workspace(&root);
     let options = procage::policy::LowerOptions::default().accept_spawn_snapshot();
     let ex = Explainer::new(&policy, target, &options).expect("explainer");
     let path = format!(

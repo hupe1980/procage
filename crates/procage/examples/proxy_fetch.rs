@@ -21,7 +21,7 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = AbsPath::try_from(std::fs::canonicalize(std::env::temp_dir())?)?;
-    let mut policy = presets::agent_readonly::v4(&workspace);
+    let mut policy = presets::agent_readonly(&workspace);
     policy.net = Network::Proxy(Allowlist::new(["example.com"])?);
     let cage = Cage::with_options(&policy, &CageOptions::default().with_violations())?;
     for url in ["http://example.com", "http://example.org"] {
