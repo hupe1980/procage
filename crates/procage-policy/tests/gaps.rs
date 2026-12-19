@@ -535,7 +535,7 @@ fn truncation_is_guarded_below_abi_3_on_both_tiers() {
 }
 
 #[test]
-fn signals_need_abi_6_unless_the_caller_chooses_same_user() {
+fn signals_stay_within_the_run_below_abi_6_on_both_tiers() {
     let mut p = read_only();
     p.process.fork = true;
     p.process.signals = Signals::SelfAndChildren;
@@ -552,26 +552,74 @@ fn signals_need_abi_6_unless_the_caller_chooses_same_user() {
                 assert_eq!(plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0, 0);
             }
         } else {
-            assert_eq!(
-                refused_construct(linux_plan(&p, target(5))),
-                [Construct::SignalsSelfAndChildren]
-            );
+            // T2 below ABI 6: the run's supervisor decides every call that
+            // sends a signal, and `F_SETOWN`; the owner in memory is refused.
+            for abi in [1, 5] {
+                let plan = linux_plan(&p, target(abi)).unwrap();
+                assert_eq!(plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0, 0);
+                assert!(plan.namespaces.is_none());
+                assert_eq!(signal_rules(&plan), supervised_signals(), "ABI {abi}");
+            }
         }
         let at6 = linux_plan(&p, target(6)).unwrap();
         assert!(at6.landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0);
         assert!(at6.namespaces.is_none_or(|ns| !ns.pid));
+        // Landlock does it: nothing is trapped.
+        assert!(signal_rules(&at6).is_empty(), "{tier}");
         let mut q = p.clone();
         q.process.signals = Signals::SameUser;
         for abi in [1, 5, 8] {
             let plan = linux_plan(&q, target(abi)).unwrap();
             assert_eq!(plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0, 0);
             assert!(plan.namespaces.is_none_or(|ns| !ns.pid));
-            assert!(
-                !plan
-                    .seccomp
-                    .iter()
-                    .any(|r| r.syscall == linux::Syscall::Kill)
-            );
+            assert!(signal_rules(&plan).is_empty(), "ABI {abi}");
         }
     }
+}
+
+/// The plan's rules for the calls that send a signal or set a file's owner.
+fn signal_rules(plan: &linux::LinuxPlan) -> Vec<(String, linux::Action)> {
+    use linux::{Condition, Syscall};
+    let mut rules: Vec<_> = plan
+        .seccomp
+        .iter()
+        .filter(|r| match (&r.syscall, &r.condition) {
+            (
+                Syscall::Kill
+                | Syscall::Tkill
+                | Syscall::Tgkill
+                | Syscall::RtSigqueueinfo
+                | Syscall::RtTgsigqueueinfo
+                | Syscall::PidfdSendSignal
+                | Syscall::Fcntl,
+                _,
+            ) => true,
+            (Syscall::Ioctl, Condition::IoctlCommand(c)) => c.contains(&linux::FIOSETOWN),
+            _ => false,
+        })
+        .map(|r| (format!("{} {:?}", r.syscall, r.condition), r.action))
+        .collect();
+    rules.sort();
+    rules
+}
+
+fn supervised_signals() -> Vec<(String, linux::Action)> {
+    use linux::Action::{Eperm, Supervise};
+    let mut want = vec![
+        ("fcntl ArgIn { arg: 1, values: [8] }".to_string(), Supervise),
+        ("fcntl ArgIn { arg: 1, values: [15] }".to_string(), Eperm),
+        ("ioctl IoctlCommand([35073, 35074])".to_string(), Eperm),
+    ];
+    for call in [
+        "kill",
+        "pidfd_send_signal",
+        "rt_sigqueueinfo",
+        "rt_tgsigqueueinfo",
+        "tgkill",
+        "tkill",
+    ] {
+        want.push((format!("{call} Always"), Supervise));
+    }
+    want.sort();
+    want
 }

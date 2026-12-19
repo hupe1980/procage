@@ -214,8 +214,8 @@ pub enum Signals {
     /// Every process the operating system lets it signal: on Linux, every
     /// process of the same user. Hard-deny classes still apply. For hosts
     /// that cannot keep signals within the run (Linux tier T2 below Landlock
-    /// ABI 6),
-    /// chosen knowingly; procage never picks it on its own.
+    /// ABI 6 where the run's supervisor cannot take the child's
+    /// descriptors), chosen knowingly; procage never picks it on its own.
     SameUser,
     /// None.
     #[default]

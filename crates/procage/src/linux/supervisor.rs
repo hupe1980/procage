@@ -7,7 +7,9 @@
 //! - under a supervised network (`Network::Proxy` on tier T2,
 //!   `Network::Loopback`), `connect`, `bind` and `listen`: see [`network`];
 //! - under `Network::Proxy` on tier T1, `connect`, routed to the run's proxy
-//!   (transparent egress, see [`super::transparent`]).
+//!   (transparent egress, see [`super::transparent`]);
+//! - under `Signals::SelfAndChildren` on tier T2 below Landlock ABI 6, the
+//!   calls that send a signal and `fcntl(F_SETOWN)`: see [`super::signals`].
 //!
 //! The child hands over the listener (and with `Exec::Never` the read end of
 //! the sentinel, a pipe whose close-on-exec write end only the child holds)
@@ -30,7 +32,7 @@ use std::time::{Duration, SystemTime};
 use procage_policy::linux::endpoint::{self, Addr, Call};
 use procage_policy::linux::{Action, SeccompRule, Syscall};
 
-use super::{seccomp, sys};
+use super::{seccomp, signals, sys};
 use crate::violation::{DeniedBy, Sink, Violation, lock};
 
 /// What the hand-over gave.
@@ -69,6 +71,15 @@ pub(crate) struct Net {
     pub(crate) route: Option<super::transparent::Route>,
 }
 
+/// A run whose signals the supervisor keeps within it: the number of the
+/// child's end of the hand-over socket (for the confirmation) and, with
+/// `Tty::Inherit`, the session the run's process group is in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Signals {
+    pub(crate) child_socket: libc::c_int,
+    pub(crate) home: Option<libc::pid_t>,
+}
+
 /// What a supervisor keeps until no process of its run is left.
 pub(crate) type Keep = Arc<Mutex<Option<Box<dyn Send>>>>;
 
@@ -103,6 +114,7 @@ pub(crate) fn start(
     rules: Arc<[SeccompRule]>,
     record: Option<Sink>,
     net: Option<Net>,
+    signals: Option<Signals>,
 ) -> std::io::Result<Pending> {
     let (wake_read, wake_write) = sys::pipe()?;
     let (tell, started) = mpsc::sync_channel(1);
@@ -117,23 +129,27 @@ pub(crate) fn start(
                     break;
                 }
             }
-            let (listener, sentinel) = match sys::receive(&socket) {
+            let (listener, sentinel, pid) = match sys::receive(&socket) {
                 Ok(sys::HandOver::Listener {
                     listener,
                     sentinel,
                     pid,
                     at,
                 }) => {
-                    if let Some(net) = &net {
+                    let child_socket = net
+                        .as_ref()
+                        .map(|n| n.child_socket)
+                        .or(signals.map(|s| s.child_socket));
+                    if let Some(child_socket) = child_socket {
                         // The child waits for this before its exec.
-                        let confirmed = confirm(pid, at, net.child_socket);
+                        let confirmed = confirm(pid, at, child_socket);
                         let _ = sys::confirm(&socket, confirmed.map_err(|(e, _)| e));
                         if let Err((errno, what)) = confirmed {
                             let _ = tell.send(Started::Unconfirmed(errno, what));
                             return;
                         }
                     }
-                    (listener, sentinel)
+                    (listener, sentinel, pid)
                 }
                 Ok(sys::HandOver::Refused(errno)) => {
                     let _ = tell.send(Started::Refused(errno));
@@ -149,12 +165,17 @@ pub(crate) fn start(
             drop(tell);
             // Set however the thread ends, so no wait outlives it.
             let _set = SetOnDrop(&done);
+            let run = signals.map(|s| signals::Run {
+                id: pid,
+                home: s.home,
+            });
             supervise(
                 Arc::new(listener),
                 sentinel.as_ref(),
                 &rules,
                 record.as_ref(),
                 net,
+                run.as_ref(),
             );
         })?;
     Ok(Pending {
@@ -217,6 +238,7 @@ fn supervise(
     rules: &[SeccompRule],
     record: Option<&Sink>,
     net: Option<Net>,
+    run: Option<&signals::Run>,
 ) {
     // Ended when this returns (no process of the run is left), before the
     // run's end is signalled: the proxy's refusals are in the record.
@@ -248,6 +270,12 @@ fn supervise(
             .iter()
             .find(|(nr, r)| *nr == n.nr && r.condition.matches(&n.args))
             .map(|(_, r)| *r);
+        if let Some(r) =
+            rule.filter(|r| r.action == Action::Supervise && signals::traps(&r.syscall))
+        {
+            signal(listener, &n, &r.syscall, run, record);
+            continue;
+        }
         if let Some(call) = rule.and_then(network_call) {
             match &net {
                 Some(served) => network(listener, &n, call, served, record),
@@ -322,6 +350,45 @@ fn network_call(rule: &SeccompRule) -> Option<Call> {
         Syscall::Bind => Some(Call::Bind),
         Syscall::Listen => Some(Call::Listen),
         _ => None,
+    }
+}
+
+/// Decides one call of the run that sends a signal (see [`signals`]);
+/// `EPERM` without the run's signal scope.
+fn signal(
+    listener: &OwnedFd,
+    n: &sys::Notification,
+    syscall: &Syscall,
+    run: Option<&signals::Run>,
+    record: Option<&Sink>,
+) {
+    let verdict = match run {
+        Some(run) => signals::decide(listener, n, syscall, run),
+        None => signals::Verdict::Refuse(syscall.to_string()),
+    };
+    let target = match verdict {
+        signals::Verdict::Withdrawn => return,
+        signals::Verdict::Continue => {
+            let _ = sys::answer_continue(listener, n.id);
+            return;
+        }
+        signals::Verdict::Answer(result) => {
+            let _ = sys::answer(listener, n.id, result);
+            return;
+        }
+        signals::Verdict::Refuse(target) => target,
+    };
+    let _ = sys::answer_eperm(listener, n.id);
+    if let Some(record) = record {
+        let (pid, name) = process_of(n.pid).unwrap_or((n.pid, "?".to_string()));
+        push(
+            record,
+            pid,
+            name,
+            syscall.to_string(),
+            Some(target),
+            DeniedBy::NotGranted,
+        );
     }
 }
 

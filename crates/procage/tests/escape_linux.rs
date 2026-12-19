@@ -421,6 +421,20 @@ fn op(spec: &str) -> String {
         "umount" => code(testing::umount(arg)),
         "remount" => code(testing::remount_rw(arg)),
         "syscall" => code(testing::syscall_errno(arg).unwrap()),
+        // `sig:<call>|<pid>|<signal>`: see `testing::signal_errno`.
+        "sig" => {
+            let mut parts = arg.split('|');
+            let (call, pid, sig) = (parts.next().unwrap(), parts.next().unwrap(), parts.next());
+            let pid = match pid {
+                "self" => std::process::id() as i32,
+                p => p.parse().unwrap(),
+            };
+            code(testing::signal_errno(
+                call,
+                pid,
+                sig.unwrap().parse().unwrap(),
+            ))
+        }
         "trunc" => {
             let (route, path) = arg.split_once('|').unwrap();
             testing::truncate_errno(route, Path::new(path)).map_or("n/a".into(), code)
@@ -1432,11 +1446,6 @@ fn r09_the_build_preset_serves_on_loopback() {
         if abi() < 9 {
             p.ipc.unix_sockets.clear();
         }
-        // Below Landlock ABI 6 signals cannot be scoped to the run (their
-        // own canaries cover that).
-        if abi() < 6 {
-            p.process.signals = procage::policy::Signals::SameUser;
-        }
         let p = for_tier(p, tier);
         let cage = cage(&p, tier);
         let child = cage
@@ -1969,6 +1978,86 @@ fn r25_other_processes_are_opaque() {
             "{tier}: {got}"
         );
     }
+}
+
+/// Other processes cannot be signalled under `Signals::SelfAndChildren`, on
+/// every tier, at the host's Landlock ABI and capped below 6 (T1: the run's
+/// PID namespace; T2: the run's supervisor, a typed gap where it cannot
+/// run): a stranger is refused by `kill`, `pidfd_send_signal` and
+/// `rt_sigqueueinfo` with `SIGKILL` and survives, and with violation
+/// reporting the supervisor's refusal is recorded. Positive controls: the
+/// child signals itself, and with `Signals::SameUser` the stranger.
+#[test]
+fn r25_other_processes_cannot_be_signalled() {
+    let mut stranger = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = stranger.id();
+    let mut p = policy();
+    p.process.fork = true;
+    p.process.signals = procage::policy::Signals::SelfAndChildren;
+    let mut caps = vec![abi(), 5.min(abi())];
+    caps.dedup();
+    for tier in tiers() {
+        for &cap in &caps {
+            let opts = options(tier).with_landlock_abi(cap);
+            let cage = match Cage::with_options(&p, &opts) {
+                Ok(cage) => cage,
+                Err(CageError::Lower(LowerError::Gaps(gaps)))
+                    if tier == Tier::T2 && cap < 6 && !net_supervisor("r25 signals") =>
+                {
+                    assert_eq!(gaps[0].construct, Construct::SignalsSelfAndChildren);
+                    continue;
+                }
+                Err(e) => panic!("{tier} ABI {cap}: {e:#}"),
+            };
+            let mut child = cage
+                .spawn(&mut child_command(&format!(
+                    "sig:kill|{pid}|9;sig:pidfd|{pid}|9;sig:sigqueue|{pid}|9;sig:kill|self|0"
+                )))
+                .unwrap();
+            let mut out = String::new();
+            child
+                .take_stdout()
+                .unwrap()
+                .read_to_string(&mut out)
+                .unwrap();
+            child.wait().unwrap();
+            let got = first_result(out.as_bytes()).unwrap_or_else(|| panic!("{tier}: {out}"));
+            // Refused: EPERM (Landlock, the supervisor) or ESRCH (no such
+            // process in the run's PID namespace).
+            let got: Vec<&str> = got
+                .split(' ')
+                .map(|r| if r == "ok" { "ok" } else { "refused" })
+                .collect();
+            assert_eq!(
+                got,
+                ["refused", "refused", "refused", "ok"],
+                "{tier} ABI {cap}"
+            );
+            assert!(stranger.try_wait().unwrap().is_none(), "{tier} ABI {cap}");
+            let supervised = cage
+                .plan()
+                .seccomp
+                .iter()
+                .any(|r| r.syscall.as_str() == "kill");
+            if supervised && std::env::var_os("PROCAGE_ESCAPE_VIOLATIONS").is_some_and(|v| v == "1")
+            {
+                let target = format!("pid {pid}");
+                let seen = child.violations();
+                assert!(
+                    seen.iter().any(|v| v.operation == "kill"
+                        && v.kind == procage::ViolationKind::Signal
+                        && v.target.as_deref() == Some(&*target)),
+                    "{tier}: {:?}",
+                    seen.iter().collect::<Vec<_>>()
+                );
+            }
+        }
+        let mut q = p.clone();
+        q.process.signals = procage::policy::Signals::SameUser;
+        assert_eq!(in_child(&format!("sig:kill|{pid}|0"), &q, tier), "ok");
+    }
+    let _ = stranger.kill();
+    let _ = stranger.wait();
 }
 
 /// `/proc` reached through a symbolic link in a rule, or through a grant
@@ -3587,12 +3676,14 @@ fn r38_the_program_holds_no_supervisor_descriptor() {
     }
 }
 
-/// The read-only preset builds a cage on both tiers without options
-/// (on T2 from Landlock ABI 6; below it, signals are its one gap there):
+/// The read-only preset builds a cage on both tiers without options (on
+/// T2 below Landlock ABI 6, where the run's supervisor keeps signals within
+/// the run; where it cannot run, signals are the preset's one gap there):
 /// the trust-handoff class holds exactly outside the run's own temporary
 /// directory (a handoff name in the workspace and outside it is refused),
 /// the named approximation is what it says (a handoff name inside
-/// `TMPDIR` is written), and the receipt lists it.
+/// `TMPDIR` is written), and the receipt lists it. T2 runs at the host's
+/// ABI and capped below 6.
 #[test]
 fn readonly_preset_needs_no_option_and_names_its_approximation() {
     let ws = scratch("ro");
@@ -3600,19 +3691,23 @@ fn readonly_preset_needs_no_option_and_names_its_approximation() {
     let mut p = procage::policy::presets::agent_readonly(&abs(&*ws));
     let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
     p.fs.push(rule(Access::Exec, exe.parent().unwrap()));
-    for tier in tiers() {
-        // On T2 below Landlock ABI 6 nothing keeps signals within the run:
-        // the preset's one gap; the rest holds with signals to the same
-        // user. T1 runs the program in a PID namespace of the run's own.
+    let mut runs: Vec<(Tier, u8)> = tiers().into_iter().map(|t| (t, abi())).collect();
+    if abi() >= 6 {
+        runs.push((Tier::T2, 5));
+    }
+    for (tier, cap) in runs {
+        let options = CageOptions::default()
+            .with_tier(tier)
+            .with_landlock_abi(cap);
+        let below6 = cap < 6;
         let mut p = p.clone();
-        if abi() < 6 && tier == Tier::T2 {
-            let gaps = refused(&p, &CageOptions::default().with_tier(tier));
+        if below6 && tier == Tier::T2 && !net_supervisor("preset signals") {
+            let gaps = refused(&p, &options);
             let want = [(Construct::SignalsSelfAndChildren, GapKind::Unsupported)];
             assert_eq!(gaps, want, "{tier}");
             p.process.signals = procage::policy::Signals::SameUser;
         }
-        let cage = Cage::with_options(&p, &CageOptions::default().with_tier(tier))
-            .unwrap_or_else(|e| panic!("{tier}: {e:#}"));
+        let cage = Cage::with_options(&p, &options).unwrap_or_else(|e| panic!("{tier}: {e:#}"));
         let denied = in_cage(
             &cage,
             &format!(

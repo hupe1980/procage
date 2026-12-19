@@ -272,6 +272,42 @@ fn op(spec: &str) -> String {
                 e => e.to_string(),
             };
         }
+        // `sig:<call>|<pid>|<signal>`: see `testing::signal_errno`; pid
+        // `self` is this process.
+        "sig" => {
+            let mut parts = arg.split('|');
+            let (call, pid, sig) = (parts.next().unwrap(), parts.next().unwrap(), parts.next());
+            let pid = match pid {
+                "self" => std::process::id() as i32,
+                p => p.parse().unwrap(),
+            };
+            return match testing::signal_errno(call, pid, sig.unwrap().parse().unwrap()) {
+                0 => "ok".into(),
+                e => e.to_string(),
+            };
+        }
+        // `child-sig:<call>|<signal>`: a child of this process (`sleep`),
+        // sent `signal` by `call`: `ok` once it ended by that signal (or,
+        // for signal 0, while it lives), else the errno or `survived`.
+        "child-sig" => {
+            let (call, sig) = arg.split_once('|').unwrap();
+            let sig: i32 = sig.parse().unwrap();
+            let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            let got = match testing::signal_errno(call, child.id() as i32, sig) {
+                0 if sig == 0 => "ok".to_string(),
+                0 => {
+                    use std::os::unix::process::ExitStatusExt;
+                    match child.wait().unwrap().signal() {
+                        Some(s) if s == sig => "ok".into(),
+                        other => format!("survived-{other:?}"),
+                    }
+                }
+                e => e.to_string(),
+            };
+            let _ = child.kill();
+            let _ = child.wait();
+            return got;
+        }
         other => return format!("unknown-op-{other}"),
     };
     errno_of(r)
@@ -1618,7 +1654,8 @@ fn the_abi_cap_only_lowers() {
 }
 
 /// Signals reach a process outside the cage only with `SameUser`. Below
-/// ABI 6 `SelfAndChildren` is refused, never widened.
+/// ABI 6 `SelfAndChildren` holds on both tiers (T2 where its supervisor can
+/// run; elsewhere it is refused, never widened).
 #[test]
 fn signals_reach_outside_processes_only_when_the_policy_says_so() {
     let mut sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
@@ -1656,14 +1693,21 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
                 let got = run_in(&cage, &action, &SpawnArgs::new());
                 assert_eq!(got, ESRCH.to_string(), "{tier} ABI 5");
             }
+            // T2: the run's supervisor refuses it.
+            Ok(cage) => {
+                assert_eq!(tier, Tier::T2);
+                let got = run_in(&cage, &action, &SpawnArgs::new());
+                assert_eq!(got, EPERM.to_string(), "{tier} ABI 5");
+            }
+            // T2 where no supervisor can run.
             Err(CageError::Lower(LowerError::Gaps(gaps))) if tier == Tier::T2 => {
-                assert!(
-                    gaps.iter()
-                        .any(|g| g.construct == Construct::SignalsSelfAndChildren),
-                    "{gaps:?}"
+                assert!(!signal_supervisor(), "{gaps:?}");
+                assert_eq!(
+                    gaps.iter().map(|g| g.construct).collect::<Vec<_>>(),
+                    [Construct::SignalsSelfAndChildren]
                 );
             }
-            other => panic!("{tier}: expected the PID namespace or the gap, got {other:?}"),
+            other => panic!("{tier}: expected the PID namespace or the supervisor, got {other:?}"),
         }
         let cage = Cage::with_options(&child_policy(with(Signals::SameUser)), &capped).unwrap();
         assert_eq!(
@@ -1791,13 +1835,271 @@ fn t1_below_abi_6_keeps_signals_within_the_run() {
     let _ = stranger.wait();
 }
 
+/// Whether this host runs the supervisor that keeps signals within the run
+/// on tier T2 below Landlock ABI 6; where it cannot (a seccomp profile that
+/// refuses `pidfd_getfd` or process file descriptors, an enclosing
+/// listener), the cage is the typed gap naming why, asserted here. The
+/// supervisor needs what a supervised network needs:
+/// `PROCAGE_EXPECT_NET_SUPERVISOR` makes a lane that measures otherwise fail.
+fn signal_supervisor() -> bool {
+    let mut p = base();
+    p.process.fork = true;
+    p.process.signals = Signals::SelfAndChildren;
+    let capped = options(Tier::T2).with_landlock_abi(5);
+    let yes = match Cage::with_options(&p, &capped) {
+        Ok(_) => true,
+        Err(CageError::Lower(LowerError::Gaps(gaps)))
+            if gaps.len() == 1
+                && gaps[0].construct == Construct::SignalsSelfAndChildren
+                && gaps[0].kind == GapKind::Unsupported
+                && gaps[0].subject.as_deref().is_some_and(|s| {
+                    s.contains("pidfd") || s.contains("listener") || s.contains("Yama")
+                }) =>
+        {
+            false
+        }
+        Err(e) => panic!("{e:#}"),
+    };
+    if let Ok(expected) = std::env::var("PROCAGE_EXPECT_NET_SUPERVISOR") {
+        assert_eq!(yes, expected == "1", "SIGNAL SUPERVISOR MISMATCH");
+    }
+    if !yes {
+        println!("no supervisor here: signals below ABI 6 are a gap on T2");
+    }
+    yes
+}
+
+/// Tier T2 below Landlock ABI 6 keeps `SelfAndChildren` with the run's
+/// supervisor: a process outside the run cannot be signalled by any call
+/// (by pid, process group, `-1`, a thread, `rt_sigqueueinfo`, a pidfd, its
+/// `/proc` directory) nor made a file's `SIGIO` owner, and it survives;
+/// the program signals itself, its children (by every call) and an
+/// orphaned grandchild still in the run, and its own process group;
+/// forged `siginfo` codes are refused; `Cage::exec` is a gap. On a host
+/// with Landlock ABI 6 the cap selects the supervisor too, and without the
+/// cap nothing is trapped.
+#[test]
+fn t2_below_abi_6_keeps_signals_within_the_run() {
+    if !signal_supervisor() {
+        return;
+    }
+    let mut stranger = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = stranger.id();
+    let mut p = base();
+    p.process.fork = true;
+    p.process.signals = Signals::SelfAndChildren;
+    let p = child_policy(p);
+    let kernel = probe().landlock_abi.min(procage::linux::BACKEND_MAX_ABI);
+    let trapped = |cage: &Cage| {
+        cage.plan()
+            .seccomp
+            .iter()
+            .any(|r| r.syscall.as_str() == "kill")
+    };
+    if kernel >= 6 {
+        let cage = Cage::with_options(&p, &options(Tier::T2)).unwrap();
+        assert!(!trapped(&cage), "Landlock's scope needs no supervisor");
+    }
+    let cage = Cage::with_options(&p, &options(Tier::T2).with_landlock_abi(5)).unwrap();
+    assert!(trapped(&cage));
+    let eperm = EPERM.to_string();
+    let einval = libc_einval().to_string();
+    let mut cases: Vec<(String, String)> = Vec::new();
+    // The stranger, by every call: refused.
+    for call in ["kill", "tkill", "tgkill", "sigqueue", "pidfd"] {
+        for sig in [0, 15] {
+            cases.push((format!("sig:{call}|{pid}|{sig}"), eperm.clone()));
+        }
+    }
+    cases.extend([
+        // Refused: by the supervisor, or `/proc/<pid>` is not opened.
+        (format!("pidfd:{pid}|proc"), "refused".into()),
+        (format!("sig:kill|-{pid}|0"), "3".into()),
+        ("sig:kill|-1|0".into(), eperm.clone()),
+        (format!("sig:setown|{pid}|0"), eperm.clone()),
+        (format!("sig:setown|-{pid}|0"), eperm.clone()),
+        (format!("sig:setown-ex|{pid}|0"), eperm.clone()),
+        ("sig:setown-ex|self|0".into(), eperm.clone()),
+        (format!("sig:fiosetown|{pid}|0"), eperm.clone()),
+        // Itself: as the kernel answers.
+        ("sig:kill|self|0".into(), "ok".into()),
+        ("sig:tkill|self|0".into(), "ok".into()),
+        ("sig:tgkill|self|0".into(), "ok".into()),
+        ("sig:sigqueue|self|0".into(), "ok".into()),
+        ("sig:pidfd|self|0".into(), "ok".into()),
+        ("sig:setown|self|0".into(), "ok".into()),
+        ("sig:setown|0|0".into(), "ok".into()),
+        ("sig:kill|0|0".into(), "ok".into()),
+        ("sig:kill|self|99".into(), einval.clone()),
+        // Its own children, by every call that names a process.
+        ("child-sig:kill|0".into(), "ok".into()),
+        ("child-sig:kill|15".into(), "ok".into()),
+        ("child-sig:sigqueue|10".into(), "ok".into()),
+        ("child-sig:pidfd|15".into(), "ok".into()),
+        ("child-sig:pidfd|9".into(), "ok".into()),
+        // A forged code reaches no other process.
+        ("child-sig:sigqueue-user|10".into(), eperm.clone()),
+        // Another process's thread: refused.
+        ("child-sig:tgkill|15".into(), eperm.clone()),
+        ("child-sig:tkill|15".into(), eperm.clone()),
+    ]);
+    let actions: Vec<&str> = cases.iter().map(|(a, _)| a.as_str()).collect();
+    let got = run_in(&cage, &actions.join(";"), &SpawnArgs::new());
+    let got: Vec<&str> = got.split(' ').collect();
+    for ((action, want), &got) in cases.iter().zip(&got) {
+        let got = if action.starts_with("pidfd:") && got != "ok" {
+            "refused"
+        } else {
+            got
+        };
+        assert_eq!(got, want, "{action}");
+    }
+    assert_eq!(got.len(), cases.len());
+    // The test's own process group, which the stranger is in.
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let group = stat
+        .rsplit_once(") ")
+        .unwrap()
+        .1
+        .split(' ')
+        .nth(2)
+        .unwrap()
+        .to_string();
+    let script = format!(
+        "kill -0 -{group} 2>/dev/null && echo group-reached || echo group-refused; \
+         kill -0 {pid} 2>/dev/null && echo pid-reached || echo pid-refused; \
+         kill -TERM {pid} 2>/dev/null && echo term-reached || echo term-refused; \
+         kill -0 -1 2>/dev/null && echo all-reached || echo all-refused; \
+         kill -0 $$ && echo self-ok; kill -0 0 && echo own-group-ok; \
+         sleep 30 & c=$!; kill -0 $c && echo child-ok; kill -TERM $c; wait $c; echo child=$?; \
+         g=$( (sleep 30 >/dev/null 2>&1 & echo $!) ); kill -TERM $g && echo orphan-ok"
+    );
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", &script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = finish(cage.spawn(&mut cmd).unwrap(), Duration::from_secs(20));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "group-refused",
+            "pid-refused",
+            "term-refused",
+            "all-refused",
+            "self-ok",
+            "own-group-ok",
+            "child-ok",
+            "child=143",
+            "orphan-ok",
+        ],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stranger.try_wait().unwrap().is_none(), "the stranger lives");
+    // With the caller's terminal the run is a process group in the
+    // caller's session, which holds strangers: the group, not the session.
+    let mut q = base();
+    q.process.fork = true;
+    q.process.signals = Signals::SelfAndChildren;
+    q.tty = procage::policy::Tty::Inherit;
+    let inherit = Cage::with_options(&q, &options(Tier::T2).with_landlock_abi(5)).unwrap();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        &format!(
+            "kill -0 {pid} 2>/dev/null && echo pid-reached || echo pid-refused; \
+             kill -0 0 && echo own-group-ok; \
+             sleep 30 & c=$!; kill -TERM $c; wait $c; echo child=$?"
+        ),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let out = finish(inherit.spawn(&mut cmd).unwrap(), Duration::from_secs(20));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["pid-refused", "own-group-ok", "child=143"],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stranger.try_wait().unwrap().is_none(), "the stranger lives");
+    // No parent is left to supervise: `Cage::exec` refuses.
+    match cage.exec(&mut Command::new("/bin/true"), &SpawnArgs::new()) {
+        SpawnError::Gaps(gaps) => {
+            assert_eq!(gaps[0].construct, Construct::SignalsSelfAndChildren)
+        }
+        other => panic!("{other:?}"),
+    }
+    let _ = stranger.kill();
+    let _ = stranger.wait();
+}
+
+/// `EINVAL`.
+fn libc_einval() -> i32 {
+    22
+}
+
+/// A signal through the run's supervisor costs a round trip to the parent;
+/// a spawn costs nothing more. Printed, and bounded loosely.
+#[test]
+fn t2_signal_supervision_costs() {
+    if !signal_supervisor() {
+        return;
+    }
+    let mut p = base();
+    p.process.fork = true;
+    p.process.signals = Signals::SelfAndChildren;
+    let p = child_policy(p);
+    let plain = Cage::with_options(&p, &options(Tier::T2)).unwrap();
+    let capped = Cage::with_options(&p, &options(Tier::T2).with_landlock_abi(5)).unwrap();
+    let median = |cage: &Cage| {
+        let mut times: Vec<Duration> = (0..15)
+            .map(|_| {
+                let start = Instant::now();
+                let mut cmd = Command::new("/bin/true");
+                cage.spawn(&mut cmd).unwrap().wait().unwrap();
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        times[times.len() / 2]
+    };
+    let (without, with) = (median(&plain), median(&capped));
+    // A child's signal to its own child, end to end, many times.
+    let script = "sleep 30 & c=$!; i=0; t0=$(date +%s%N); \
+                  while [ $i -lt 200 ]; do kill -0 $c; i=$((i+1)); done; \
+                  t1=$(date +%s%N); kill $c; echo $(( (t1 - t0) / 200 / 1000 ))";
+    let per_signal = |cage: &Cage| {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = finish(cage.spawn(&mut cmd).unwrap(), patience(30));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    println!(
+        "spawn median: {without:?} without the supervisor's signals, {with:?} with; \
+         kill(child, 0): {} µs without, {} µs with",
+        per_signal(&plain),
+        per_signal(&capped)
+    );
+    assert!(
+        with < without * 3 + Duration::from_millis(50),
+        "{with:?} vs {without:?}"
+    );
+}
+
 // ---- Fitting a policy to the host ----
 
 /// A harness-shaped policy on T2: the parts T2 cannot enforce (four below
 /// Landlock ABI 9) are relaxed by name, each with what would lift it, and
 /// the rest still holds.
-/// Below ABI 6 the signal scope joins them; without its relaxation the cage
-/// fails with exactly that gap.
+/// Below ABI 6 the signal scope joins them where the run's supervisor
+/// cannot run; without its relaxation the cage fails with exactly that gap.
 #[test]
 fn a_fitted_cage_gives_up_only_what_was_named() {
     use procage::policy::{Relax, Relaxation};
@@ -1841,7 +2143,10 @@ fn a_fitted_cage_gives_up_only_what_was_named() {
     if kernel < 9 {
         want.push(Relaxation::NoUnixSockets);
     }
-    if kernel < 6 {
+    // Below ABI 6 the run's supervisor keeps signals within the run, where
+    // it can run.
+    let supervisor = signal_supervisor();
+    if kernel < 6 && !supervisor {
         want.push(Relaxation::SignalsSameUser);
     }
     want.sort();
@@ -1862,29 +2167,33 @@ fn a_fitted_cage_gives_up_only_what_was_named() {
     );
     assert_eq!(got, format!("{EACCES} {EPERM} ok ok"));
 
-    // As on a kernel without the signal scope.
+    // As on a kernel without the signal scope: the run's supervisor keeps
+    // signals within the run; where it cannot run, signals are relaxed, and
+    // without that relaxation the cage fails with exactly that gap.
     let old = options(Tier::T2).with_landlock_abi(5.min(kernel));
     let (_, relaxed) = Cage::fit(&p, &old, &relax).unwrap();
     let signals = relaxed
         .iter()
-        .find(|r| r.relaxation == Relaxation::SignalsSameUser)
-        .expect("the signal scope is relaxed below ABI 6");
-    if kernel >= 6 {
+        .find(|r| r.relaxation == Relaxation::SignalsSameUser);
+    if supervisor {
+        assert!(signals.is_none(), "{signals:?}");
+    } else {
+        let signals = signals.expect("the signal scope is relaxed below ABI 6");
         assert_eq!(signals.lift.landlock_abi, Some(6), "{signals}");
         // T1 keeps signals within the run with a PID namespace.
         assert!(signals.lift.tier1, "{signals}");
-    }
-    let without = Relax::new()
-        .leave_out_protect()
-        .leave_out_hide()
-        .waive(HardDenyClass::TrustHandoff)
-        .no_unix_sockets();
-    match Cage::fit(&p, &old, &without) {
-        Err(CageError::Lower(LowerError::Gaps(gaps))) => {
-            let constructs: Vec<Construct> = gaps.iter().map(|g| g.construct).collect();
-            assert_eq!(constructs, [Construct::SignalsSelfAndChildren]);
+        let without = Relax::new()
+            .leave_out_protect()
+            .leave_out_hide()
+            .waive(HardDenyClass::TrustHandoff)
+            .no_unix_sockets();
+        match Cage::fit(&p, &old, &without) {
+            Err(CageError::Lower(LowerError::Gaps(gaps))) => {
+                let constructs: Vec<Construct> = gaps.iter().map(|g| g.construct).collect();
+                assert_eq!(constructs, [Construct::SignalsSelfAndChildren]);
+            }
+            other => panic!("expected the signal gap, got {other:?}"),
         }
-        other => panic!("expected the signal gap, got {other:?}"),
     }
 
     // Nothing to relax: the same cage as without fitting.

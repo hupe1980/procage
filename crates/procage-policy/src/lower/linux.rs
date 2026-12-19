@@ -10,9 +10,10 @@ use super::{
 };
 use crate::linux::{
     AF_INET, AF_INET6, AF_NETLINK, AF_UNIX, AF_VSOCK, AccessFs, AccessNet, Action, ClassPaths,
-    Condition, Landlock, LandlockRule, LinuxNetwork, LinuxPlan, MSG_FASTOPEN, Mount, Namespaces,
-    NetRule, RuleTarget, Scopes, SeccompRule, SupervisedNet, Syscall, TERMINAL_ACCESS, TIOCLINUX,
-    TIOCSTI, handled_fs, handled_net, may_overlap, rights, scopes,
+    Condition, F_SETOWN, F_SETOWN_EX, FIOSETOWN, Landlock, LandlockRule, LinuxNetwork, LinuxPlan,
+    MSG_FASTOPEN, Mount, Namespaces, NetRule, RuleTarget, SIOCSPGRP, Scopes, SeccompRule,
+    SupervisedNet, Syscall, TERMINAL_ACCESS, TIOCLINUX, TIOCSTI, handled_fs, handled_net,
+    may_overlap, rights, scopes,
 };
 use crate::name::Port;
 use crate::path::AbsPath;
@@ -82,6 +83,44 @@ fn supervised_net(unix: bool) -> Vec<SeccompRule> {
             },
         ));
     }
+    rules
+}
+
+/// The calls that send a signal to another process.
+const SIGNAL_CALLS: [Syscall; 6] = [
+    Syscall::Kill,
+    Syscall::Tkill,
+    Syscall::Tgkill,
+    Syscall::RtSigqueueinfo,
+    Syscall::RtTgsigqueueinfo,
+    Syscall::PidfdSendSignal,
+];
+
+/// The rules of signals kept within the run by its supervisor (tier T2
+/// below Landlock ABI 6): every call that sends a signal, and `F_SETOWN`
+/// (who receives a file's `SIGIO` and `SIGURG`), decided by the supervisor;
+/// the owner given in memory (`F_SETOWN_EX`, `FIOSETOWN`, `SIOCSPGRP`)
+/// refused.
+fn supervised_signals() -> Vec<SeccompRule> {
+    let mut rules: Vec<SeccompRule> = SIGNAL_CALLS.iter().cloned().map(supervise).collect();
+    rules.push(SeccompRule {
+        condition: Condition::ArgIn {
+            arg: 1,
+            values: vec![F_SETOWN],
+        },
+        ..supervise(Syscall::Fcntl)
+    });
+    rules.push(deny_if(
+        Syscall::Fcntl,
+        Condition::ArgIn {
+            arg: 1,
+            values: vec![F_SETOWN_EX],
+        },
+    ));
+    rules.push(deny_if(
+        Syscall::Ioctl,
+        Condition::IoctlCommand(vec![FIOSETOWN, SIOCSPGRP]),
+    ));
     rules
 }
 
@@ -641,19 +680,18 @@ pub(super) fn lower(
         // Landlock's signal scope (ABI 6). Below it, T1 runs the program in
         // a PID namespace of the run's own, under an init of procage's: no
         // process outside it can be named (`kill`, process groups,
-        // `pidfd_open`), and `pidfd_send_signal` refuses a process outside
-        // it. T2 has no namespace.
+        // `pidfd_open`), and `pidfd_send_signal` refuses one outside it. T2
+        // has no namespace: the run's supervisor decides every call that
+        // sends a signal, and sends the allowed ones itself. Where no
+        // supervisor can run, the backend raises the gap.
         Signals::SelfAndChildren => {
-            let outcome = if abi >= 6 || t1 {
-                Outcome::Exact
-            } else {
-                Outcome::Unsupported
-            };
-            if ledger.outcome(Construct::SignalsSelfAndChildren, outcome, None, "") {
+            if ledger.outcome(Construct::SignalsSelfAndChildren, Outcome::Exact, None, "") {
                 if abi >= 6 {
                     landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
                 } else if let Some(ns) = namespaces.as_mut() {
                     ns.pid = true;
+                } else {
+                    seccomp.extend(supervised_signals());
                 }
             }
         }
@@ -663,16 +701,7 @@ pub(super) fn lower(
         }
         Signals::None => {
             ledger.outcome(Construct::SignalsNone, Outcome::Exact, None, "");
-            for syscall in [
-                Syscall::Kill,
-                Syscall::Tkill,
-                Syscall::Tgkill,
-                Syscall::RtSigqueueinfo,
-                Syscall::RtTgsigqueueinfo,
-                Syscall::PidfdSendSignal,
-            ] {
-                seccomp.push(deny(syscall));
-            }
+            seccomp.extend(SIGNAL_CALLS.iter().cloned().map(deny));
         }
     }
     landlock.scopes = Scopes(landlock.scopes.0 | (scopes(abi).0 & Scopes::ABSTRACT_UNIX_SOCKET.0));

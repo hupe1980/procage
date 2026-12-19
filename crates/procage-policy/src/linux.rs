@@ -256,6 +256,7 @@ syscalls! {
     Connect => "connect",
     Execve => "execve",
     Execveat => "execveat",
+    Fcntl => "fcntl",
     Fork => "fork",
     Fsmount => "fsmount",
     Fsopen => "fsopen",
@@ -375,6 +376,14 @@ pub const MSG_FASTOPEN: u32 = 0x2000_0000;
 pub const TIOCSTI: u64 = 0x5412;
 /// `TIOCLINUX`.
 pub const TIOCLINUX: u64 = 0x541c;
+/// `fcntl`'s `F_SETOWN`: who receives the file's `SIGIO` and `SIGURG`.
+pub const F_SETOWN: u32 = 8;
+/// `fcntl`'s `F_SETOWN_EX`: `F_SETOWN` with the owner in memory.
+pub const F_SETOWN_EX: u32 = 15;
+/// `FIOSETOWN`: `F_SETOWN` as an `ioctl`.
+pub const FIOSETOWN: u64 = 0x8901;
+/// `SIOCSPGRP`: `F_SETOWN` of a socket as an `ioctl`.
+pub const SIOCSPGRP: u64 = 0x8902;
 
 /// When a seccomp deny applies.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -414,6 +423,14 @@ pub enum Condition {
         /// The bits.
         mask: u32,
     },
+    /// A call whose argument `arg` is one of `values` (for example
+    /// `F_SETOWN` as the command of `fcntl`).
+    ArgIn {
+        /// The index of the argument.
+        arg: u8,
+        /// The values.
+        values: Vec<u32>,
+    },
 }
 
 impl Condition {
@@ -442,6 +459,9 @@ impl Condition {
             Condition::FlagsAny { arg, mask } => {
                 usize::from(*arg) < 6 && low(usize::from(*arg)) & mask != 0
             }
+            Condition::ArgIn { arg, values } => {
+                usize::from(*arg) < 6 && values.contains(&low(usize::from(*arg)))
+            }
         }
     }
 }
@@ -461,7 +481,12 @@ pub enum Action {
     /// exec that starts the program and refuses every later one with
     /// `EPERM`. Used for `connect`, `bind` and `listen` under a
     /// [supervised network](LinuxNetwork::Supervised): the supervisor
-    /// decides each call and performs the allowed ones itself.
+    /// decides each call and performs the allowed ones itself. Used on tier
+    /// T2 below Landlock ABI 6 for the calls that send a signal (and
+    /// `fcntl`'s `F_SETOWN`) under
+    /// [`Signals::SelfAndChildren`](crate::Signals::SelfAndChildren): the
+    /// supervisor sends the signals to the run's own processes itself and
+    /// refuses the others.
     Supervise,
 }
 

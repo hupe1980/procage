@@ -914,15 +914,16 @@ pub(crate) struct Notify {
     /// The plan supervises exec: the child makes the exec sentinel, and a
     /// refused listener fails the spawn (no filter without the exec rules).
     pub(crate) exec: bool,
-    /// The plan supervises the network: a refused listener fails the spawn,
-    /// and the child waits for the supervisor to confirm that it can take
-    /// the child's descriptors and read its memory before the exec.
-    pub(crate) network: bool,
+    /// The plan supervises the network or signals: a refused listener fails
+    /// the spawn, and the child waits for the supervisor to confirm that it
+    /// can take the child's descriptors and read its memory before the
+    /// exec.
+    pub(crate) confirm: bool,
 }
 
 impl Notify {
     /// The hand-over for `filter`, with the child's end `socket`.
-    pub(crate) fn new(filter: Vec<Insn>, socket: OwnedFd, exec: bool, network: bool) -> Notify {
+    pub(crate) fn new(filter: Vec<Insn>, socket: OwnedFd, exec: bool, confirm: bool) -> Notify {
         // SAFETY: CMSG_SPACE only computes a size.
         let space = unsafe { libc::CMSG_SPACE(2 * std::mem::size_of::<c_int>() as u32) } as usize;
         Notify {
@@ -930,7 +931,7 @@ impl Notify {
             socket,
             control: vec![0; space],
             exec,
-            network,
+            confirm,
         }
     }
 }
@@ -951,7 +952,7 @@ fn install_listener(filter: &mut [Insn]) -> Result<c_int, i32> {
     }
 }
 
-/// Waits for the supervisor's confirmation (network only): `1`, or `0` and
+/// Waits for the supervisor's confirmation (network or signals): `1`, or `0` and
 /// the errno with which taking a descriptor or reading memory failed.
 fn confirmed(socket: c_int) -> Result<(), i32> {
     let mut answer = [0u8; 5];
@@ -1562,13 +1563,13 @@ impl ChildPlan {
                             }
                         }
                         sent.map_err(|e| fail(steps::LISTENER, e))?;
-                        if notify.network {
+                        if notify.confirm {
                             confirmed(socket).map_err(|e| fail(steps::LISTENER, e))?;
                         }
                         // The message lives until here.
                         std::hint::black_box(&message);
                     }
-                    Err(refused) if notify.exec || notify.network => {
+                    Err(refused) if notify.exec || notify.confirm => {
                         return Err(fail(steps::LISTENER, refused));
                     }
                     Err(refused) => {
@@ -1702,6 +1703,57 @@ pub(crate) fn pidfd_signal(pidfd: &OwnedFd, signal: c_int) -> Result<(), i32> {
             signal,
             std::ptr::null::<libc::siginfo_t>(),
             0,
+        )
+    })
+    .map(drop)
+}
+
+/// The size of `siginfo_t`.
+pub(crate) const SIGINFO_LEN: usize = 128;
+
+/// Sends `signal` to the process (or thread) `pidfd` names, with `info` (a
+/// `siginfo_t`, which the kernel checks as it checks any from user space)
+/// and `flags` (`pidfd_send_signal`, Linux 5.1).
+pub(crate) fn pidfd_send(
+    pidfd: &OwnedFd,
+    signal: c_int,
+    info: &[u8; SIGINFO_LEN],
+    flags: u32,
+) -> Result<(), i32> {
+    // SAFETY: a system call on a descriptor this process owns, with a
+    // pointer to `SIGINFO_LEN` bytes on the caller's frame, which the
+    // kernel only reads.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            signal,
+            info.as_ptr(),
+            flags,
+        )
+    })
+    .map(drop)
+}
+
+/// Sends `signal` with `info` to thread `tid` of process `tgid`
+/// (`rt_tgsigqueueinfo`): the kernel delivers it only if `tid` belongs to
+/// `tgid`.
+pub(crate) fn tgsigqueueinfo(
+    tgid: libc::pid_t,
+    tid: libc::pid_t,
+    signal: c_int,
+    info: &[u8; SIGINFO_LEN],
+) -> Result<(), i32> {
+    // SAFETY: a system call with integer arguments and a pointer to
+    // `SIGINFO_LEN` bytes on the caller's frame, which the kernel only
+    // reads.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_rt_tgsigqueueinfo,
+            tgid,
+            tid,
+            signal,
+            info.as_ptr(),
         )
     })
     .map(drop)
@@ -1997,6 +2049,84 @@ pub(crate) fn pidfd_signal_errno(pid: u32, proc_dir: bool) -> i32 {
     // SAFETY: closing the descriptor opened above.
     unsafe { libc::close(fd) };
     result
+}
+
+/// [`signal_errno`](super::testing::signal_errno).
+pub(crate) fn signal_errno(call: &str, pid: libc::pid_t, signal: c_int) -> i32 {
+    let mut info = [0u8; SIGINFO_LEN];
+    info[0..4].copy_from_slice(&signal.to_ne_bytes());
+    let code = if call == "sigqueue-user" {
+        0
+    } else {
+        libc::SI_QUEUE
+    };
+    info[8..12].copy_from_slice(&code.to_ne_bytes());
+    info[16..20].copy_from_slice(&self::pid().to_ne_bytes());
+    info[20..24].copy_from_slice(&ids().0.to_ne_bytes());
+    let (p, sig) = (c_long::from(pid), c_long::from(signal));
+    let ret = |rc: c_long| if rc < 0 { errno() } else { 0 };
+    let plain = match call {
+        "kill" => Some((libc::SYS_kill, [p, sig, 0])),
+        "tkill" => Some((libc::SYS_tkill, [p, sig, 0])),
+        "tgkill" => Some((libc::SYS_tgkill, [p, p, sig])),
+        "sigqueue" | "sigqueue-user" => {
+            Some((libc::SYS_rt_sigqueueinfo, [p, sig, info.as_ptr() as c_long]))
+        }
+        _ => None,
+    };
+    if let Some((nr, [a, b, c])) = plain {
+        // SAFETY: a system call with integer arguments, or a pointer to
+        // `info` on this frame, which the kernel only reads.
+        return ret(unsafe { libc::syscall(nr, a, b, c) });
+    }
+    match call {
+        "pidfd" | "pidfd-group" => {
+            let flags = if call == "pidfd-group" { 1u32 << 2 } else { 0 };
+            match pidfd_open(pid) {
+                Ok(fd) => {
+                    // SAFETY: a system call on a descriptor this process
+                    // owns, without info.
+                    ret(unsafe {
+                        libc::syscall(
+                            libc::SYS_pidfd_send_signal,
+                            fd.as_raw_fd(),
+                            sig,
+                            std::ptr::null::<libc::siginfo_t>(),
+                            flags,
+                        )
+                    })
+                }
+                Err(e) => e,
+            }
+        }
+        "setown" | "setown-ex" | "fiosetown" => {
+            let Ok((read, _write)) = pipe() else {
+                return errno();
+            };
+            let fd = read.as_raw_fd();
+            // `struct f_owner_ex`: `F_OWNER_PID` (1) and the pid.
+            let owner: [c_int; 2] = [1, pid];
+            // SAFETY: fcntl and ioctl on a descriptor this process owns,
+            // with an integer or a pointer to this frame's buffers, which
+            // the kernel only reads.
+            let rc = unsafe {
+                match call {
+                    "setown" => libc::fcntl(fd, libc::F_SETOWN, pid),
+                    "setown-ex" => libc::fcntl(
+                        fd,
+                        procage_policy::linux::F_SETOWN_EX as c_int,
+                        owner.as_ptr(),
+                    ),
+                    // The request type is `c_ulong` on glibc and `c_int` on
+                    // musl.
+                    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+                    _ => libc::ioctl(fd, procage_policy::linux::FIOSETOWN as _, &raw const pid),
+                }
+            };
+            ret(c_long::from(rc))
+        }
+        _ => libc::EINVAL,
+    }
 }
 
 /// Sends one byte on the UDP socket `fd` to `127.0.0.1:port`; the errno,
@@ -2562,8 +2692,10 @@ pub(crate) fn answer_eperm(listener: &OwnedFd, id: u64) -> Result<(), i32> {
 /// starts (the exec sentinel is still open: no code of the program runs
 /// yet, and no argument is checked), and a Unix socket's `connect` or
 /// `bind` under a supervised network whose Landlock domain refuses the
-/// child's own TCP connect and bind (a socket swapped in gains nothing).
-/// Never for an IP decision.
+/// child's own TCP connect and bind (a socket swapped in gains nothing),
+/// and a signal call aimed at the caller's own process, thread or process
+/// group, named in a register (the blocked caller pins the id). Never for
+/// an IP decision, nor a signal to another process.
 pub(crate) fn answer_continue(listener: &OwnedFd, id: u64) -> Result<(), i32> {
     let mut resp = libc::seccomp_notif_resp {
         id,

@@ -83,6 +83,7 @@ fn native_number(call: &Syscall) -> Result<Option<u32>, ()> {
         Syscall::Connect => SYS_connect,
         Syscall::Execve => SYS_execve,
         Syscall::Execveat => SYS_execveat,
+        Syscall::Fcntl => SYS_fcntl,
         #[cfg(target_arch = "x86_64")]
         Syscall::Fork => SYS_fork,
         #[cfg(target_arch = "x86_64")]
@@ -237,6 +238,7 @@ fn body(condition: &Condition, deny: Insn) -> Result<Vec<Insn>, String> {
         Condition::FlagsAny { arg: n, mask } if *n < 6 => {
             vec![ld(arg(u32::from(*n))), insn(JSET_K, 0, 1, *mask), deny]
         }
+        Condition::ArgIn { arg: n, values } if *n < 6 => any_of(u32::from(*n), values)?,
         Condition::TruncWithoutWrite { flags_arg } => {
             // `ld flags; and O_TRUNC|O_ACCMODE; jeq O_TRUNC (read-only) or
             // O_TRUNC|3 (no access) -> deny`
@@ -574,6 +576,9 @@ mod tests {
         policies.push(p.clone());
         p.ipc.unix_sockets.clear();
         p.net = Network::Proxy(procage_policy::Allowlist::new(["crates.io"]).unwrap());
+        policies.push(p.clone());
+        // T2 below ABI 6: signals and `F_SETOWN` go to the supervisor.
+        p.process.signals = Signals::SelfAndChildren;
         policies.push(p);
         let mut out = Vec::new();
         for policy in &policies {
@@ -636,6 +641,9 @@ mod tests {
             2,
             3,
             TIOCSTI,
+            8,
+            15,
+            0x8901,
             u64::from(O_TRUNC),
             u64::from(O_TRUNC | 1),
             u64::from(O_TRUNC | 2),
@@ -648,7 +656,10 @@ mod tests {
         ];
         let mut checked = 0;
         for rules in varied_plans() {
-            for rule in rules.iter().filter(|r| r.action == Action::Eperm) {
+            for rule in rules
+                .iter()
+                .filter(|r| matches!(r.action, Action::Eperm | Action::Supervise))
+            {
                 let Ok(Some(_)) = (NATIVE.number)(&rule.syscall) else {
                     continue;
                 };
@@ -662,7 +673,7 @@ mod tests {
                             next()
                         };
                     }
-                    let filtered = run(&prog, &call(rule.syscall.clone(), args)) == EPERM;
+                    let filtered = run(&prog, &call(rule.syscall.clone(), args)) != RET_ALLOW;
                     assert_eq!(
                         rule.condition.matches(&args),
                         filtered,

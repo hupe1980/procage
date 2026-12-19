@@ -6,6 +6,7 @@ mod classes;
 mod probe;
 mod seccomp;
 mod services;
+mod signals;
 mod spawn;
 pub(crate) mod spawner;
 mod sys;
@@ -170,6 +171,9 @@ pub struct Cage {
     /// every spawn installs the filter with a listener and the supervisor
     /// decides and performs the run's `connect`, `bind` and `listen`.
     net: Option<CageNet>,
+    /// Signals kept within the run by its supervisor (tier T2 below
+    /// Landlock ABI 6): every spawn installs the filter with a listener.
+    signals: bool,
     /// With supervised exec: the filter without the exec rules, for
     /// [`Cage::exec_session`] once the approximation is accepted.
     unsupervised: Option<Arc<[seccomp::Insn]>>,
@@ -224,7 +228,7 @@ impl Cage {
                 .map_err(|rest| CageError::Lower(LowerError::Gaps(rest)))?;
             relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
                 Relaxed {
-                    lift: socket_lift(&gap, &options.lower)
+                    lift: backend_lift(&gap, &options.lower)
                         .unwrap_or_else(|| lift(policy, &gap, &options.lower, BACKEND_MAX_ABI)),
                     gap,
                     relaxation,
@@ -284,17 +288,7 @@ impl Cage {
         // descriptor access, is a gap now (other refusals fail the spawn).
         let net = match &plan.network {
             LinuxNetwork::Supervised(supervised) => {
-                let unsupervisable = match sys::probe_listener() {
-                    Err(errno) => Some(format!(
-                        "no seccomp listener: {}",
-                        io::Error::from_raw_os_error(errno)
-                    )),
-                    Ok(()) if sys::yama_ptrace_scope() == Some(3) => {
-                        Some("Yama ptrace_scope 3 forbids taking the child's descriptors".into())
-                    }
-                    Ok(()) => sys::probe_getfd().err().map(getfd_refused),
-                };
-                if let Some(why) = unsupervisable {
+                if let Some(why) = unsupervisable() {
                     return Err(CageError::Lower(LowerError::Gaps(vec![net_gap(
                         supervised, target, why,
                     )])));
@@ -331,6 +325,22 @@ impl Cage {
         };
         if net.is_none() {
             plan.seccomp.retain(|r| !is_connect_routing(r));
+        }
+        // Signals kept within the run by its supervisor, which needs a
+        // listener, the child's descriptors and process file descriptors:
+        // where it cannot run, the gap.
+        let signals = plan.seccomp.iter().any(is_signal_supervision);
+        if signals {
+            let why = unsupervisable().or_else(|| {
+                probe()
+                    .pidfd_errno
+                    .map(|e| format!("pidfd_open: {}", io::Error::from_raw_os_error(e)))
+            });
+            if let Some(why) = why {
+                return Err(CageError::Lower(LowerError::Gaps(vec![signals_gap(
+                    target, why,
+                )])));
+            }
         }
         // `Exec::Never` counts the run's exec in a supervisor, which needs a
         // seccomp listener; an enclosing filter that already has one makes
@@ -442,6 +452,7 @@ impl Cage {
             exec_filter,
             supervised_exec,
             net,
+            signals,
             unsupervised,
             runtime,
             declared,
@@ -572,7 +583,9 @@ impl Cage {
         // supervisor answers under `Exec::Never`.
         let filter = match &self.notifying {
             Some(filter) => Some(filter),
-            None if self.supervised_exec || self.net.is_some() => Some(&self.filter),
+            None if self.supervised_exec || self.net.is_some() || self.signals => {
+                Some(&self.filter)
+            }
             None => None,
         };
         // A proxy-only run on T2: fresh listeners on the host's loopback,
@@ -643,7 +656,23 @@ impl Cage {
                         }
                         None => None,
                     };
-                let pending = supervisor::start(parent_end, rules, record.clone(), net)
+                // With `Tty::Inherit` the run is a process group in the
+                // caller's session.
+                let signals = if self.signals {
+                    let home = match session {
+                        sys::Session::Group => {
+                            Some(signals::own_session().map_err(SpawnError::Io)?)
+                        }
+                        _ => None,
+                    };
+                    Some(supervisor::Signals {
+                        child_socket: child_end.as_raw_fd(),
+                        home,
+                    })
+                } else {
+                    None
+                };
+                let pending = supervisor::start(parent_end, rules, record.clone(), net, signals)
                     .map_err(SpawnError::Io)?;
                 (
                     Some(pending),
@@ -651,7 +680,7 @@ impl Cage {
                         filter.to_vec(),
                         child_end,
                         self.supervised_exec,
-                        self.net.is_some(),
+                        self.net.is_some() || self.signals,
                     )),
                 )
             }
@@ -709,6 +738,7 @@ impl Cage {
                 .net
                 .as_ref()
                 .map(|n| (n.supervised.clone(), self.target())),
+            signals: self.signals.then(|| self.target()),
         })
     }
 
@@ -934,6 +964,13 @@ impl Cage {
                 &net.supervised,
                 self.target(),
                 "Cage::exec leaves no parent to supervise the network".into(),
+            )]);
+        }
+        // No parent is left to decide and send the run's signals.
+        if self.signals {
+            return SpawnError::Gaps(vec![signals_gap(
+                self.target(),
+                "Cage::exec leaves no parent to keep signals within the run".into(),
             )]);
         }
         // The calling process cannot enter a PID namespace: only its
@@ -1267,6 +1304,38 @@ fn is_connect_routing(rule: &SeccompRule) -> bool {
     rule.action == Action::Supervise && rule.syscall == procage_policy::linux::Syscall::Connect
 }
 
+/// Whether `rule` hands a signal call to the run's supervisor (tier T2
+/// below Landlock ABI 6).
+fn is_signal_supervision(rule: &SeccompRule) -> bool {
+    rule.action == Action::Supervise && signals::traps(&rule.syscall)
+}
+
+/// Why the run's supervisor cannot take the child's descriptors on this
+/// host, if it cannot: an enclosing listener, Yama, or a seccomp profile.
+fn unsupervisable() -> Option<String> {
+    match sys::probe_listener() {
+        Err(errno) => Some(format!(
+            "no seccomp listener: {}",
+            io::Error::from_raw_os_error(errno)
+        )),
+        Ok(()) if sys::yama_ptrace_scope() == Some(3) => {
+            Some("Yama ptrace_scope 3 forbids taking the child's descriptors".into())
+        }
+        Ok(()) => sys::probe_getfd().err().map(getfd_refused),
+    }
+}
+
+/// The gap of signals kept within the run by its supervisor (tier T2 below
+/// Landlock ABI 6) where this host or entry point cannot run one.
+fn signals_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
+    procage_policy::CapabilityGap {
+        construct: Construct::SignalsSelfAndChildren,
+        target,
+        kind: procage_policy::GapKind::Unsupported,
+        subject: Some(why),
+    }
+}
+
 /// Whether `rules` hand `execve` to the run's supervisor (`Exec::Never`).
 fn supervises_exec(rules: &[SeccompRule]) -> bool {
     rules.iter().any(is_exec_supervision)
@@ -1433,6 +1502,9 @@ pub(crate) struct Launch {
     /// The supervised network, with the cage's target, for the gap of a
     /// spawn its supervisor could not serve.
     net: Option<(SupervisedNet, Target)>,
+    /// Signals kept within the run by its supervisor, with the cage's
+    /// target, for the gap of a spawn its supervisor could not serve.
+    signals: Option<Target>,
 }
 
 impl Launch {
@@ -1446,9 +1518,16 @@ impl Launch {
 
     /// The spawn failed: no process is left behind.
     pub(crate) fn abandon(self, e: std::io::Error) -> SpawnError {
-        // A supervised network the supervisor could not serve: the child
-        // was told and failed before its exec. That is the host's gap.
-        if let (Some((net, target)), Some(pending)) = (&self.net, self.pending) {
+        // A supervised network (or signals) the supervisor could not serve:
+        // the child was told and failed before its exec. That is the host's
+        // gap.
+        let gaps = |why: String| {
+            let net = self.net.as_ref().map(|(n, t)| net_gap(n, *t, why.clone()));
+            let signals = self.signals.map(|t| signals_gap(t, why));
+            net.into_iter().chain(signals).collect()
+        };
+        if let (true, Some(pending)) = (self.net.is_some() || self.signals.is_some(), self.pending)
+        {
             let started = pending.started();
             let decoded = self.mounts.decode(e);
             let why = match (started, &decoded) {
@@ -1468,7 +1547,7 @@ impl Launch {
                 ),
                 _ => return decoded,
             };
-            return SpawnError::Gaps(vec![net_gap(net, *target, why)]);
+            return SpawnError::Gaps(gaps(why));
         }
         self.mounts.decode(e)
     }
@@ -1670,6 +1749,17 @@ pub mod testing {
         )
     }
 
+    /// The errno of sending `signal` to `pid` by `call` (0 if it was
+    /// sent): `kill`, `tkill`, `tgkill` (`pid` as process and thread),
+    /// `sigqueue` (`rt_sigqueueinfo`, `SI_QUEUE`), `sigqueue-user` (a forged
+    /// `SI_USER`), `pidfd` (`pidfd_open`, `pidfd_send_signal`),
+    /// `pidfd-group` (with `PIDFD_SIGNAL_PROCESS_GROUP`); or of making
+    /// `pid` the owner of a pipe: `setown` (`F_SETOWN`, negative: a process
+    /// group), `setown-ex` (`F_SETOWN_EX`), `fiosetown` (`FIOSETOWN`).
+    pub fn signal_errno(call: &str, pid: i32, signal: i32) -> i32 {
+        sys::signal_errno(call, pid, signal)
+    }
+
     /// The errno of `pidfd_send_signal` with signal 0 to `pid`, through a
     /// process file descriptor (`pidfd`) or the process's `/proc/<pid>`
     /// directory (`proc`); 0 if it was allowed.
@@ -1813,15 +1903,31 @@ fn abstract_visible(plan: &LinuxPlan) -> bool {
     plan.namespaces.is_none_or(|ns| !ns.net)
 }
 
-/// What lifts a socket class's gap: tier T2 cannot keep out one socket, tier
-/// T1 masks it with the spawn snapshot accepted (the lowering does not see
-/// these gaps, which come from the host at spawn). No Landlock ABI lifts
-/// it: Unix-socket rules allow, they cannot deny one socket inside an
-/// allowed tree.
-fn socket_lift(
+/// What lifts a gap the backend raises and the lowering does not see. A
+/// socket class's: tier T2 cannot keep out one socket, tier T1 masks it
+/// with the spawn snapshot accepted (these gaps come from the host at
+/// spawn); no Landlock ABI lifts it: Unix-socket rules allow, they cannot
+/// deny one socket inside an allowed tree. Signals on T2 below Landlock
+/// ABI 6 without a supervisor: tier T1 or ABI 6.
+fn backend_lift(
     gap: &procage_policy::CapabilityGap,
     options: &procage_policy::LowerOptions,
 ) -> Option<procage_policy::Lift> {
+    // Signals on T2 below ABI 6 where no supervisor can run: tier T1 (a PID
+    // namespace) or the Landlock signal scope needs none.
+    if gap.construct == Construct::SignalsSelfAndChildren
+        && let Target::Linux {
+            tier: Tier::T2,
+            landlock_abi,
+        } = gap.target
+        && landlock_abi < 6
+    {
+        return Some(procage_policy::Lift {
+            tier1: true,
+            tier1_with_snapshot: false,
+            landlock_abi: (BACKEND_MAX_ABI >= 6).then_some(6),
+        });
+    }
     let socket = matches!(
         gap.construct,
         Construct::HdServiceHandoff | Construct::HdContainerEngines

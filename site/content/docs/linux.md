@@ -48,7 +48,7 @@ Both tiers accept Landlock ABI 1 (Linux 5.13) and later. What an older ABI canno
 | 2 | 5.19 | Debian 12 (6.1) | Files cannot move or link between directories: such a move fails with `EXDEV` |
 | 3 | 6.2 | Ubuntu 22.04 HWE, 23.10 | Landlock cannot deny truncation, so procage refuses `truncate` by path and `open` with `O_TRUNC` without write access *everywhere*, also inside writable paths (truncate through a descriptor opened for writing instead), and `openat2` fails with `ENOSYS`. |
 | 4 | 6.7 | Ubuntu 24.04 (6.8) | No TCP rules: with the network off seccomp still refuses IP sockets, but a TCP socket the caller hands over can connect (tier T2) |
-| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: `Signals::SelfAndChildren` is a gap on T2; tier T1 runs the program in a PID namespace of the run's own instead (not with `Cage::exec`). Abstract Unix sockets are not scoped |
+| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: for `Signals::SelfAndChildren` tier T1 runs the program in a PID namespace of the run's own, and on T2 the run's [seccomp supervisor](#signals-below-landlock-abi-6) checks every signal (neither with `Cage::exec`). Abstract Unix sockets are not scoped |
 | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is approximated on T1 and refused on T2 |
 | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send |
 
@@ -67,6 +67,14 @@ use procage::{Cage, CageOptions};
 let cage = Cage::with_options(&Policy::default(), &CageOptions::default().with_landlock_abi(2))?;
 assert_eq!(cage.landlock_abi(), 2);
 ```
+
+## Signals below Landlock ABI 6
+
+`Signals::SelfAndChildren` lets the program signal itself and the processes of its run. From Landlock ABI 6 (Linux 6.12) Landlock's signal scope enforces it on both tiers. Below it, tier T1 runs the program in a PID namespace of the run's own, in which no other process has a pid.
+
+Tier T2 has no namespace: the run's seccomp supervisor decides every `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_send_signal` and `fcntl(F_SETOWN)` (who receives a file's `SIGIO` and `SIGURG`). The run is the run's session (with `Tty::Inherit`, its process group), which under `Lifetime::Run` no process can leave and only the run's processes can join, so a daemonized grandchild still counts (under `Lifetime::Tree`, a process that starts a session of its own reaches that session only). A signal to another process of the run is sent by the supervisor through a process file descriptor it checked, never by number (a pid can be reused), with the caller's pid and uid (`si_code` is `SI_QUEUE`). A call aimed at the caller's own process, thread or process group runs as asked. Everything else fails with `EPERM`: a process outside the run, `kill(-1)`, a thread of another process, a `siginfo` with a code only the kernel may use, `F_SETOWN` to anything but the caller or its own group, and an owner given in memory (`F_SETOWN_EX`, `FIOSETOWN`, `SIOCSPGRP`). Each checked signal costs a round trip to the parent (tens of microseconds); nothing is trapped from ABI 6 or on T1.
+
+The supervisor takes the child's `pidfd_send_signal` descriptor with [`pidfd_getfd`](#loopback-and-proxy-only-networking), like loopback networking: where that is refused (Docker's default profile without `CAP_SYS_PTRACE`), or with `Cage::exec`, the construct is a gap, and `Relax::signals_same_user()` is the named way out.
 
 ## Loopback and proxy-only networking
 
@@ -111,7 +119,7 @@ A denied file access fails with "Permission denied". On T1 a protected subtree i
 
 ## Limits
 
-- No private `/proc`, and on T2 no PID namespace: keeping signals within the run there needs Landlock ABI 6 (T1 below it runs the program in a PID namespace of the run's own, under an init of procage's; its children end with it), and reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets).
+- No private `/proc`, and on T2 no PID namespace: reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets). Below Landlock ABI 6, T1 keeps signals within the run with a PID namespace of the run's own (under an init of procage's; its children end with it), and T2 with the run's [seccomp supervisor](#signals-below-landlock-abi-6), which needs `pidfd_getfd`.
 - With `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run.
 - Loopback networking is TCP only: UDP sockets are refused. Programs that ignore the proxy variables reach the network only on T1. Loopback networking, and proxy-only networking on T2 (which needs a [proxy of the cage's own](@/docs/proxy.md)), need [`pidfd_getfd`](#loopback-and-proxy-only-networking): a gap where the parent may not take the child's descriptors.
 - Protect, and hide inside a writable tree, are gaps on T2; glob rules are gaps on both tiers.

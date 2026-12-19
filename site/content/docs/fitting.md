@@ -18,7 +18,7 @@ use procage::policy::{HardDenyClass, Policy, Relax};
 let relax = Relax::new()
     .leave_out_protect() // e.g. `.git` inside a writable workspace
     .waive(HardDenyClass::TrustHandoff)
-    .signals_same_user(); // Linux older than 6.12
+    .signals_same_user(); // T2 below Linux 6.12 without pidfd_getfd
 let (cage, relaxed) = Cage::fit(&policy, &CageOptions::default(), &relax)?;
 for r in &relaxed {
     eprintln!("sandbox: {r}");

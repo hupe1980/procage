@@ -81,7 +81,7 @@ The order of rules never changes the result. procage resolves each `AbsPath` to 
 
 - `exec`: what the run may execute (below).
 - `fork`: whether the child may create processes (default `false`).
-- `signals`: `Signals::None` (default), `SelfAndChildren`, or `SameUser`: every process the OS allows (on Linux, every process of the same user). `SameUser` is for Linux tier T2 below Landlock ABI 6, which cannot keep signals within the run; procage never picks it on its own.
+- `signals`: `Signals::None` (default), `SelfAndChildren`, or `SameUser`: every process the OS allows (on Linux, every process of the same user). `SameUser` is for Linux tier T2 below Landlock ABI 6 where the run's supervisor cannot run (`pidfd_getfd` refused), which cannot keep signals within the run then; procage never picks it on its own.
 - `lifetime`: `Lifetime::Run` (default) or `Lifetime::Tree`. See [Lifetime and hygiene](@/docs/lifetime-and-hygiene.md#lifetime).
 
 ### Which exec setting?

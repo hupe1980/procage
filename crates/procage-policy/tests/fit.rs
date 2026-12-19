@@ -43,6 +43,25 @@ fn gaps(p: &Policy, target: Target) -> Vec<CapabilityGap> {
     }
 }
 
+/// The signal gap as the Linux backend reports it on tier T2 below
+/// Landlock ABI 6 where the run's supervisor cannot run (lowering keeps
+/// signals within the run with the supervisor).
+fn signals_gap() -> CapabilityGap {
+    CapabilityGap {
+        construct: Construct::SignalsSelfAndChildren,
+        target: t2(5),
+        kind: GapKind::Unsupported,
+        subject: Some("pidfd_getfd: Operation not permitted".into()),
+    }
+}
+
+/// The harness's gaps on T2 at ABI 5 on a host without the supervisor.
+fn old_t2_gaps() -> Vec<CapabilityGap> {
+    let mut g = gaps(&harness(), t2(5));
+    g.push(signals_gap());
+    g
+}
+
 fn all() -> Relax {
     Relax::new()
         .leave_out_protect()
@@ -65,16 +84,17 @@ fn the_harness_gets_exactly_these_gaps_on_an_old_t2() {
         Construct::FsHide,
         Construct::HdTrustHandoff,
         Construct::IpcUnixSockets,
-        Construct::SignalsSelfAndChildren,
     ] {
         assert!(has(c), "{c} missing from {got:?}");
     }
+    // The run's supervisor keeps signals within the run.
+    assert!(!has(Construct::SignalsSelfAndChildren), "{got:?}");
 }
 
 #[test]
 fn all_named_relaxations_fit_and_each_has_its_effect() {
     let mut p = harness();
-    let relaxed = all().apply(&mut p, &gaps(&harness(), t2(5))).unwrap();
+    let relaxed = all().apply(&mut p, &old_t2_gaps()).unwrap();
     assert_eq!(relaxed.len(), 5, "{relaxed:?}");
     assert!(
         !p.fs
@@ -94,7 +114,7 @@ fn all_named_relaxations_fit_and_each_has_its_effect() {
 fn a_gap_without_a_named_relaxation_changes_nothing() {
     let mut p = harness();
     let relax = Relax::new().leave_out_protect().leave_out_hide();
-    let rest = relax.apply(&mut p, &gaps(&harness(), t2(5))).unwrap_err();
+    let rest = relax.apply(&mut p, &old_t2_gaps()).unwrap_err();
     let constructs: Vec<Construct> = rest.iter().map(|g| g.construct).collect();
     assert!(
         constructs.contains(&Construct::SignalsSelfAndChildren),
@@ -176,14 +196,6 @@ fn lifts_come_from_lowering() {
         lift(&p, g, &options(), 8)
     };
     assert_eq!(
-        lift_of(Construct::SignalsSelfAndChildren),
-        Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: Some(6)
-        }
-    );
-    assert_eq!(
         lift_of(Construct::FsProtect),
         Lift {
             tier1: true,
@@ -220,17 +232,22 @@ fn lifts_come_from_lowering() {
         subject: None,
     };
     assert!(!lift(&p, &unreported, &options(), 8).is_known());
+    // The signal gap comes from the backend (no supervisor), not lowering:
+    // the backend names its lift.
+    assert!(!lift(&p, &signals_gap(), &options(), 8).is_known());
 }
 
 #[test]
 fn a_relaxed_gap_reads_as_one_sentence() {
-    let p = harness();
-    let g = gaps(&p, t2(5))
-        .into_iter()
-        .find(|g| g.construct == Construct::SignalsSelfAndChildren)
-        .unwrap();
+    // As the Linux backend gives it where the run's supervisor cannot run.
+    let mut g = signals_gap();
+    g.subject = None;
     let r = Relaxed {
-        lift: lift(&p, &g, &options(), 8),
+        lift: Lift {
+            tier1: true,
+            tier1_with_snapshot: false,
+            landlock_abi: Some(6),
+        },
         gap: g,
         relaxation: Relaxation::SignalsSameUser,
     };
