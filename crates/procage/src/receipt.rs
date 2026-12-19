@@ -201,8 +201,10 @@ pub enum ReceiptBackend {
         /// What enforces the network policy: `namespace` (a network
         /// namespace of the run's own, tier T1), `supervisor` (the run's
         /// seccomp supervisor decides and performs each `connect`, `bind`
-        /// and `listen`: `Network::Loopback`, and `Network::Proxy` on T2) or
-        /// `filter` (seccomp and Landlock alone).
+        /// and `listen`: `Network::Loopback`, and `Network::Proxy` on T2),
+        /// `transparent` (`Network::Proxy` on T1 with the namespace's
+        /// connects routed to the proxy) or `filter` (seccomp and Landlock
+        /// alone).
         network: String,
     },
 }

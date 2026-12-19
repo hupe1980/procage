@@ -1,10 +1,11 @@
 # procage
 
-Run commands caged by the operating system's sandbox, from Python. On macOS
-procage applies Seatbelt profiles through libsandbox (no `sandbox-exec`); on
-Linux it uses Landlock, seccomp and, where the host allows, user namespaces.
-This package binds the Rust crate [`procage`](https://crates.io/crates/procage):
-the same presets, the same checks, the same refusals.
+Sandbox subprocesses from Python: run a command in the operating system's
+sandbox, macOS Seatbelt (no `sandbox-exec`) or Linux Landlock, seccomp and
+user namespaces, with a `subprocess.run`-like API. Built for AI agents' tool
+calls, MCP servers and build scripts. It binds the Rust crate
+[`procage`](https://crates.io/crates/procage): the same presets, checks and
+refusals.
 
 ```sh
 pip install procage
@@ -32,10 +33,9 @@ be `pathlib.Path`.
 `agent_workspace` lets the command read and write the workspace, run the
 system's programs and nothing else: no network, no secrets of the user's
 home, no writes outside the workspace. Other presets: `minimal`,
-`agent_readonly`, `build` (adds TCP on loopback). Any
-policy can also be loaded from procage's policy format (version 2; a
-proxy policy's `net.proxy` is its allowlist, for example
-`{"proxy": ["crates.io", "*.crates.io"]}`) with `Policy.from_json`.
+`agent_readonly`, `build` (adds TCP on loopback). `Policy.from_json` loads
+any policy in procage's
+[policy format](https://hupe1980.github.io/procage/docs/policies/).
 
 `policy.with_proxy(["crates.io", "*.crates.io"])` gives a policy whose
 network goes through the run's own proxy to those hosts only (the child
@@ -114,11 +114,9 @@ hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it
 exec-program: Cage(..., allow=["exec-program"]) accepts it
 ```
 
-Nothing is accepted unless you pass it, or the policy names it:
-`Policy.accept` lists the approximations a policy accepts itself. Presets
-version 4 accept `grant-tmpdir` (on Linux the run's own temporary
-directory is writable, and Landlock cannot keep the trust-handoff names
-out of it), so `agent_readonly` needs no option on any OS or tier.
+Nothing is accepted unless you pass it or the policy names it
+(`Policy.accept`). Presets version 4 accept `grant-tmpdir`, so
+`agent_readonly` needs no option on any OS or tier.
 
 ## asyncio
 

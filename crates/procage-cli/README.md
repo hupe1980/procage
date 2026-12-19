@@ -1,7 +1,9 @@
 # procage-cli
 
-The `procage` command: try, check and script a [procage](https://crates.io/crates/procage)
-sandbox policy from the shell, on macOS and Linux.
+The `procage` command: run a command in a sandbox from the shell (macOS
+Seatbelt, Linux Landlock, seccomp and namespaces), see what was denied, and
+check, explain and diff [procage](https://crates.io/crates/procage) sandbox
+policies. For AI agents' tools, CI jobs and build scripts.
 
 ```sh
 cargo install procage-cli
@@ -22,6 +24,8 @@ procage schema > policy.schema.json
   the argument that accepts it and what would lift it.
 - `explain` and `diff` answer from the lowered policy, as
   `Cage::explain` and `explain::diff` do.
+- `lower` prints the Seatbelt profile or the Linux plan; `preset` lists
+  the presets or prints one as a policy file.
 - `schema` prints the policy format's JSON Schema (2020-12), also
   published at <https://hupe1980.github.io/procage/schema/policy.json>.
 

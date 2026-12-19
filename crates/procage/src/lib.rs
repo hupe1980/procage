@@ -22,7 +22,7 @@
 //! use procage::{Cage, policy::{AbsPath, presets}};
 //!
 //! let workspace = AbsPath::try_from(std::env::current_dir()?)?;
-//! let cage = Cage::new(&presets::agent_readonly::v3(&workspace))?;
+//! let cage = Cage::new(&presets::agent_readonly::v4(&workspace))?;
 //! let out = cage.output(&mut std::process::Command::new("ls"))?;
 //! print!("{}", String::from_utf8_lossy(&out.stdout));
 //! # Ok(())
@@ -186,7 +186,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use procage::{Cage, policy::presets};
 //!
-//! let cage = Cage::new(&presets::minimal::v3())?;
+//! let cage = Cage::new(&presets::minimal::v4())?;
 //! let out = cage.output(&mut std::process::Command::new("/bin/ls"))?;
 //! println!("{}", out.receipt.to_json());
 //! # Ok(())
@@ -215,8 +215,9 @@
 //!
 //! A `Network::Proxy` policy names the hosts a run may reach in its
 //! [`Allowlist`](policy::Allowlist). Each run reaches them through a proxy
-//! of its own (feature `proxy`, on by default; [`proxy`]) and no other route:
-//! macOS and Linux tier T1; a gap on T2. Refusals are in the run's
+//! of its own (feature `proxy`, on by default; [`proxy`]) and no other route,
+//! on macOS and both Linux tiers. On tier T1 programs that ignore the proxy
+//! variables are routed through it too. Refusals are in the run's
 //! violations.
 //!
 //! # Async (tokio)

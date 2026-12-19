@@ -1,7 +1,7 @@
 {
   "name": "procage",
   "version": "0.8.0",
-  "description": "Run commands caged by the OS sandbox from Node.js: macOS Seatbelt, Linux Landlock, seccomp and namespaces",
+  "description": "Sandbox child processes from Node.js: run commands in macOS Seatbelt or Linux Landlock, seccomp and namespaces, for AI agents, MCP servers and build tools",
   "license": "(MIT OR Apache-2.0)",
   "author": "hupe1980",
   "repository": {
@@ -10,7 +10,8 @@
     "directory": "bindings/nodejs"
   },
   "homepage": "https://hupe1980.github.io/procage/docs/nodejs/",
-  "keywords": ["sandbox", "seatbelt", "landlock", "seccomp", "agents", "security", "mcp"],
+  "bugs": "https://github.com/hupe1980/procage/issues",
+  "keywords": ["sandbox", "seatbelt", "landlock", "seccomp", "child-process", "subprocess", "ai-agents", "mcp", "security", "macos", "linux"],
   "type": "module",
   "exports": {
     ".": {

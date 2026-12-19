@@ -6,243 +6,173 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+A breaking release: the API that 1.0 freezes, cut hard (no aliases, no
+shims). Every replacement is listed under Changed and Removed.
+
 ### Security
 
-- The `trust-handoff` class is at list version 2, in every policy and
-  preset (no new preset version; R-07, R-39, R-40). Git followed a `.git`
-  file, a `.git` link, `commondir` or a submodule's or worktree's git
-  directory to a configuration the child wrote, and hook managers and
-  agent, editor and dev-container tools started programs from project
-  files the child could write. Now denied: creating `.git` in any form
-  (file, link, directory, rename or hard link into the name) and
-  rewriting one; `.git/commondir`, `.git/config.worktree`, and `config`,
-  `config.worktree`, `commondir` and `hooks` of the git directories under
-  `.git/modules` and `.git/worktrees`, which can no longer be created,
-  renamed or removed; `.husky`, `.githooks`, `.pre-commit-config.yaml`,
-  lefthook's configuration files and script directories; `.gemini`,
-  `.opencode`, `opencode.json(c)`, `.zed`, `.continue`, `.aider.conf.yml`,
-  `.kiro`, `.roo`, `.amazonq`, `.windsurf`, `.devin`, `.github/hooks`,
-  `.github/copilot`, `.devcontainer`, `.devcontainer.json`, `.bash_login`,
-  `.zlogin`; in every home `.config/git`, `.config/fish`, `.config/zed`,
-  `.config/husky`, and the program-starting files of
-  `.config/opencode`, `.config/devin`, `.codeium/windsurf` and `.copilot`
-  (configuration, hooks, MCP servers, plugins; not their caches). New
-  policies compile into grouped regexes (about 1–2 ms more per new
-  policy; cached spawns unchanged). On Linux tier T1 the git structure that exists at spawn is
-  pinned and its control files read-only. The hard-deny page lists every
-  entry with its source. **Migration**: `git worktree add` (and `worktree
-  remove`, `prune`) now needs the class waived, like `git init` and
-  `clone`: create worktrees outside the cage before the run. `npm install`
-  in a husky project succeeds without installing hooks; `HUSKY=0` silences
-  it. On tier T2 a write rule on `~/.config` reaches the class. A
-  submodule branch named `config` or `hooks` cannot be updated in a cage.
+- `trust-handoff` hard-deny list version 2, in every policy and preset
+  (R-07, R-39, R-40). Now denied: creating, renaming or rewriting `.git`
+  in any form (file, link, directory, hard link); `.git/commondir`,
+  `.git/config.worktree` and the `config`, `config.worktree`, `commondir`
+  and `hooks` of git directories under `.git/modules` and
+  `.git/worktrees`; hook managers (`.husky`, `.githooks`,
+  `.pre-commit-config.yaml`, lefthook); agent, editor and dev-container
+  configuration that starts programs (`.gemini`, `.opencode`,
+  `opencode.json(c)`, `.zed`, `.continue`, `.aider.conf.yml`, `.kiro`,
+  `.roo`, `.amazonq`, `.windsurf`, `.devin`, `.github/hooks`,
+  `.github/copilot`, `.devcontainer`, `.devcontainer.json`);
+  `.bash_login`, `.zlogin`; in every home `.config/git`, `.config/fish`,
+  `.config/zed`, `.config/husky` and the program-starting files
+  (configuration, hooks, MCP servers, plugins) of `.config/opencode`,
+  `.config/devin`, `.codeium/windsurf` and `.copilot`. On Linux tier T1 the git structure that exists at spawn is
+  pinned and its control files are read-only. **Migration:** `git
+  worktree add`, `remove` and `prune` now need the class waived, like
+  `git init` and `clone`; in a husky project `npm install` succeeds
+  without installing hooks (`HUSKY=0` silences it); a submodule branch
+  named `config` or `hooks` cannot be updated in a cage. A new policy
+  compiles about 1–2 ms slower; cached spawns are unchanged.
+- The handoff audit finds git directories by layout, whatever their name,
+  and reports created git directories and changed `config`,
+  `config.worktree`, `commondir`, hooks and `.git` files (R-40).
+- macOS: a detached proxied run's ports were released when its listeners
+  closed, so a later run could get ports the survivor still reached. They
+  now stay bound, unserved, until the process exits.
 
 ### Added
 
-- **Transparent egress on Linux T1** (spec 058): with `Network::Proxy`,
-  programs that ignore the proxy variables (Node's `fetch`, `git` over SSH,
-  any program that opens its own socket) reach the allowed hosts through
-  the run's proxy. The run answers its own DNS: an allowed name gets an
-  address of the run's own from `198.18.0.0/15`, every other name `REFUSED`
-  (a `network-dns` violation), and no query leaves the run. The run's
-  seccomp supervisor relays a TCP connect to such an address, or to an
-  allowlisted range, to the proxy, which decides it as a `CONNECT`; every
-  other connect fails with `EPERM`. UDP to other ports fails at once, so
-  HTTP/3 falls back to TCP. The receipt's `backend.network` says
-  `transparent`; where the supervisor cannot run it says `namespace`, and
-  the namespace stays the boundary. `Protocol::Transparent` in
-  procage-proxy names the listener. T2 and macOS are unchanged.
-
-- **The API that 1.0 freezes** (one API on every OS; see Changed and
-  Removed for every replacement):
-  - `Cage`, `Child`, `CageOptions`, `SpawnArgs`, `CageError`,
-    `SpawnError`, `Unsupported`, `GrantError`, `Step`, `end_session` and
-    `TMPDIR_GRANT` at the crate root; `AsyncChild` too (feature `tokio`).
-  - `Cage::output` runs a command to completion: `Output` holds the exit
-    status, standard output and error, the violations and the receipt
-    (`timed_out`, `truncated`). `Child::output`, `Child::output_timeout`
-    (a run past its deadline is ended), `CageOptions::with_output_limit`
-    (default 64 MiB per stream; the rest is read and dropped).
-  - `Child::wait_timeout`, woken by the kernel (kqueue on macOS, a pidfd
-    on Linux); `Child::{id, wait, try_wait, take_stdin, take_stdout,
-    take_stderr, as_std}`.
-  - `Policy::workdir`: where a command that names no directory starts. The
-    workspace presets set it to the workspace. A `workdir` the policy does
-    not let the run read fails the cage (`PolicyError::Workdir`); one that
-    is missing at spawn fails the spawn before the fork
-    (`SpawnError::Workdir`).
-  - `CageError::hint` and `SpawnError::hint`: the remedy, with any that
-    lifts a protection marked and listed last; `{:#}` prints the message,
-    one line per gap, error or finding, and the hint.
-  - `ViolationKind` (`Read`, `Write`, `Exec`, `Connect`, `Signal`,
-    `Other`) and `Violation::kind`: the same on every OS. `suggest` decides
-    by kind.
-  - `CageError::ProxyFeature`, `SpawnError::Workdir`, `SpawnError::Gaps`
-    (capability gaps met at a spawn, Linux), `GrantError::CaseSensitive`
-    (macOS).
-  - `procage::macos::{CageExt, CageOptionsExt}` and
-    `procage::linux::{CageExt, CageOptionsExt}`: what only one OS has.
-  - `procage_policy::net` (`Allowlist`, `AllowlistError`, `Host`,
-    `HostError`, `is_public`; no_std), with `Allowlist` and
-    `AllowlistError` at the crate root; `FsRule::tree`, `FsRule::file`;
-    `AbsPath: TryFrom<&Path>` and `TryFrom<PathBuf>` (feature `std`, which
-    procage enables); `PROXY_HTTP_PORT` and `PROXY_SOCKS_PORT`.
-  - Policy format version 2: `net.proxy` is the allowlist, `workdir` is
-    written when set, `accept` when not empty, and an optional top-level
-    `"$schema"` string is accepted and ignored (never written).
-  - `Policy::accept`: the approximations a policy accepts by construct
-    name, as `LowerOptions::allow` does for one cage; in the digest, and
-    listed in the plan, `explain` and every receipt.
-  - The construct `grant-tmpdir`: on Linux the run's private temporary
-    directory (the `tmpdir` grant, created empty for each run and removed
-    when it ends) is the one place where the `trust-handoff` names are
-    not denied (Landlock cannot deny inside a writable tree); everywhere
-    else the class holds, and the `tmpdir` grant alone no longer makes the class
-    approximated (tier T1) or unsupported (tier T2). Presets v4 accept it
-    in the policy, so the README quick start (`agent_readonly::v4`) runs
-    as it is on macOS and both Linux tiers, and the Linux CI lanes run it.
-    `accept_spawn_snapshot` accepts it too.
-  - `SpawnArgs::fds` (several descriptors at once) and
-    `CageOptions::lower_options` (the lowering options read back).
-  - Capability-gap hints name the exact option: `accept_spawn_snapshot`
-    in full when it accepts every gap, `LowerOptions::allow` with each
-    construct when only approximations remain; a data class a write rule
-    reaches on tier T2 names tier T1, narrower writable trees and the
-    waiver.
-  - Python and Node.js: `Policy.accept`.
-  - Examples, built and run in CI: `quickstart` (the README's quick start,
-    checked verbatim), `agent_tool`, `proxy_fetch`, `tokio_stream`,
-    `mcp_server`.
-  - Python and Node.js: violations carry `kind`, errors carry `hint`, and
-    `Policy.workspace` reads the policy's `workdir`.
-- `Base::V4` (JSON `"v4"`): V3, with the benign probes developer tools
-  make on macOS 27.2 also denied quietly: `system-info` of the type
-  `vfs.disk-space` only (the free-space query), reads of Apple's private
-  `CoreDevice.framework` and `CoreSimulator.framework` bundles, and the
-  `analyticsd`, `analyticsd.messagetracer` and `system.logger` services.
-  It allows one service V3 does not, `com.apple.TrustEvaluationAgent`:
-  without it `/usr/bin/curl` fails every HTTPS request in a cage on
-  macOS 27.2 ("unable to get local issuer certificate"); the agent runs
-  outside the sandbox and reads the trust settings itself, so the child
-  reads no keychain. On Linux it is V2. On macOS 27.2.1 it
-  cuts developer tools' reports outside the hard-deny tier by about 95 %
-  against V2, where V3 cuts about 64 %. `explain` names it `base-v4`.
-- Presets `minimal::v4`, `agent_readonly::v4`, `agent_workspace::v4`,
-  `build::v4` (each preset's v3 on base V4); Python and Node.js accept
-  preset version 4.
-- `sbpl::Filter::InfoType` (`(info-type "…")`).
-- `linux::Probe::pidfd_errno`.
-- Benchmarks: a proxied case and the proxy's first-connection latency;
-  every case now ends its run with `Child::kill`.
-- The handoff audit finds git directories by layout, whatever their name
-  (a `HEAD` file beside `objects` and `refs`, or beside `commondir`), and
-  lists the ones a run created, the changed `config`, `config.worktree`,
-  `commondir` and hooks of every git directory, and changed `.git` files
-  (R-40).
-- `presets::{HANDOFF_GIT_ENTRIES, HANDOFF_GIT_CONTROL, GIT_CONTROL_NAMES,
-  git_entries}`.
-- **Binding parity** (spec 057): Python and Node.js reach the Rust API's
-  run surface.
-  - `Policy.with_proxy` / `withProxy` (the egress proxy; only a policy
-    whose network is off takes it), `Policy.with_new_pty` / `withNewPty`
-    and `run.pty` (a terminal of the run's own: a file object in Python,
-    a `Duplex` in Node.js, with `resize` and `device`).
-  - Streams: Python `run.stdin`, `stdout`, `stderr` (file objects) and
-    `stdout_async()`, `stderr_async()`; Node.js `run.stdin` (`Writable`),
-    `stdout`, `stderr` (`Readable`), read only as fast as consumed.
-    Collecting a stream already taken is refused.
-  - `run.violation_stream()` / `violationStream({ signal })`: each
-    violation as it happens, once per run.
-  - `procage.suggest` and `Suggestion` (`weakens`, `apply`, the sentence),
-    `Cage.explain` and `Policy.diff` as plain data, and the cage option
-    `policy_in_receipt` / `policyInReceipt`; typed `Violation`, `Receipt`,
-    `Answer` and `Diff` in both packages.
-  - Python wheels for free-threaded CPython 3.15t and later (`abi3t`)
-    beside the `abi3` wheel; CI tests Python 3.11, 3.15 and 3.15t and
-    Node.js 22.12 and 26 on every lane.
-  - `Violation::new`: a violation the caller states, for `suggest`.
+- **The `procage` command** (crate `procage-cli`, `cargo install
+  procage-cli`; optional): `run` cages a command, passes its exit status
+  through (125, 126, 127 when it could not start), forwards signals and
+  shows each denial with the narrowest change that would allow it (never
+  applied); `--receipt` and `--report` write JSON. `check`, `explain`,
+  `diff`, `lower`, `preset` and `schema` answer from the library. It reads
+  no configuration file and no environment variable.
+- **A JSON Schema of the policy format** (draft 2020-12, format version
+  2): `procage schema`, published at
+  <https://hupe1980.github.io/procage/schema/policy.json>. Name it with
+  `"$schema"` in a policy file; the reader ignores the key.
+- **Allowlisted egress on Linux tier T2 and loopback networking on
+  Linux**: `Network::Proxy` on T2 and `Network::Loopback` (TCP only) on
+  T1 and T2. The run's seccomp supervisor decides every `connect`, `bind`
+  and `listen` and performs the allowed ones itself on a duplicate of the
+  child's socket. It needs `pidfd_getfd` (Docker's default seccomp
+  profile allows it only with `--cap-add SYS_PTRACE`); without it the cage
+  is a typed gap naming the cause.
+- **Transparent egress on Linux tier T1**: with `Network::Proxy`,
+  programs that ignore the proxy variables (Node's `fetch`, `git` over
+  SSH) reach the allowed hosts through the run's proxy. The run answers
+  its own DNS: an allowed name gets a run address from `198.18.0.0/15`,
+  any other `REFUSED`, and no query leaves the run. UDP to other ports
+  fails at once, so HTTP/3 falls back to TCP. `Protocol::Transparent` in
+  `procage-proxy`.
+- The receipt's `backend.network` (Linux) names what enforces the
+  network: `namespace`, `transparent`, `supervisor` or `filter`.
+- `Base::V4` (JSON `"v4"`) and presets `minimal::v4`,
+  `agent_readonly::v4`, `agent_workspace::v4`, `build::v4` (recommended):
+  V3 with the benign probes of developer tools on macOS 27.2 denied
+  quietly, plus `com.apple.TrustEvaluationAgent`, so `curl` and `git`
+  reach HTTPS hosts. On Linux V4 is V2. Python and Node.js accept preset
+  version 4.
+- `Cage::output` and `Output` (exit status, stdout, stderr, violations,
+  receipt, `timed_out`, `truncated`); `Child::output`,
+  `Child::output_timeout`, `Child::wait_timeout` (woken by the kernel);
+  `CageOptions::with_output_limit` (default 64 MiB per stream).
+- `Policy::workdir`: where a command that names no directory starts; the
+  workspace presets set it. An unreadable `workdir` fails the cage
+  (`PolicyError::Workdir`), a missing one the spawn (`SpawnError::Workdir`).
+- `Policy::accept`: approximations a policy accepts by construct name, in
+  its digest, plan, `explain` and receipts. Presets v4 accept
+  `grant-tmpdir` (on Linux the run's own temporary directory is the one
+  place the `trust-handoff` names are not denied), so
+  `agent_readonly::v4` builds on macOS and both Linux tiers without
+  options.
+- `CageError::hint` and `SpawnError::hint`: what to do, with remedies
+  that lift a protection marked; `{:#}` prints the message, one line per
+  item, and the hint. Capability-gap hints name the exact option.
+- `ViolationKind` and `Violation::kind`, the same on every OS;
+  `Violation::new` for a violation the caller states.
+- `procage::macos::{CageExt, CageOptionsExt}` and
+  `procage::linux::{CageExt, CageOptionsExt}` for what only one OS has.
+- `SpawnArgs::fds`, `CageOptions::lower_options`,
+  `CageError::ProxyFeature`, `SpawnError::Gaps`,
+  `GrantError::CaseSensitive`, `linux::Probe::pidfd_errno`,
+  `sbpl::Filter::InfoType`.
+- `procage_policy::net` (`Allowlist`, `Host`, `is_public` and their
+  errors; `no_std`), `FsRule::tree`, `FsRule::file`, `AbsPath:
+  TryFrom<&Path>` and `TryFrom<PathBuf>` (feature `std`),
+  `PROXY_HTTP_PORT`, `PROXY_SOCKS_PORT`, `presets::{HANDOFF_GIT_ENTRIES,
+  HANDOFF_GIT_CONTROL, GIT_CONTROL_NAMES, git_entries}`.
+- Policy format version 2: `net.proxy` is the allowlist; `workdir` and
+  `accept` are written when set; a top-level `"$schema"` is ignored.
+- Examples: `quickstart`, `agent_tool`, `proxy_fetch`, `tokio_stream`,
+  `mcp_server`.
+- Python and Node.js reach the Rust run surface: `Policy.with_proxy` /
+  `withProxy`, `with_new_pty` / `withNewPty` and `run.pty`; streamed
+  `stdin`, `stdout` and `stderr`; `violation_stream()` /
+  `violationStream()`; `suggest` and `Suggestion`; `Cage.explain` and
+  `Policy.diff`; `policy_in_receipt` / `policyInReceipt`;
+  `Policy.accept` and `Policy.workspace`; violations carry `kind`, errors
+  carry `hint`; typed `Violation`, `Receipt`, `Answer` and `Diff`.
+- Python wheels for free-threaded CPython 3.15t and later (`abi3t`)
+  beside the `abi3` wheel.
 
 ### Changed
 
-- **Breaking (a hard cut: no aliases, no shims):**
-  - `procage::native::{Cage, Child, CageOptions, …}` and the same names
-    in `procage::macos` and `procage::linux` → the crate root
-    (`procage::{Cage, Child, CageOptions, …}`).
+- **Breaking:**
+  - `procage::native::*` and the same names in `procage::macos` and
+    `procage::linux` → the crate root (`procage::{Cage, Child,
+    CageOptions, …}`).
   - `cage.spawn(&mut cmd, &Grants::new())` → `cage.spawn(&mut cmd)`;
-    `Grants::new().bind(name, path)` → `SpawnArgs::new().grant(name,
-    path)`; `cage.spawn_with_fds(&mut cmd, &grants, &[fd])` →
-    `cage.spawn_with(&mut cmd, &SpawnArgs::new().grant(..).fd(fd))`; the
-    same for `exec`, `exec_session` and `spawn_async` (`spawn_async_with`).
-  - `Cage::new`, `Cage::with_options`, `Cage::fit` and `explain` return
-    `CageError` (was `SpawnError`); spawning returns `SpawnError`.
-    `SpawnError::Lower(LowerError::Gaps(..))` at a spawn →
-    `SpawnError::Gaps(..)`; from building a cage →
-    `CageError::Lower(..)`. `SpawnError::Path::path`,
-    `CaseSensitive::path` are `PathBuf` (were `String`).
-  - `Cage::explain(op, path, &grants)` → `Cage::explain(op, path)` and
-    `Cage::explain_with(op, path, &args)`.
-  - `child.kill_all()` → `child.kill()` (ends the whole run);
-    `AsyncChild::kill_all` → `AsyncChild::kill`.
+    with grants or descriptors → `cage.spawn_with(&mut cmd,
+    &SpawnArgs::new().grant(name, path).fd(fd))`. The same for `exec`,
+    `exec_session` and `spawn_async` (`spawn_async_with`).
+  - `Cage::new`, `with_options`, `fit` and `explain` return `CageError`
+    (was `SpawnError`). Gaps at a spawn are `SpawnError::Gaps`.
+    `SpawnError::Path::path` and `CaseSensitive::path` are `PathBuf`.
+  - `Cage::explain(op, path, &grants)` → `explain(op, path)` and
+    `explain_with(op, path, &args)`.
+  - `kill_all` → `kill` on `Child` and `AsyncChild` (ends the whole run).
   - `Child` and `AsyncChild` no longer dereference to the std or tokio
-    child: `child.wait()` and `try_wait()` are their own methods,
-    `child.stdout.take()` → `child.take_stdout()` (also `stdin`, `stderr`),
-    `child.wait_with_output()` → `child.output()`, the std child's fields
-    through `child.as_std()`, `child.id()`.
-  - `Network::Proxy { http, socks }` plus `CageOptions::with_proxy(Proxy::new(allow))`
-    → `Network::Proxy(allow)`; each run gets both protocols. A proxy of
-    your own → `Network::Loopback(ports)` and the proxy variables on the
-    command. `CageOptions::with_proxy_limits` and `with_proxy_resolver`
-    set what `Proxy::with_limits` and `with_resolver` did.
-  - The `proxy` feature is on by default (`default-features = false`
-    leaves it out; a `Network::Proxy` policy then fails with
-    `CageError::ProxyFeature`).
-  - `CageOptions` is one type with private fields: set it with its
-    `with_…` methods. `options.with_tier(t)`, `with_home`,
-    `with_runtime_dir`, `with_landlock_abi` → the same after `use
-    procage::linux::CageOptionsExt;`; `with_compile_limit` → `use
-    procage::macos::CageOptionsExt;`. `cage.plan()`, `rewrites()`,
-    `compiled()`, `tier()`, `landlock_abi()` → `use
-    procage::macos::CageExt;` (or `linux::CageExt`).
-  - `procage::macos::probe()` and `is_sandboxed()` fail with
-    `Unsupported` (was `SpawnError`).
-  - Policy JSON: `"version": 2` only. A version-1 document is refused with
-    an error naming version 2 (`net.proxy` holds the allowlist).
-  - Errors: `{}` is one line; remedies moved from the message to
-    `hint()` (shown by `{:#}`). `LowerError` lists gaps on one line with
-    `{}`, one per line with `{:#}`.
-  - `#[non_exhaustive]` on the enums a later release may extend (the
-    errors, `FsTarget`, `Exec`, `Signals`, `Lifetime`, `EnvPolicy`, `Tty`,
-    `Tier`, `Target`, `Plan`, `Outcome`, `GapKind`, the explain and diff
-    types, the Seatbelt and Linux plan types, `procage_proxy::Protocol`,
-    `ApplyMethod`); closed and documented as such: `Access`, `Ports`,
-    `Host`, `seatbelt::Effect`, `explain::Direction`.
+    child: use `wait`, `try_wait`, `id`, `take_stdin`, `take_stdout`,
+    `take_stderr`, `output` (was `wait_with_output`) and `as_std`.
+  - `Network::Proxy { http, socks }` with `CageOptions::with_proxy` →
+    `Network::Proxy(allowlist)`; each run gets both protocols. Your own
+    proxy → `Network::Loopback(ports)` and the proxy variables.
+    `CageOptions::with_proxy_limits` and `with_proxy_resolver` set the
+    cage's proxy limits and resolver.
+  - The `proxy` feature is on by default; without it a `Network::Proxy`
+    policy fails with `CageError::ProxyFeature`.
+  - `CageOptions` has private fields: use its `with_…` methods. Linux-
+    and macOS-only options and accessors (`with_tier`, `with_home`,
+    `with_runtime_dir`, `with_landlock_abi`, `with_compile_limit`,
+    `plan`, `rewrites`, `compiled`, `tier`, `landlock_abi`) need the OS's
+    `CageOptionsExt` or `CageExt` in scope.
+  - `macos::probe()` and `is_sandboxed()` fail with `Unsupported`.
+  - Policy JSON is format version 2 only; a version-1 document is refused
+    with an error naming the change.
+  - Errors print one line with `{}`; remedies moved to `hint()` (shown by
+    `{:#}`).
+  - `#[non_exhaustive]` on the enums a later release may extend; `Access`,
+    `Ports`, `Host`, `seatbelt::Effect` and `explain::Direction` are
+    closed.
   - `procage_proxy::{Allowlist, AllowlistError, Host, HostError,
-    is_public}` are re-exported from `procage_policy::net` (one parser; a
-    differential test of ten million inputs found no difference).
-- The docs, examples and bindings recommend base V4 and presets v4.
-- CI also runs weekly, so a new runner image is tested without a commit;
-  the macOS escape suite with violation reporting runs on base V4 (it ran
-  on V3).
-- macOS, a cage's proxy: the listeners belong to the cage, one
-  set per run running at once, each compiled once; a proxied spawn no
-  longer compiles a profile (measured: from about 10 ms to the cached
-  cost). Connections queued on a set when a run ends are closed unserved.
-- `procage-proxy`: `Proxy::serve` blocks in `accept` instead of polling
-  every 10 ms, so a run's first connection is served at once and an idle
-  run never wakes. `Run::close` stops serving and says whether the accept
-  loops ended (within a second).
-- Linux: ending a run with violation reporting, and the blocking wait for
-  a tokio-managed child, wait for their event instead of sleeping in
-  1–2 ms steps.
-- macOS: the link check (R-08) reads each directory's entries with their
-  link counts in batches (`getattrlistbulk`); it finds exactly what the
-  entry-by-entry walk finds, and still runs in full before every spawn.
-- `presets::git_dir` is replaced by `presets::git_entries`.
-- **Breaking (bindings):** a violation's `denied_by` / `deniedBy` is the
-  rule kind's code (`not-granted`, `hard-deny:<class>`, `protect`, `hide`,
-  `layer`, `lifetime`, `older-kernel`, `exec`, `allowlist`,
-  `unknown:<code>`) instead of the Rust debug text. Node.js throws
-  `TypeError` for an unknown option instead of ignoring it.
+    is_public}` are re-exports of `procage_policy::net`.
+  - `Lift` and `ReceiptLift` gain `tier1_with_snapshot`; the `procage`
+    command's JSON says `tier1_with_snapshot` (was `tier1_accept`).
+- **Breaking (Python, Node.js):** a violation's `denied_by` / `deniedBy`
+  is the rule kind's code (`not-granted`, `hard-deny:<class>`, `protect`,
+  …) instead of Rust debug text. Node.js throws `TypeError` for an
+  unknown option.
+- macOS: a proxied spawn no longer compiles a profile (about 10 ms saved
+  per spawn); the listeners belong to the cage.
+- `procage-proxy`: `Proxy::serve` blocks in `accept` instead of polling,
+  so a run's first connection is served at once; `Run::close` says
+  whether the accept loops ended.
+- Linux: ending a run with violation reporting and waiting for a
+  tokio-managed child no longer poll.
+- macOS: the hard-link check reads directories in batches
+  (`getattrlistbulk`).
 
 ### Removed
 
@@ -251,70 +181,44 @@ All notable changes to procage are listed here. The format follows
 - `Cage::spawn_with_fds`, `exec_with_fds`, `exec_session_with_fds`,
   `spawn_async_with_fds` → `spawn_with`, `exec`, `exec_session`,
   `spawn_async_with` with `SpawnArgs::fd`.
-- `CageOptions::with_proxy` → `Network::Proxy(allowlist)` in the policy.
+- `CageOptions::with_proxy` → `Network::Proxy(allowlist)`.
 - The public fields of `CageOptions` → its `with_…` methods.
 - `Deref`/`DerefMut` of `Child` and `AsyncChild` → their own methods and
   `as_std`.
 - `kill_all` → `kill`.
-- `SpawnError::Lower`, `SpawnError::Explain`, `SpawnError::CaseSensitive`,
-  `SpawnError::LimitExceeded` → `CageError::{Lower, Explain,
-  CaseSensitive, LimitExceeded}` (spawn-time gaps: `SpawnError::Gaps`).
+- `SpawnError::{Lower, Explain, CaseSensitive, LimitExceeded}` →
+  `CageError::{Lower, Explain, CaseSensitive, LimitExceeded}`.
 - `PolicyError::EmptyProxy` (an allowlist is never empty).
+- `presets::git_dir` → `presets::git_entries`.
 - Reading policy format version 1.
 
 ### Fixed
 
-- Ending a Linux run could send `SIGKILL` to an unrelated process of the
-  same user that took the pid of a descendant between the `/proc` listing
-  and the signal. Run ending now signals through process file
-  descriptors, each checked against the listed start time; where the
-  caller's seccomp profile refuses them, `linux::probe().pidfd_errno`
-  says so and processes are signalled by pid as before.
+- Linux: ending a run could `SIGKILL` an unrelated process that reused a
+  descendant's pid. Runs are now ended through pid file descriptors
+  checked against each process's start time (by pid where seccomp
+  refuses them; `linux::probe().pidfd_errno` says so).
+- Ending a run could block forever, and on macOS a child that moved to
+  another process group of its session was not killed. The child is now
+  also killed by pid, the wait is bounded (5 s; `kill` then fails with
+  `TimedOut`), and a dropped handle's unreaped child goes to a reaper
+  thread.
+- Linux: a run died with the thread that spawned it. Each spawn now forks
+  on a thread of the run's own, so the run outlives the spawning thread
+  and still dies with the process.
 - macOS: a long-running host's memory grew without bound. The compile
-  cache kept every profile it ever compiled (profile text included), and
-  every proxied spawn added one. The process-wide cache now holds at most
-  32 profiles (least recently used out, keyed by SHA-256); each cage keeps
-  the profiles of its own run-marker and proxy slots and frees a retired
-  slot's.
-- Node.js: a pending `wait()`, `output()` or stream read held a libuv
-  thread-pool thread, so four of them stalled `fs`, `dns` and `crypto`
-  calls and further runs. The addon's blocking calls run on threads of
-  their own.
-- Python and Node.js: a capability gap's `accept` named `allow` only for
-  the exec settings and `grant-tmpdir`; it now names it for every
-  approximation, as the message says (for example `fs-literal` on Linux,
-  `linux-layer` on macOS).
-- Linux: a run spawned from a thread that then exited was killed with
-  the thread (the parent-death signal belongs to the thread that forks).
-  Each spawn, async ones included, now forks on a thread of the run's
-  own, started by the calling thread (so the child still inherits that
-  thread's seccomp filters and Landlock domain), which lives until the
-  child has exited; a run still dies with the process. The Python and
-  Node.js packages' own spawner thread is gone.
-- `policy::lift` (and so `Relaxed`, receipts and the `procage` command's
-  gap lines) said no tier or kernel would enforce a hard-deny class under
-  a writable tree on Linux T2, though tier T1 does with the spawn snapshot
-  accepted. `Lift`
-  and `ReceiptLift` gain `tier1_with_snapshot`; the lift reads "tier T1
-  (user namespaces) with the spawn snapshot accepted would enforce it".
-  The `procage` command's JSON says `tier1_with_snapshot` where it said
-  `tier1_accept`.
-- Linux: `suggest` for a file not yet created gave a literal write rule
-  that failed the next spawn (`No such file or directory`). A literal
-  write rule's file that is missing at spawn while its directory exists
-  is now created empty first (mode `0600`, never through a link at its
-  name), so the rule grants exactly that file and not its directory.
-- Ending a run could block without bound: `kill` and the drop of a
-  handle waited for the child in `wait4`. On macOS a child that joined
-  another process group of its session was not killed at all (only its
-  group was), so the wait never returned. The child is now killed by pid
-  too, the wait is bounded (five seconds; `kill` then fails with
-  `TimedOut` and the run's marker slot is retired), and a drop hands a
-  child still not reaped to a reaper thread.
-- macOS: a detached proxied run's ports went back to the system when its
-  listeners closed, so a later bind could hand them to a run the survivor
-  could then reach. They now stay bound, unserved, until the process
-  exits.
+  cache holds at most 32 profiles (least recently used out), and each
+  cage frees its retired slots' profiles.
+- Linux: `suggest` for a file not yet created gave a write rule that
+  failed the next spawn. Such a file is now created empty (mode `0600`,
+  never through a link) at spawn.
+- `policy::lift` said no tier would enforce a hard-deny class under a
+  writable tree on Linux T2; tier T1 does with the spawn snapshot
+  accepted.
+- Node.js: pending `wait()`, `output()` or stream reads held libuv
+  thread-pool threads and stalled `fs`, `dns` and `crypto`.
+- Python and Node.js: a capability gap's `accept` now names `allow` for
+  every approximation, not only the exec settings and `grant-tmpdir`.
 
 ## [0.8.0] - 2026-11-14
 

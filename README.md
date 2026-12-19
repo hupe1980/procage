@@ -1,13 +1,13 @@
 # procage
 
-🛡️ **Process sandboxing for Rust.** procage runs a child process in an OS
-sandbox on macOS (Seatbelt, without the deprecated `sandbox-exec`) and on
-Linux (Landlock, seccomp and namespaces). No helper binaries, no root.
+🛡️ **Sandbox child processes from Rust, Python and Node.js.** procage runs
+a command in the operating system's sandbox: macOS Seatbelt (without the
+deprecated `sandbox-exec`) and Linux Landlock, seccomp and namespaces. No
+helper binaries, no root, no container.
 
-It is built for programs that run commands on someone else's behalf: coding
-agents, MCP servers, build orchestrators. The code inside the child runs with
-your user id, whether it is an LLM following injected instructions or a
-project's build script.
+Built for programs that run commands on someone else's behalf: AI coding
+agents, MCP servers, build orchestrators. The caged code runs as your user,
+whether it is an LLM following injected instructions or a build script.
 
 ```sh
 cargo add procage
@@ -25,15 +25,11 @@ print!("{}", String::from_utf8_lossy(&out.stdout));
 ```
 <!-- quick start: end -->
 
-The child reads the workspace and starts in it, writes nowhere, reaches no
-network, and its output also holds what the sandbox denied and a receipt.
-An error says what to do about it: print it with `{e:#}`. It runs as it
-is on macOS and on both Linux tiers. The one thing Linux cannot hold
-exactly here, the trust-handoff names inside the run's own temporary
-directory (Landlock cannot deny inside a writable tree), is accepted by
-name in the preset itself (`accept: ["grant-tmpdir"]`) and listed in every
-receipt. A writable workspace (`agent_workspace`) on Linux needs your
-consent; see
+The child reads the workspace and starts in it, writes nowhere and reaches
+no network; its output also holds what the sandbox denied and a receipt.
+It runs as it is on macOS and both Linux tiers. An error says what to do:
+print it with `{e:#}`. A writable workspace (`agent_workspace`) on Linux
+needs your consent to the spawn snapshot (the error names the option); see
 [fitting a policy](https://hupe1980.github.io/procage/docs/fitting/).
 
 Reaching crates.io, and nothing else:
@@ -46,30 +42,21 @@ policy.net = Network::Proxy(Allowlist::new(["crates.io", "*.crates.io"])?);
 let out = Cage::new(&policy)?.output(std::process::Command::new("cargo").arg("fetch"))?;
 ```
 
-On Linux this needs tier T1 (the run's proxy lives in its own network
-namespace) and, for the writable workspace, your consent to the spawn
-snapshot (`CageOptions::default().with_lower(LowerOptions::default().accept_spawn_snapshot())`
-with `Cage::with_options`); the error names it. Presets v4 sit on base
-profile V4: macOS developer tools run with short violation records, and
-`/usr/bin/curl` and `git` reach HTTPS hosts (V4 allows one service V3
-does not, `com.apple.TrustEvaluationAgent`, which loads the system's
-trust anchors).
-
-From Python (`pip install procage`, macOS arm64 and Linux; CPython 3.11+ and free-threaded 3.15t+):
+From Python (`pip install procage`; macOS arm64 and Linux, CPython 3.11+ and free-threaded 3.15t+):
 
 ```python
 import procage
 
-policy = procage.Policy.preset("agent_readonly", 4, workspace="/Users/me/project")
+policy = procage.Policy.preset("agent_readonly", 4, workspace="/path/to/project")
 done = procage.run(policy, ["make"])  # runs in the workspace
 ```
 
-From Node.js (`npm install procage`, macOS arm64 and Linux; Node.js 22.12+):
+From Node.js (`npm install procage`; macOS arm64 and Linux, Node.js 22.12+):
 
 ```ts
 import { Policy, run } from "procage";
 
-const policy = Policy.preset("agent_readonly", 4, { workspace: "/Users/me/project" });
+const policy = Policy.preset("agent_readonly", 4, { workspace: "/path/to/project" });
 const done = await run(policy, ["make"]);
 ```
 
@@ -82,10 +69,10 @@ procage check policy.json --target linux-t2   # what a host cannot enforce, and 
 ```
 
 📖 [Documentation](https://hupe1980.github.io/procage) ·
+📚 [API](https://docs.rs/procage) ·
 🔐 [Threat model](crates/procage/THREAT_MODEL.md) ·
-📐 [Design records](specs/README.md) ·
-📝 [Changelog](CHANGELOG.md) ·
-🚨 [Report an escape](SECURITY.md)
+📝 [Changelog](https://github.com/hupe1980/procage/blob/main/CHANGELOG.md) ·
+🚨 [Report an escape](https://github.com/hupe1980/procage/blob/main/SECURITY.md)
 
 > 🚧 **Pre-1.0.** The API may change between minor versions. Read the
 > [threat model](crates/procage/THREAT_MODEL.md) for what procage contains
@@ -190,9 +177,9 @@ use a microVM where such an escape is unacceptable.
 
 The [threat model](crates/procage/THREAT_MODEL.md) lists every known escape
 class and its status. A class counts as handled only when caged canaries on
-a real kernel show the refusal. Every change is specified,
-threat-modelled and verified in the open: see the
-[design records](specs/README.md).
+a real kernel show the refusal. Every change is specified and
+threat-modelled in the open: see the
+[design records](https://github.com/hupe1980/procage/blob/main/specs/README.md).
 
 ## 🛠️ Development
 
@@ -210,5 +197,5 @@ rather than skip inside another Seatbelt sandbox, such as an AI agent's.
 
 ## 📄 License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/hupe1980/procage/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/hupe1980/procage/blob/main/LICENSE-MIT) at your option.

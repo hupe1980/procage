@@ -5,11 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/procage-policy"
 authors.workspace = true
-description = "Portable sandbox policy for procage: the policy IR, its lowering to Seatbelt and Linux plans, and explain and diff over them"
-readme = false
-keywords = ["sandbox", "seatbelt", "landlock", "policy", "security"]
-categories = ["os", "no-std"]
+description = "Portable sandbox policy for procage: one policy lowered to macOS Seatbelt profiles and Linux Landlock/seccomp plans, with explain and diff (no_std)"
+readme = "README.md"
+keywords = ["sandbox", "policy", "seatbelt", "landlock", "seccomp"]
+categories = ["security", "os", "no-std"]
+include = ["/src", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [features]
 # A versioned data format for policies (serde, no_std + alloc).

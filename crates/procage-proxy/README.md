@@ -1,0 +1,38 @@
+# procage-proxy
+
+An egress proxy with a domain allowlist for sandboxed processes and AI
+agents: HTTP `CONNECT`, plain HTTP and SOCKS5. Each request's host is
+parsed once into a canonical value, checked against the allowlist,
+resolved after the check, and connected only at an address it checked
+(private, loopback and cloud-metadata addresses need an allowlisted
+range). It never terminates TLS. There is no allow-all.
+
+[procage](https://crates.io/crates/procage) runs one per caged run for
+`Network::Proxy`; use this crate directly to serve your own listeners.
+
+```sh
+cargo add procage-proxy
+```
+
+```rust
+use std::net::TcpListener;
+use procage_proxy::{Allowlist, Protocol, Proxy};
+
+let allow = Allowlist::new(["crates.io", "*.crates.io", "index.crates.io:443"])?;
+let proxy = Proxy::new(allow);
+let listener = TcpListener::bind("127.0.0.1:0")?;
+let run = proxy.serve(vec![(Protocol::Http, listener)], |refusal| {
+    eprintln!("proxy: {refusal}");
+})?;
+// HTTPS_PROXY=http://{run.addrs()[0].1} for the child; dropping `run`
+// closes the listener and every connection.
+```
+
+The allowlist binds host names, not content: an allowed host that serves
+other sites (shared hosting, domain fronting) is reachable with whatever
+they serve.
+
+Docs: <https://hupe1980.github.io/procage/docs/> ·
+API: <https://docs.rs/procage-proxy>
+
+Licensed under either of Apache License 2.0 or MIT, at your option.

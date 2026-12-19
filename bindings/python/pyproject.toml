@@ -5,25 +5,39 @@ build-backend = "maturin"
 [project]
 name = "procage"
 dynamic = ["version"]
-description = "Process sandboxing for macOS (Seatbelt) and Linux (Landlock, seccomp, namespaces): run commands caged from Python"
+description = "Sandbox subprocesses from Python: run commands in macOS Seatbelt or Linux Landlock, seccomp and namespaces, for AI agents, MCP servers and build tools"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [{ name = "hupe1980" }]
 requires-python = ">=3.11"
-keywords = ["sandbox", "seatbelt", "landlock", "seccomp", "agents", "security"]
+keywords = ["sandbox", "seatbelt", "landlock", "seccomp", "subprocess", "ai-agents", "mcp", "security"]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Free Threading :: 3 - Stable",
+    "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
     "Topic :: Security",
+    "Topic :: Software Development",
+    "Typing :: Typed",
 ]
 
 [project.urls]
-Repository = "https://github.com/hupe1980/procage"
+Homepage = "https://hupe1980.github.io/procage"
 Documentation = "https://hupe1980.github.io/procage/docs/python/"
+Repository = "https://github.com/hupe1980/procage"
+Changelog = "https://github.com/hupe1980/procage/blob/main/CHANGELOG.md"
+Issues = "https://github.com/hupe1980/procage/issues"
 
 [tool.maturin]
 python-source = "python"

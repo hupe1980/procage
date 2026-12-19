@@ -4,12 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Process sandboxing for Rust on macOS (Seatbelt, without sandbox-exec) and Linux (Landlock, seccomp, namespaces)"
+description = "Sandbox child processes from Rust: macOS Seatbelt (without sandbox-exec) and Linux Landlock, seccomp and namespaces, for AI agents, MCP servers and build tools"
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/procage"
 readme = "../../README.md"
 authors.workspace = true
-keywords = ["sandbox", "seatbelt", "landlock", "seccomp", "security"]
-categories = ["os::macos-apis", "os::linux-apis", "api-bindings"]
+keywords = ["sandbox", "seatbelt", "landlock", "seccomp", "ai-agents"]
+categories = ["security", "os::macos-apis", "os::linux-apis", "os::unix-apis"]
 include = ["/src", "/THREAT_MODEL.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]

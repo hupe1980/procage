@@ -4,12 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The procage command: check a sandbox policy, run a command under it and see what was denied, explain, diff, and print the policy JSON Schema"
+description = "The procage command: run a command in a macOS Seatbelt or Linux Landlock/seccomp sandbox, see what was denied, and check, explain and diff sandbox policies"
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://hupe1980.github.io/procage/docs/cli/"
 readme = "README.md"
 authors.workspace = true
-keywords = ["sandbox", "seatbelt", "landlock", "cli", "security"]
-categories = ["command-line-utilities", "os::macos-apis", "os::linux-apis"]
+keywords = ["sandbox", "cli", "seatbelt", "landlock", "ai-agents"]
+categories = ["command-line-utilities", "security", "os::macos-apis", "os::linux-apis"]
 include = ["/src", "/schema", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [[bin]]

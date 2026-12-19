@@ -25,7 +25,7 @@
 //!   Engines at other paths (a custom `DOCKER_HOST`) are not covered: hide
 //!   them in the policy.
 //!
-//! **Linux lists** (version 1; see [`linux_class_paths`]): homes are `/root`
+//! **Linux lists** (the same list versions; see [`linux_class_paths`]): homes are `/root`
 //! and every directory under `/home` ([`LINUX_HOMES`]).
 //!
 //! - `secrets`: [`SECRETS_HOME_LINUX`] in every home.
@@ -87,9 +87,8 @@
 //! `setsid` fails inside them; their macOS profiles end with
 //! the run-marker block.
 //!
-//! On Linux, `build` is a capability gap (Linux cages have no loopback
-//! networking), and the write rules of `agent_workspace` and `build` reach
-//! trust-handoff names (see above).
+//! On Linux, `build`'s loopback network is TCP only, and the write rules of
+//! `agent_workspace` and `build` reach trust-handoff names (see above).
 
 use alloc::format;
 use alloc::string::ToString;
