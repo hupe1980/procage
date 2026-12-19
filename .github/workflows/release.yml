@@ -55,9 +55,14 @@ jobs:
           # version is published by hand with a token scoped to that crate
           # (publish-new), revoked once Trusted Publishing is configured for
           # it; from then on this loop publishes it.
+          ua='procage-release (github.com/hupe1980/procage)'
           for crate in procage-policy procage-proxy procage procage-cli; do
             version=$(cargo pkgid -p "$crate" | sed 's/.*[#@]//')
-            status=$(curl -s -o /dev/null -w '%{http_code}' -A 'procage-release (github.com/hupe1980/procage)' \
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' -A "$ua" "https://crates.io/api/v1/crates/$crate")" != 200 ]; then
+              echo "::warning::$crate is not on crates.io yet: publish its first version by hand"
+              continue
+            fi
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "$ua" \
               "https://crates.io/api/v1/crates/$crate/$version")
             if [ "$status" = 200 ]; then
               echo "$crate $version is already published"
