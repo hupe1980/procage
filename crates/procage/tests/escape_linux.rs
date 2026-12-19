@@ -2295,6 +2295,7 @@ fn r33_a_planted_link_or_directory_cannot_move_a_mount() {
     if !t1("r33") {
         return;
     }
+    let _turn = PLANTED.lock().unwrap_or_else(|e| e.into_inner());
     let mut wrong = Vec::new();
     for plant in [Plant::Link, Plant::Dir] {
         let w = scratch(&format!("r33-{plant:?}"));
@@ -2796,6 +2797,12 @@ fn r34_fit_keeps_unix_sockets_out_of_a_networked_command() {
 /// the abstract-bus canaries take turns, so one's bus never refuses the
 /// other's cage.
 static ABSTRACT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// r33 plants links and sockets under the shared temporary directory while
+/// it runs; a T1 cage that takes the spawn snapshot of that directory at the
+/// same moment rightly refuses with `MountMoved`. Tests that snapshot it
+/// take turns with r33.
+static PLANTED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// An abstract listener that, when dropped, waits until its name has left
 /// `/proc/net/unix`: a child another test forks meanwhile holds a copy
@@ -3304,6 +3311,7 @@ fn r36_a_swapped_descriptor_reaches_nothing() {
     if !net_supervisor("r36_a_swapped_descriptor_reaches_nothing") {
         return;
     }
+    let _turn = PLANTED.lock().unwrap_or_else(|e| e.into_inner());
     let (forbidden, accepted) = counting();
     let d = Scratch::at(PathBuf::from(format!("/tmp/pc-sw-{}", std::process::id()))).canonical();
     let n = race_iterations();
