@@ -630,9 +630,14 @@ mod tests {
                     .contains(name)
             );
         }
-        for bad in [vec![], vec!["*".to_string()], vec!["*.com".to_string()]] {
+        for bad in [vec!["*".to_string()], vec!["*.com".to_string()]] {
             assert!(with_proxy(&p, &bad).is_err(), "{bad:?}");
         }
+        // No entry allows nothing: every flow is refused or left to a decider.
+        assert!(matches!(
+            with_proxy(&p, &[]).unwrap().net,
+            Network::Proxy(_)
+        ));
         assert!(
             with_proxy(&p, &["*.com".into()])
                 .unwrap_err()

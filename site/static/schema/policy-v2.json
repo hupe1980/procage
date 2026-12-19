@@ -267,8 +267,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "minItems": 1,
-              "description": "Allowlist entries: host names, `*.domain`, IP addresses or ranges, optionally with `:port`; the reader checks each."
+              "description": "Allowlist entries: host names, `*.domain`, IP addresses or ranges, optionally with `:port`; the reader checks each. No entry allows nothing (each flow is refused, or left to the caller's decider)."
             }
           },
           "required": [

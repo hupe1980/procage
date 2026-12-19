@@ -155,6 +155,12 @@ pub struct Receipt {
     pub waivers: Vec<HardDenyClass>,
     /// True only when nothing was approximated, relaxed or waived.
     pub enforced_as_written: bool,
+    /// True when the caller's decider (`CageOptions::with_proxy_decider`)
+    /// answered the flows the policy's proxy allowlist does not allow: the
+    /// run could reach hosts the policy does not name, so the policy digest
+    /// alone does not bound its egress (its violations list the denials).
+    #[serde(default)]
+    pub egress_decider: bool,
     /// What the run's violation record held.
     pub violations: ReceiptViolations,
     /// How the run ended.
@@ -384,9 +390,18 @@ pub(crate) struct CageFacts {
     approximations: Vec<ReceiptApproximation>,
     relaxations: Vec<ReceiptRelaxation>,
     waivers: Vec<HardDenyClass>,
+    egress_decider: bool,
 }
 
 impl CageFacts {
+    /// These facts for a cage whose `options` may set a decider: one is in
+    /// use only for a `Network::Proxy` policy.
+    pub(crate) fn with_options(mut self, policy: &Policy, options: &crate::CageOptions) -> Self {
+        self.egress_decider =
+            matches!(policy.net, procage_policy::Network::Proxy(_)) && options.decides();
+        self
+    }
+
     pub(crate) fn new(
         policy: &Policy,
         include_policy: bool,
@@ -417,6 +432,7 @@ impl CageFacts {
             approximations,
             relaxations,
             waivers: policy.waive.iter().copied().collect(),
+            egress_decider: false,
         }
     }
 }
@@ -488,6 +504,7 @@ impl RunFacts {
             approximations,
             relaxations: c.relaxations.clone(),
             waivers: c.waivers.clone(),
+            egress_decider: c.egress_decider,
             violations: ReceiptViolations {
                 coverage,
                 reason,

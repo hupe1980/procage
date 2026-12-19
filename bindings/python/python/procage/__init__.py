@@ -32,6 +32,7 @@ from typing import (
     Any,
     AsyncIterator,
     BinaryIO,
+    Callable,
     Literal,
     Mapping,
     Sequence,
@@ -46,6 +47,7 @@ from ._native import (
     AlreadySandboxedError,
     CapabilityGapError,
     Error,
+    Flow,
     GrantError,
     Policy,
     PolicyError,
@@ -64,6 +66,7 @@ __all__ = [
     "CapabilityGapError",
     "Completed",
     "Error",
+    "Flow",
     "GrantError",
     "Policy",
     "PolicyError",
@@ -144,6 +147,10 @@ class Receipt(TypedDict, total=False):
     relaxations: list[dict[str, Any]]
     waivers: list[str]
     enforced_as_written: bool
+    egress_decider: bool
+    """True when `Cage(..., decide=...)` could allow hosts the policy's proxy
+    allowlist does not name: the policy digest alone does not bound the
+    run's egress."""
     violations: ReceiptViolations
     exit: ReceiptExit
     audit: dict[str, Any]
@@ -221,6 +228,14 @@ class Cage:
     construct name (`exec-program`). `policy_in_receipt=True` puts the
     policy into each run's receipt (its digest is always there). A policy
     the host cannot enforce raises `CapabilityGapError`.
+
+    `decide` answers, for a `Policy.with_proxy` policy, each host the
+    allowlist does not allow: called with a `Flow` (`host`, `port`,
+    `protocol`, `run`) once per host per run, before the name is resolved,
+    on a thread of its own; only `True` allows. An exception, any other
+    value, or no answer within `decide_timeout` seconds denies the flow
+    (recorded in the violations), and the next flow asks again. Addresses
+    that are not public stay refused whatever it answers.
     """
 
     def __init__(
@@ -232,6 +247,8 @@ class Cage:
         accept_spawn_snapshot: bool = False,
         allow: Sequence[str] = (),
         policy_in_receipt: bool = False,
+        decide: Callable[[Flow], bool] | None = None,
+        decide_timeout: float = 30.0,
     ) -> None:
         self._native = _native.Cage(
             policy,
@@ -240,6 +257,8 @@ class Cage:
             accept_spawn_snapshot=accept_spawn_snapshot,
             allow=list(allow),
             policy_in_receipt=policy_in_receipt,
+            decide=decide,
+            decide_timeout=decide_timeout,
         )
 
     @property
@@ -651,7 +670,13 @@ class Completed:
 def _prepare(
     policy: Policy | Cage, input: bytes | str | None, spawn: dict[str, Any]
 ) -> tuple[Cage, bytes | None]:
-    cage = policy if isinstance(policy, Cage) else Cage(policy)
+    cage_options = {k: spawn.pop(k) for k in ("decide", "decide_timeout") if k in spawn}
+    if isinstance(policy, Cage):
+        if cage_options:
+            raise TypeError("decide applies to a Policy; pass it to Cage() instead")
+        cage = policy
+    else:
+        cage = Cage(policy, **cage_options)
     if cage.new_pty:
         raise UnsupportedError(
             "run() collects the output of pipes; a policy with a terminal of the "
@@ -700,7 +725,8 @@ def run(
     decodes the output (UTF-8), `check=True` raises
     `subprocess.CalledProcessError` for a non-zero exit, `shell=True` runs
     one command line with `/bin/sh -c`. On a timeout the run is ended and
-    `TimeoutError` raised. Other keywords go to `Cage.spawn`."""
+    `TimeoutError` raised. `decide` and `decide_timeout` go to `Cage` (with a
+    policy); other keywords go to `Cage.spawn`."""
     cage, data = _prepare(policy, input, spawn)
     with cage.spawn(args, shell=shell, **spawn) as r:
         try:

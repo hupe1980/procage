@@ -13,8 +13,9 @@ use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use procage::policy::path::AbsPath;
@@ -24,7 +25,7 @@ use procage_bindings::{self as common, Next, Spelling};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBool, PyBytes};
 
 create_exception!(_native, Error, PyException, "Every procage error.");
 create_exception!(
@@ -289,6 +290,96 @@ fn bound(grants: Option<BTreeMap<String, PathBuf>>) -> SpawnArgs<'static> {
     args
 }
 
+/// One flow the proxy's allowlist does not allow, as a decider sees it.
+#[pyclass(frozen, get_all, module = "procage._native")]
+struct Flow {
+    /// The canonical bare host: `registry.npmjs.org`, `192.0.2.1`,
+    /// `2001:db8::1`.
+    host: String,
+    /// The port; 0 for a DNS query.
+    port: u16,
+    /// `http`, `socks5`, `transparent` or `dns`.
+    protocol: String,
+    /// The run (`Run.pid`).
+    run: u32,
+}
+
+#[pymethods]
+impl Flow {
+    fn __repr__(&self) -> String {
+        format!(
+            "Flow(host={:?}, port={}, protocol={:?}, run={})",
+            self.host, self.port, self.protocol, self.run
+        )
+    }
+}
+
+/// Calls at most this many decisions at once; more fail at once.
+const MAX_PENDING_DECISIONS: usize = 64;
+
+/// A Python callable as the proxy's decider. Each decision runs the
+/// callable on a thread of its own, under the interpreter lock, and the
+/// proxy thread waits for it at most `timeout`: a callable that hangs (or
+/// an interpreter that is finalizing) holds only that thread, and the flow
+/// is denied when the time is up.
+struct PyDecider {
+    callable: Arc<Py<PyAny>>,
+    timeout: Duration,
+    pending: Arc<AtomicUsize>,
+}
+
+impl std::panic::RefUnwindSafe for PyDecider {}
+impl std::panic::UnwindSafe for PyDecider {}
+
+impl procage::proxy::Decide for PyDecider {
+    fn decide(&self, flow: &procage::proxy::Flow) -> Result<bool, String> {
+        if self.pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING_DECISIONS {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+            return Err("too many pending decisions".into());
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (callable, pending) = (self.callable.clone(), self.pending.clone());
+        let flow = Flow {
+            host: flow.host.clone(),
+            port: flow.port,
+            protocol: flow.protocol.to_string(),
+            run: flow.run,
+        };
+        let spawned = std::thread::Builder::new()
+            .name("procage-decide".into())
+            .spawn(move || {
+                let answer = Python::attach(|py| -> Result<bool, String> {
+                    let described = |e: PyErr| {
+                        let kind = e
+                            .get_type(py)
+                            .name()
+                            .map_or_else(|_| "exception".into(), |n| n.to_string());
+                        format!("the decider raised {kind}: {}", e.value(py))
+                    };
+                    let value = callable.call1(py, (flow,)).map_err(described)?;
+                    // Only `True` allows.
+                    Ok(value.bind(py).cast::<PyBool>().is_ok_and(|b| b.is_true()))
+                });
+                pending.fetch_sub(1, Ordering::AcqRel);
+                let _ = tx.send(answer);
+            });
+        if spawned.is_err() {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+            return Err("could not start the decider".into());
+        }
+        match rx.recv_timeout(self.timeout) {
+            Ok(answer) => answer,
+            Err(RecvTimeoutError::Timeout) => Err(format!(
+                "the decider did not answer within {:.1} s",
+                self.timeout.as_secs_f64()
+            )),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err("the decider ended without an answer".into())
+            }
+        }
+    }
+}
+
 /// A prepared policy: spawn any number of runs from it, from any thread.
 #[pyclass(frozen, module = "procage._native")]
 struct Cage {
@@ -300,7 +391,8 @@ struct Cage {
 #[pymethods]
 impl Cage {
     #[new]
-    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false))]
+    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, decide=None, decide_timeout=30.0))]
+    #[allow(clippy::too_many_arguments, reason = "the keyword arguments of Cage()")]
     fn new(
         py: Python<'_>,
         policy: &Policy,
@@ -309,6 +401,8 @@ impl Cage {
         accept_spawn_snapshot: bool,
         allow: Vec<String>,
         policy_in_receipt: bool,
+        decide: Option<Py<PyAny>>,
+        decide_timeout: f64,
     ) -> PyResult<Cage> {
         let lower =
             common::lower_options(accept_spawn_snapshot, &allow).map_err(PolicyError::new_err)?;
@@ -318,6 +412,24 @@ impl Cage {
         }
         if policy_in_receipt {
             options = options.with_policy_in_receipt();
+        }
+        if let Some(decide) = decide {
+            if !decide.bind(py).is_callable() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "decide must be a callable taking a Flow and returning a bool",
+                ));
+            }
+            let timeout = Duration::try_from_secs_f64(decide_timeout)
+                .ok()
+                .filter(|t| !t.is_zero())
+                .ok_or_else(|| {
+                    PyValueError::new_err("decide_timeout must be a positive number of seconds")
+                })?;
+            options = options.with_proxy_decider(PyDecider {
+                callable: Arc::new(decide),
+                timeout,
+                pending: Arc::new(AtomicUsize::new(0)),
+            });
         }
         let new_pty = common::has_new_pty(&policy.inner);
         let policy = &policy.inner;
@@ -798,6 +910,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add_class::<Policy>()?;
     m.add_class::<Cage>()?;
+    m.add_class::<Flow>()?;
     m.add_class::<Run>()?;
     m.add_class::<ViolationStream>()?;
     m.add_class::<Pty>()?;

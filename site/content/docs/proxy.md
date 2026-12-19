@@ -37,7 +37,7 @@ The child gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (and their lower-case
 | `*.npmjs.org` | every subdomain (not `npmjs.org` itself) |
 | `192.0.2.0/24`, `[2001:db8::]/32`, `10.1.2.3` | those addresses, as literals or after resolution |
 
-An empty list, `*` and a wildcard over one label (`*.com`) are refused when the list is built: there is no allow-all mode.
+`*` and a wildcard over one label (`*.com`) are refused when the list is built: there is no allow-all entry. An empty list allows nothing: each flow is refused, or left to a [decider](#deciding-each-flow).
 
 ## How a request is decided
 
@@ -46,6 +46,28 @@ An empty list, `*` and a wildcard over one label (`*.com`) are refused when the 
 - **Resolution is checked.** A name the list refuses is never resolved. An allowed name is resolved once; loopback, private, link-local (cloud metadata included), shared and other non-public addresses, also inside mapped or translated IPv6, are refused unless a range entry holds them. The proxy connects to the address it checked.
 - **No content.** After the `CONNECT` or SOCKS5 reply the proxy relays bytes unchanged. It never terminates TLS. The allowlist binds host names, not content: a host that serves other sites (shared hosting, domain fronting through a CDN) is reachable with whatever they serve.
 - **Bounded.** By default a run has at most 64 connections and 10 seconds for a handshake and a connect (`with_proxy_limits` changes both); its connections close when the run ends.
+
+## Deciding each flow
+
+`CageOptions::with_proxy_decider` asks your code about each flow the allowlist does not allow, instead of refusing it: a permission service, a prompt to the user, a rule of your own.
+
+```rust
+use procage::proxy::Flow;
+
+let options = CageOptions::default().with_violations().with_proxy_decider(|flow: &Flow| {
+    flow.host == "pypi.org" || flow.host.ends_with(".pythonhosted.org")
+});
+```
+
+- **What it is given.** `Flow { host, port, protocol, run }`. `host` is the canonical bare host: lower case, no trailing dot, A-labels, IPv6 without brackets, never with the port. It is the same whether the name came from a `CONNECT`, a plain HTTP request, SOCKS5, a transparent connect or a DNS query, so `host` alone is a stable permission key. `port` is 0 for a DNS query; `protocol` is `http`, `socks5`, `transparent` or `dns`; `run` is the run's process id.
+- **Once per host and run.** The first answer for a host holds for the rest of the run, at every port and on every route; flows to a host being decided wait for that one decision. The next run asks again. Hosts the allowlist allows are never asked about.
+- **Fails closed.** `false`, an `Err` or a panic denies the flow, as does, in Python and Node.js, an exception, a rejection, any answer other than `true` or no answer within the timeout. Nothing falls back to a direct route. A decision that failed is not remembered: the next flow to that host asks again. Each denial is a `connect` violation (or `network-dns`) whose target says `denied by the caller's decision` or `no decision: …`.
+- **Not everything is asked.** Malformed requests, the connection limit and addresses that are not public (loopback, private, link-local, cloud metadata) outside an allowlisted range are refused before any decision. An allowed name is resolved after the decision and connected to only at an address that passes the same checks. An address is decided as itself, so a name that was denied is not reached through its address.
+- **Linux T1.** The run's DNS asks at the query (`host` is the name, `port` 0, `protocol` `dns`): an allowed name gets its run address, a denied one `REFUSED`, and the connect that follows is not asked about again. A connect to a public address outside the ranges is asked about as that address. Resolvers give up after about 5 seconds per try: a slower decider can lose the first query.
+- **Where it runs.** On a proxy thread, while the flow waits and counts against the run's connection limit. It may block; from async Rust capture a `tokio::runtime::Handle` and call `handle.block_on(...)` in it.
+- **Receipts** say `egress_decider: true` for a run whose proxy had a decider.
+
+From Python: `Cage(policy, decide=fn, decide_timeout=30.0)`, where `fn(flow)` returns `True` to allow ([Python](@/docs/python.md)). From Node.js: `new Cage(policy, { decide, decideTimeoutMs })`, where `decide(flow)` returns `true` or a promise of it ([Node.js](@/docs/nodejs.md)).
 
 ## How the child is kept to it
 
@@ -63,7 +85,7 @@ On macOS a cage keeps one set of listeners per concurrent run, each compiled onc
 
 Many programs never read `HTTPS_PROXY`: Node.js's `fetch`, `git` over SSH, tools built without proxy support, anything that opens a socket itself. On tier T1 they work under the same allowlist, with nothing to configure:
 
-- **The run answers its own DNS.** Inside the run's network namespace every IPv4 address is local, and a DNS answerer of the run listens on port 53, so a query to any nameserver reaches it, whatever the resolver (glibc, musl, Go). It answers a name the allowlist names (at any port) with a *run address* of its own from `198.18.0.0/15`, the same one for the whole run (at most 16 384 names), and every other name with `REFUSED`, reported as `network-dns`. Other record types of an allowed name (`AAAA`, `HTTPS`, `SVCB`, …) get an empty answer. No query ever leaves the run, so names cannot carry data out.
+- **The run answers its own DNS.** Inside the run's network namespace every IPv4 address is local, and a DNS answerer of the run listens on port 53, so a query to any nameserver reaches it, whatever the resolver (glibc, musl, Go). It answers a name the allowlist names (at any port), or the [decider](#deciding-each-flow) allows, with a *run address* of its own from `198.18.0.0/15`, the same one for the whole run (at most 16 384 names), and every other name with `REFUSED`, reported as `network-dns`. Other record types of an allowed name (`AAAA`, `HTTPS`, `SVCB`, …) get an empty answer. No query ever leaves the run, so names cannot carry data out.
 - **The supervisor routes the connect.** The run's [seccomp supervisor](@/docs/linux.md#loopback-and-proxy-only-networking) handles each `connect`. A TCP connect to a run address is connected to the proxy's transparent listener in the run's namespace, followed by a record naming the host and port; one to an address inside an allowlisted range likewise, naming the address. The proxy then decides exactly as for an HTTP `CONNECT`: the allowlist at that port, one resolution, the address checks. A connect to the proxy's own ports is made as asked; every other connect fails with `EPERM` and is reported.
 - **Every TCP protocol works**, since the host comes from the address, not from the bytes: TLS, plain HTTP, SSH, a database. Two names never share an address, so allowing one tenant of a CDN does not allow the next.
 - **UDP** to any other port meets no socket and fails at once (`ECONNREFUSED`), so HTTP/3 clients fall back to TCP without waiting.

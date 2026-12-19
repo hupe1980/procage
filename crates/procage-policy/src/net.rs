@@ -219,7 +219,7 @@ fn part(p: &str) -> Option<u32> {
     p.parse().ok()
 }
 
-/// Which hosts a proxied run may reach. Built only from at least one entry.
+/// Which hosts a proxied run may reach. With no entry it allows none.
 ///
 /// Entries: `crates.io` (that host), `*.npmjs.org` (every subdomain of a
 /// suffix of two or more labels, not the suffix itself), either with
@@ -316,9 +316,6 @@ impl fmt::Display for Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AllowlistError {
-    /// No entry: a proxy without one would allow nothing or, worse,
-    /// everything.
-    Empty,
     /// `*` or a wildcard over a single label (`*.com`).
     TooWide(String),
     /// An entry that is no host, wildcard or range.
@@ -333,7 +330,6 @@ pub enum AllowlistError {
 impl fmt::Display for AllowlistError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AllowlistError::Empty => f.write_str("the allowlist is empty"),
             AllowlistError::TooWide(e) => write!(f, "allowlist entry {e} would allow too much"),
             AllowlistError::Invalid { entry, reason } => {
                 write!(f, "invalid allowlist entry {entry}: {reason}")
@@ -345,8 +341,9 @@ impl fmt::Display for AllowlistError {
 impl core::error::Error for AllowlistError {}
 
 impl Allowlist {
-    /// Builds an allowlist from its entries; fails on none, on `*` and on a
-    /// wildcard over a single label.
+    /// Builds an allowlist from its entries; fails on `*` and on a wildcard
+    /// over a single label. No entry is an allowlist that allows nothing:
+    /// every flow is refused, or left to the proxy's decider.
     pub fn new<I, S>(entries: I) -> Result<Allowlist, AllowlistError>
     where
         I: IntoIterator<Item = S>,
@@ -357,9 +354,6 @@ impl Allowlist {
         };
         for entry in entries {
             list.add(entry.as_ref())?;
-        }
-        if list.entries.is_empty() {
-            return Err(AllowlistError::Empty);
         }
         Ok(list)
     }
@@ -464,8 +458,11 @@ impl Allowlist {
 }
 
 impl fmt::Display for Allowlist {
-    /// The entries, comma-separated.
+    /// The entries, comma-separated; `no host` for none.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.entries.is_empty() {
+            return f.write_str("no host");
+        }
         for (i, entry) in self.entries.iter().enumerate() {
             if i > 0 {
                 f.write_str(", ")?;
@@ -651,10 +648,9 @@ mod tests {
 
     #[test]
     fn construction_fails_closed() {
-        assert_eq!(
-            Allowlist::new(Vec::<String>::new()).unwrap_err(),
-            AllowlistError::Empty
-        );
+        let none = Allowlist::new(Vec::<String>::new()).unwrap();
+        assert!(!none.allows_host("crates.io") && !none.in_range([10, 0, 0, 1].into()));
+        assert_eq!(none.to_string(), "no host");
         for e in ["*", "*.com", "*.com:443", "0.0.0.0/0", "[::]/0"] {
             assert!(
                 matches!(Allowlist::new([e]), Err(AllowlistError::TooWide(_))),

@@ -1,6 +1,7 @@
 """The binding on the kernel: the escape subset and the API, run from the
 installed wheel with the standard library only (python -m unittest)."""
 
+import concurrent.futures
 import gc
 import json
 import os
@@ -125,9 +126,10 @@ class Policies(unittest.TestCase):
         doc["net"] = {"proxy": ["example.com", "*.crates.io"]}
         again = json.loads(procage.Policy.from_json(json.dumps(doc)).to_json())
         self.assertEqual(again["net"], {"proxy": ["example.com", "*.crates.io"]})
+        # No host: allows nothing, or leaves every host to a decider.
         doc["net"] = {"proxy": []}
-        with self.assertRaises(procage.PolicyError):
-            procage.Policy.from_json(json.dumps(doc))
+        again = json.loads(procage.Policy.from_json(json.dumps(doc)).to_json())
+        self.assertEqual(again["net"], {"proxy": []})
 
     def test_presets_need_a_known_name_and_an_absolute_workspace(self) -> None:
         for args in (("nope", "/tmp"), ("agent_workspace", "rel")):
@@ -574,10 +576,125 @@ class Proxy(unittest.TestCase):
             self.policy.with_proxy(["pypi.org"])
         self.assertIn("127.0.0.1", str(caught.exception))
         self.assertEqual(json.loads(base.to_json())["net"], "none")
-        for entries, named in (([], "empty"), (["*"], "*"), (["*.com"], "*.com")):
+        for entries, named in ((["*"], "*"), (["*.com"], "*.com")):
             with self.assertRaises(procage.PolicyError) as caught:
                 base.with_proxy(entries)
             self.assertIn(named, str(caught.exception))
+
+    def test_a_decider_answers_each_host_the_list_does_not_allow(self) -> None:
+        asked: list[procage.Flow] = []
+
+        def decide(flow: procage.Flow) -> bool:
+            asked.append(flow)
+            return flow.host == "localhost"
+
+        c = self.proxied(violations=True, decide=decide)
+        if c is None:
+            return
+        url = f"http://localhost:{self.upstream.port}/"
+        for _ in range(2):
+            ok = self.fetch(c, url)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("upstream-ok", ok.stdout)
+            self.assertTrue(ok.receipt["egress_decider"])
+        # Once per host per run: two runs, two decisions.
+        self.assertEqual([(f.host, f.port, f.protocol) for f in asked], [("localhost", self.upstream.port, "http")] * 2)
+        self.assertNotEqual(asked[0].run, asked[1].run)
+        self.assertIn("localhost", repr(asked[0]))
+        # An address that is not public is never offered.
+        refused = self.fetch(c, f"http://127.0.0.2:{self.upstream.port}/")
+        self.assertEqual(refused.returncode, 3, refused.stdout)
+        self.assertEqual(len(asked), 2)
+        plain = self.proxied()
+        if plain is not None:
+            self.assertFalse(procage.run(plain, ["/usr/bin/true"], cwd=self.ws).receipt["egress_decider"])
+
+    def test_a_decider_that_fails_denies(self) -> None:
+        def raises(flow: procage.Flow) -> bool:
+            raise RuntimeError("permission service down")
+
+        def sleeps(flow: procage.Flow) -> bool:
+            time.sleep(2)
+            return True
+
+        url = f"http://localhost:{self.upstream.port}/"
+        for decide, timeout, why in (
+            (lambda f: False, 30.0, "denied by the caller's decision"),
+            (lambda f: 1, 30.0, "denied by the caller's decision"),
+            (lambda f: "yes", 30.0, "denied by the caller's decision"),
+            (raises, 30.0, "no decision: the decider raised RuntimeError: permission service down"),
+            (sleeps, 0.2, "no decision: the decider did not answer within 0.2 s"),
+        ):
+            c = self.proxied(violations=True, decide=decide, decide_timeout=timeout)
+            if c is None:
+                return
+            start = time.monotonic()
+            done = procage.run(c, [need(PYTHON3), "-c", FETCH, url], cwd=self.ws, timeout=60, text=True)
+            self.assertEqual(done.returncode, 3, (why, done.stdout))
+            if timeout < 1:
+                self.assertLess(time.monotonic() - start, 1.8, "denied at the timeout, not after the callable")
+            targets = [v["target"] or "" for v in done.violations]
+            self.assertTrue(any(why in t for t in targets), (why, targets))
+
+    def test_a_cage_has_at_most_64_decisions_outstanding(self) -> None:
+        # 40 hosts in each of two concurrent runs: the cage's callable is
+        # entered at most 64 times; the rest are denied at once.
+        burst = (
+            "import os, socket, sys, threading\n"
+            "h, p = os.environ['HTTP_PROXY'].rsplit('/', 1)[-1].rsplit(':', 1)\n"
+            "def one(i):\n"
+            "    s = socket.create_connection((h, int(p)), 10)\n"
+            "    s.sendall(f'CONNECT {sys.argv[1]}{i}.test:443 HTTP/1.1\\r\\n\\r\\n'.encode())\n"
+            "    s.recv(64)\n"
+            "ts = [threading.Thread(target=one, args=(i,)) for i in range(40)]\n"
+            "[t.start() for t in ts]\n"
+            "[t.join() for t in ts]\n"
+        )
+        entered: list[str] = []
+        release = threading.Event()
+
+        def decide(flow: procage.Flow) -> bool:
+            entered.append(flow.host)
+            release.wait(10)
+            return False
+
+        c = self.proxied(violations=True, decide=decide, decide_timeout=2.0)
+        if c is None:
+            return
+        try:
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                runs = list(
+                    pool.map(
+                        lambda prefix: procage.run(c, [need(PYTHON3), "-c", burst, prefix], cwd=self.ws, timeout=60),
+                        ["a", "b"],
+                    )
+                )
+        finally:
+            release.set()
+        self.assertLessEqual(len(entered), 64)
+        targets = [v["target"] or "" for r in runs for v in r.violations]
+        self.assertTrue(any("too many pending decisions" in t for t in targets), targets)
+
+    def test_decide_is_checked_and_given_to_a_policy_only(self) -> None:
+        with self.assertRaises(TypeError):
+            procage.Cage(self.policy, decide=42)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            procage.Cage(self.policy, decide=lambda f: True, decide_timeout=0)
+        c = self.proxied()
+        if c is None:
+            return
+        with self.assertRaises(TypeError):
+            procage.run(c, ["/usr/bin/true"], decide=lambda f: True)
+        if MACOS:  # run() makes the cage itself: no Linux options to pass
+            done = procage.run(
+                self.policy,
+                [need(PYTHON3), "-c", FETCH, f"http://localhost:{self.upstream.port}/"],
+                cwd=self.ws,
+                timeout=60,
+                text=True,
+                decide=lambda f: True,
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_the_cage_takes_no_proxy_option(self) -> None:
         base = procage.Policy.preset("agent_workspace", workspace=self.ws)

@@ -127,6 +127,21 @@ export type Relaxation =
   | "no-loopback"
   | `waive:${string}`;
 
+/**
+ * A flow the allowlist does not allow, offered to `decide`. `host` alone is
+ * a stable permission key: lowercase, no trailing dot, A-labels, IPv6
+ * without brackets, never with the port.
+ */
+export interface Flow {
+  readonly host: string;
+  /** 0 for a DNS query. */
+  readonly port: number;
+  /** `http` (CONNECT or plain HTTP), `socks5`, `transparent` (Linux T1) or `dns` (Linux T1). */
+  readonly protocol: "http" | "socks5" | "transparent" | "dns";
+  /** The run's id (its process id). */
+  readonly run: number;
+}
+
 export interface CageOptions {
   /** Record what the sandbox denied. */
   violations?: boolean;
@@ -138,6 +153,14 @@ export interface CageOptions {
   allow?: string[];
   /** Put the policy into each run's receipt (off: the digest only). */
   policyInReceipt?: boolean;
+  /**
+   * Asked once per host and run about each flow of a proxied policy its
+   * allowlist does not allow. Only `true` in time allows; `false`, another
+   * value, a throw, a rejection or the timeout denies.
+   */
+  decide?: (flow: Flow) => boolean | Promise<boolean>;
+  /** How long `decide` may take, in milliseconds (30 000). */
+  decideTimeoutMs?: number;
 }
 
 export interface SpawnOptions {
@@ -261,6 +284,8 @@ export interface Receipt {
   relaxations?: Record<string, unknown>[];
   waivers?: string[];
   enforced_as_written?: boolean;
+  /** Whether the run's egress proxy asked a decider. */
+  egress_decider?: boolean;
   violations?: { coverage?: string; reason?: string; complete?: boolean; count?: number; dropped?: number };
   exit?: { code?: number; signal?: number; ended_by_caller?: boolean };
   audit?: Record<string, unknown>;
@@ -307,6 +332,10 @@ export interface RunOptions extends SpawnOptions {
   signal?: AbortSignal;
   /** Reject with `ExitError` on a non-zero exit. */
   check?: boolean;
+  /** With a policy: the cage's `decide` (see `CageOptions`). */
+  decide?: CageOptions["decide"];
+  /** With a policy: the cage's `decideTimeoutMs`. */
+  decideTimeoutMs?: number;
 }
 
 /** Runs `command` caged to the end. */

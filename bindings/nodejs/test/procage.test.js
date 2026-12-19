@@ -139,7 +139,9 @@ describe("policies", () => {
   it("a proxy policy is an allowlist", () => {
     const doc = { ...Policy.preset("minimal").toJSON(), net: { proxy: ["example.com", "*.crates.io"] } };
     assert.deepEqual(Policy.fromJSON(doc).toJSON().net, { proxy: ["example.com", "*.crates.io"] });
-    assert.throws(() => Policy.fromJSON({ ...doc, net: { proxy: [] } }), PolicyError);
+    // No entry allows nothing: each flow is refused, or left to a decider.
+    assert.deepEqual(Policy.fromJSON({ ...doc, net: { proxy: [] } }).toJSON().net, { proxy: [] });
+    assert.throws(() => Policy.fromJSON({ ...doc, net: { proxy: ["*"] } }), PolicyError);
   });
 
   it("presets need a known name and an absolute workspace", () => {
@@ -473,6 +475,83 @@ describe("proxy", () => {
     assert.deepEqual(b.policy.net, { proxy: ["127.0.0.1/32", "10.9.9.9/32"] });
   });
 
+  it("a decider answers each host the list does not allow, once per run", async () => {
+    const asked = [];
+    const decide = async (flow) => {
+      asked.push(flow);
+      return flow.host === "localhost";
+    };
+    const c = proxied(policy, { violations: true, decide });
+    if (!c) return;
+    const server = await upstream();
+    const { port } = server.address();
+    try {
+      for (let i = 0; i < 2; i++) {
+        const ok = await run(c, [process.execPath, "-e", FETCH, `http://localhost:${port}/`], { timeout: 60_000 });
+        assert.equal(ok.exitCode, 0, ok.stdout + ok.stderr);
+        assert.match(ok.stdout, /upstream-ok/);
+        assert.equal(ok.receipt.egress_decider, true);
+      }
+      assert.deepEqual(
+        asked.map((f) => [f.host, f.port, f.protocol]),
+        [["localhost", port, "http"], ["localhost", port, "http"]],
+      );
+      assert.notEqual(asked[0].run, asked[1].run);
+      // An address that is not public is never offered.
+      const refused = await run(c, [process.execPath, "-e", FETCH, `http://127.0.0.2:${port}/`], { timeout: 60_000 });
+      assert.equal(refused.exitCode, 3, refused.stdout);
+      assert.equal(asked.length, 2);
+      const plain = proxied(policy);
+      assert.equal((await run(plain, ["/usr/bin/true"])).receipt.egress_decider, false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a decider that fails denies", async () => {
+    const server = await upstream();
+    const { port } = server.address();
+    try {
+      for (const [decide, decideTimeoutMs, why] of [
+        [() => false, 30_000, "denied by the caller's decision"],
+        [() => 1, 30_000, "denied by the caller's decision"],
+        [async () => "yes", 30_000, "denied by the caller's decision"],
+        [() => { throw new Error("permission service down"); }, 30_000, "no decision: the decider failed: permission service down"],
+        [() => Promise.reject(new Error("offline")), 30_000, "no decision: the decider failed: offline"],
+        [() => new Promise(() => {}), 200, "no decision: the decider did not answer within 200 ms"],
+      ]) {
+        const c = proxied(policy, { violations: true, decide, decideTimeoutMs });
+        if (!c) return;
+        const start = Date.now();
+        const done = await run(c, [process.execPath, "-e", FETCH, `http://localhost:${port}/`], { timeout: 60_000 });
+        assert.equal(done.exitCode, 3, `${why}: ${done.stdout}`);
+        if (decideTimeoutMs < 1000) assert.ok(Date.now() - start < 5_000, "denied at the timeout");
+        const targets = done.violations.map((v) => v.target ?? "");
+        assert.ok(targets.some((t) => t.includes(why)), `${why}: ${JSON.stringify(targets)}`);
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("decide is checked and given to a policy only", async () => {
+    assert.throws(() => new Cage(policy, { decide: 42 }), TypeError);
+    assert.throws(() => new Cage(policy, { decide: () => true, decideTimeoutMs: 0 }), RangeError);
+    const c = proxied(policy);
+    if (!c) return;
+    await assert.rejects(run(c, ["/usr/bin/true"], { decide: () => true }), TypeError);
+    if (MACOS) {
+      const server = await upstream();
+      try {
+        const url = `http://localhost:${server.address().port}/`;
+        const done = await run(policy, [process.execPath, "-e", FETCH, url], { timeout: 60_000, decide: () => true });
+        assert.equal(done.exitCode, 0, done.stdout + done.stderr);
+      } finally {
+        server.close();
+      }
+    }
+  });
+
   it("withProxy refuses any other network and too wide entries", () => {
     const base = preset(ws);
     for (const [net, name] of [[{ loopback: "any" }, "loopback"], ["ip", "ip"], ["all", "all"]]) {
@@ -480,9 +559,10 @@ describe("proxy", () => {
     }
     assert.throws(() => policy.withProxy(["pypi.org"]), (e) => e instanceof PolicyError && e.message.includes("127.0.0.1"));
     assert.equal(base.toJSON().net, "none");
-    for (const [entries, named] of [[[], "empty"], [["*"], "*"], [["*.com"], "*.com"]]) {
+    for (const [entries, named] of [[["*"], "*"], [["*.com"], "*.com"]]) {
       assert.throws(() => base.withProxy(entries), (e) => e instanceof PolicyError && e.message.includes(named));
     }
+    assert.deepEqual(base.withProxy([]).toJSON().net, { proxy: [] });
   });
 
   it("unknown options are refused, never ignored", async () => {

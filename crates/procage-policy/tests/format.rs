@@ -89,8 +89,9 @@ fn unknown_fields_are_refused() {
     let err =
         read(json!({"version": 2, "net": {"proxy": {"http": 1, "socks": null}}})).unwrap_err();
     assert!(err.contains("list of allowlist entries"), "{err}");
-    let err = read(json!({"version": 2, "net": {"proxy": []}})).unwrap_err();
-    assert!(err.contains("the allowlist is empty"), "{err}");
+    // No host: allows nothing (every flow is refused, or left to a decider).
+    let none = read(json!({"version": 2, "net": {"proxy": []}})).unwrap();
+    assert!(matches!(&none.net, procage_policy::Network::Proxy(a) if a.entries().count() == 0));
     let err = read(json!({"version": 2, "net": {"proxy": ["*"]}})).unwrap_err();
     assert!(err.contains("would allow too much"), "{err}");
     let err = read(json!({"version": 2, "$schema": 1})).unwrap_err();

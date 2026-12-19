@@ -28,6 +28,11 @@ let run = proxy.serve(vec![(Protocol::Http, listener)], |refusal| {
 // closes the listener and every connection.
 ```
 
+`Proxy::with_decider` asks your code about each host the allowlist does
+not allow, once per host: a canonical bare host (a name or IP literal),
+port and protocol. Anything but an allow denies; addresses that are not
+public stay refused.
+
 The allowlist binds host names, not content: an allowed host that serves
 other sites (shared hosting, domain fronting) is reachable with whatever
 they serve.

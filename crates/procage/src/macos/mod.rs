@@ -672,7 +672,7 @@ impl Cage {
         let proxy_run = self
             .proxied
             .as_ref()
-            .and_then(|p| p.serve(listeners, report.clone()));
+            .and_then(|p| p.serve(listeners, report.clone(), inner.pid()));
         let mut child = Child::new(
             inner,
             prepared.dropped,
@@ -1208,6 +1208,7 @@ fn facts(
         crate::receipt::approximations(&plan.degradations),
         relaxed,
     )
+    .with_options(policy, options)
 }
 
 /// The audits of a cage for `policy` (resolved): the link check's targets,

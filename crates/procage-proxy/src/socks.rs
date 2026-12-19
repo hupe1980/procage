@@ -61,7 +61,7 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
             return None;
         }
     };
-    match shared.proxy.open(&host, port) {
+    match shared.open(&host, port, Protocol::Socks5) {
         Ok(upstream) => {
             reply(client, SUCCEEDED);
             Some((upstream, Vec::new()))

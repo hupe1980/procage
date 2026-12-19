@@ -10,8 +10,9 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use procage::policy::{AbsPath, Access, Allowlist, FsRule, FsTarget, Network, Policy};
-use procage::proxy::Resolve;
+use procage::proxy::{Flow, Protocol, Resolve};
 use procage::{Cage, CageOptions};
+use std::sync::{Arc, Mutex};
 
 fn abs(p: impl AsRef<Path>) -> AbsPath {
     AbsPath::new(p.as_ref().as_os_str().as_encoded_bytes()).unwrap()
@@ -69,7 +70,9 @@ struct Local;
 impl Resolve for Local {
     fn resolve(&self, name: &str) -> std::io::Result<Vec<IpAddr>> {
         match name {
-            "allowed.test" | "other.test" => Ok(vec!["127.0.0.1".parse().unwrap()]),
+            "allowed.test" | "other.test" | "yes.test" | "no.test" | "panic.test" => {
+                Ok(vec!["127.0.0.1".parse().unwrap()])
+            }
             _ => Err(std::io::Error::other("no such name")),
         }
     }
@@ -873,4 +876,190 @@ fn transparent_runs_from_a_multithreaded_parent() {
             assert_eq!(got, ["198.18.0.1", "ok"]);
         }
     }
+}
+
+// ---- A decision for each flow ----
+
+/// A decider that records each flow: allows `yes.test`, panics on
+/// `panic.test`, denies the rest.
+fn decider() -> (impl Fn(&Flow) -> bool + Clone, Arc<Mutex<Vec<Flow>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let a = asked.clone();
+    let decide = move |f: &Flow| {
+        a.lock().unwrap().push(f.clone());
+        assert!(f.host != "panic.test", "a decider bug");
+        f.host == "yes.test"
+    };
+    (decide, asked)
+}
+
+/// Spawns `action` in `cage`: the results, the violations, the run's id
+/// and its receipt.
+fn run_full(
+    cage: &Cage,
+    action: &str,
+) -> (Vec<String>, procage::Violations, u32, procage::Receipt) {
+    let mut cmd = Command::new(exe());
+    cmd.args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
+        .env("PROCAGE_CHILD", action)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cage.spawn(&mut cmd).unwrap();
+    let id = child.id();
+    let mut out = String::new();
+    child
+        .take_stdout()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    child.wait().unwrap();
+    let results = out
+        .lines()
+        .filter_map(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
+        .collect();
+    (results, child.violations(), id, child.receipt().unwrap())
+}
+
+#[test]
+fn the_caller_decides_each_new_host_once_per_run() {
+    if !supported() {
+        return;
+    }
+    let port = echo();
+    let (decide, asked) = decider();
+    let opts = options().with_violations().with_proxy_decider(decide);
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &opts).unwrap();
+    let steps = [
+        format!("via-http:allowed.test:{port}"),
+        format!("via-http:yes.test:{port}"),
+        format!("via-socks:yes.test:{port}"),
+        format!("via-http:YES.test.:{port}"),
+        format!("via-http:no.test:{port}"),
+        format!("via-socks:no.test:{port}"),
+        format!("via-http:panic.test:{port}"),
+        "via-http:169.254.169.254:80".into(),
+        "via-http:10.0.0.1:443".into(),
+        format!("via-http:[::1]:{port}"),
+    ];
+    let (got, record, id, receipt) = run_full(&cage, &steps.join(";"));
+    assert_eq!(
+        got,
+        [
+            "ok", "ok", "ok", "ok", "403", "socks-2", "403", "403", "403", "403"
+        ],
+        "{steps:#?}"
+    );
+    let flows = std::mem::take(&mut *asked.lock().unwrap());
+    let hosts: Vec<(&str, u16, Protocol)> = flows
+        .iter()
+        .map(|f| (f.host.as_str(), f.port, f.protocol))
+        .collect();
+    assert_eq!(
+        hosts,
+        [
+            ("yes.test", port, Protocol::Http),
+            ("no.test", port, Protocol::Http),
+            ("panic.test", port, Protocol::Http),
+        ],
+        "a listed host and an address that is not public are never asked"
+    );
+    assert!(flows.iter().all(|f| f.run == id), "the run is Child::id");
+    let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
+    for want in [
+        format!("no.test:{port} (denied by the caller's decision)"),
+        format!("panic.test:{port} (no decision: the decider panicked)"),
+        "169.254.169.254:80 (169.254.169.254 is not public)".into(),
+    ] {
+        assert!(targets.contains(&want), "{want}: {targets:#?}");
+    }
+    assert!(receipt.egress_decider);
+    // A new run asks again.
+    let (got, _, second, _) = run_full(&cage, &format!("via-http:yes.test:{port}"));
+    assert_eq!(got, ["ok"]);
+    let again = asked.lock().unwrap().clone();
+    assert_eq!(again.len(), 1);
+    assert_eq!((again[0].host.as_str(), again[0].run), ("yes.test", second));
+    assert_ne!(id, second);
+}
+
+#[test]
+fn a_decider_is_used_only_by_a_proxy_cage() {
+    if !supported() {
+        return;
+    }
+    let port = echo();
+    let (decide, asked) = decider();
+    let mut none = policy();
+    none.net = Network::None;
+    let opts = options().with_proxy_decider(decide);
+    let cage = Cage::with_options(&none, &opts).unwrap();
+    let (got, _, _, receipt) = run_full(&cage, &format!("tcp:127.0.0.1:{port}"));
+    assert_eq!(got.len(), 1);
+    assert_ne!(got[0], "ok");
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!receipt.egress_decider);
+    let plain = Cage::with_options(&policy(), &options()).unwrap();
+    let (_, _, _, receipt) = run_full(&plain, "env:HTTPS_PROXY");
+    assert!(!receipt.egress_decider);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn transparent_egress_decides_at_the_query_and_not_again() {
+    use procage::linux::probe;
+    if probe().tier != Some(procage::policy::Tier::T1) {
+        println!("not tier T1: no transparent egress here");
+        return;
+    }
+    let port = echo();
+    let (decide, asked) = decider();
+    let opts = options().with_violations().with_proxy_decider(decide);
+    let cage = Cage::with_options(&policy_for(&["127.0.0.1"]), &opts).unwrap();
+    let steps = [
+        "resolve:yes.test".to_string(),
+        format!("direct:yes.test:{port}"),
+        format!("direct:yes.test:{}", port.wrapping_add(1).max(1)),
+        "resolve:no.test".into(),
+        "direct:93.184.215.14:443".into(),
+        "direct:10.9.9.9:443".into(),
+    ];
+    let (got, record, id, receipt) = run_full(&cage, &steps.join(";"));
+    assert_eq!(got[0], "198.18.0.1", "{got:?}");
+    assert_eq!(got[1], "ok", "{got:?}");
+    assert_eq!(got[3], "unresolved", "{got:?}");
+    assert_eq!(got[4], "no-echo", "decided and closed: {got:?}");
+    assert_eq!(got[5], "1", "not public: refused at the connect: {got:?}");
+    let flows = asked.lock().unwrap().clone();
+    let yes: Vec<_> = flows.iter().filter(|f| f.host == "yes.test").collect();
+    assert_eq!(
+        yes.len(),
+        1,
+        "one decision for the query and its connects: {flows:#?}"
+    );
+    assert_eq!(
+        (yes[0].port, yes[0].protocol, yes[0].run),
+        (0, Protocol::Dns, id)
+    );
+    assert!(
+        flows
+            .iter()
+            .any(|f| f.host == "no.test" && f.protocol == Protocol::Dns),
+        "{flows:#?}"
+    );
+    assert!(
+        flows.iter().any(|f| f.host == "93.184.215.14"
+            && f.port == 443
+            && f.protocol == Protocol::Transparent),
+        "an address is decided as itself: {flows:#?}"
+    );
+    assert!(!flows.iter().any(|f| f.host == "10.9.9.9"));
+    let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
+    assert!(
+        targets
+            .iter()
+            .any(|t| t == "no.test (denied by the caller's decision)"),
+        "{targets:#?}"
+    );
+    assert!(receipt.egress_decider);
 }

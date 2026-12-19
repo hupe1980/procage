@@ -37,6 +37,8 @@ pub struct CageOptions {
     pub(crate) proxy_limits: procage_proxy::Limits,
     #[cfg(feature = "proxy")]
     pub(crate) proxy_resolver: Option<ProxyResolver>,
+    #[cfg(feature = "proxy")]
+    pub(crate) proxy_decider: Option<ProxyDecider>,
 }
 
 /// A resolver for the cage's proxy, shared by its clones.
@@ -48,6 +50,25 @@ pub(crate) struct ProxyResolver(pub(crate) std::sync::Arc<dyn procage_proxy::Res
 impl std::fmt::Debug for ProxyResolver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ProxyResolver")
+    }
+}
+
+/// A decider for the cage's proxy, shared by its clones and runs.
+#[cfg(feature = "proxy")]
+#[derive(Clone)]
+pub(crate) struct ProxyDecider(pub(crate) std::sync::Arc<dyn procage_proxy::Decide>);
+
+#[cfg(feature = "proxy")]
+impl std::fmt::Debug for ProxyDecider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProxyDecider")
+    }
+}
+
+#[cfg(feature = "proxy")]
+impl procage_proxy::Decide for ProxyDecider {
+    fn decide(&self, flow: &procage_proxy::Flow) -> Result<bool, String> {
+        self.0.decide(flow)
     }
 }
 
@@ -79,6 +100,8 @@ impl Default for CageOptions {
             proxy_limits: procage_proxy::Limits::default(),
             #[cfg(feature = "proxy")]
             proxy_resolver: None,
+            #[cfg(feature = "proxy")]
+            proxy_decider: None,
         }
     }
 }
@@ -191,14 +214,55 @@ impl CageOptions {
         self
     }
 
+    /// These options with `decider` answering, for each run of a
+    /// `Network::Proxy` cage, the flows its allowlist does not allow
+    /// (feature `proxy`; see [`Decide`](procage_proxy::Decide)): once per
+    /// host per run, before the name is resolved, on a proxy thread. The
+    /// host is the canonical bare host (`registry.npmjs.org`,
+    /// `2001:db8::1`), the same on every route; [`Flow::run`] is
+    /// [`Child::id`](crate::Child::id). Addresses that are not public stay
+    /// refused unless the allowlist names their range; a decision that
+    /// fails denies the flow. Ignored for any other network; the receipt
+    /// says when a decider was in use.
+    ///
+    /// ```no_run
+    /// use procage::proxy::Flow;
+    /// use procage::{Cage, CageOptions};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let policy = procage::policy::Policy::default();
+    /// let options = CageOptions::default()
+    ///     .with_proxy_decider(|flow: &Flow| flow.host.ends_with(".pythonhosted.org"));
+    /// let cage = Cage::with_options(&policy, &options)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [`Flow::run`]: procage_proxy::Flow::run
+    #[cfg(feature = "proxy")]
+    pub fn with_proxy_decider(mut self, decider: impl procage_proxy::Decide) -> Self {
+        self.proxy_decider = Some(ProxyDecider(std::sync::Arc::new(decider)));
+        self
+    }
+
+    /// Whether these options set a proxy decider.
+    pub(crate) fn decides(&self) -> bool {
+        #[cfg(feature = "proxy")]
+        return self.proxy_decider.is_some();
+        #[cfg(not(feature = "proxy"))]
+        false
+    }
+
     /// The proxy of a `Network::Proxy` policy with these options.
     #[cfg(feature = "proxy")]
     pub(crate) fn proxy(&self, allow: &procage_policy::Allowlist) -> procage_proxy::Proxy {
-        let proxy = procage_proxy::Proxy::new(allow.clone()).with_limits(self.proxy_limits);
-        match &self.proxy_resolver {
-            Some(r) => proxy.with_resolver(r.0.clone()),
-            None => proxy,
+        let mut proxy = procage_proxy::Proxy::new(allow.clone()).with_limits(self.proxy_limits);
+        if let Some(r) = &self.proxy_resolver {
+            proxy = proxy.with_resolver(r.0.clone());
         }
+        if let Some(d) = &self.proxy_decider {
+            proxy = proxy.with_decider(d.clone());
+        }
+        proxy
     }
 }
 

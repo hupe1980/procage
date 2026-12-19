@@ -1,6 +1,6 @@
 import os
 import pathlib
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 class Error(Exception):
     hint: str | None
@@ -17,6 +17,24 @@ class GrantError(Error): ...
 class SpawnError(Error): ...
 
 Target = Literal["macos", "linux-t1", "linux-t2"]
+
+class Flow:
+    """One flow the proxy's allowlist does not allow, as `Cage(decide=...)`
+    sees it."""
+
+    @property
+    def host(self) -> str:
+        """The canonical bare host, the same on every route:
+        `registry.npmjs.org`, `192.0.2.1`, `2001:db8::1` (lower case, no
+        trailing dot, A-labels, no port or brackets)."""
+    @property
+    def port(self) -> int:
+        """The port; 0 for a DNS query."""
+    @property
+    def protocol(self) -> Literal["http", "socks5", "transparent", "dns"]: ...
+    @property
+    def run(self) -> int:
+        """The run: its first process's id (`Run.pid`)."""
 
 class Policy:
     @staticmethod
@@ -66,6 +84,8 @@ class Cage:
         accept_spawn_snapshot: bool = False,
         allow: list[str] = ...,
         policy_in_receipt: bool = False,
+        decide: Callable[[Flow], object] | None = None,
+        decide_timeout: float = 30.0,
     ) -> None: ...
     @property
     def relaxed(self) -> list[str]: ...

@@ -649,6 +649,7 @@ impl Cage {
                                             .iter()
                                             .map(|&(_, port)| port)
                                             .collect(),
+                                        decides: p.decides(),
                                     },
                                 );
                             }
@@ -820,18 +821,26 @@ impl Cage {
                     child::Reporting::On { record, .. } => Some(record.clone()),
                     _ => None,
                 };
-                if let Some(names) = run_names
-                    && let Ok(sys::HandOver::Listener { listener, .. }) = sys::receive(&socket)
-                {
-                    let sink = record.clone();
+                // The DNS socket comes last; the answerer decides through
+                // the run's own decisions, so the proxy serves first.
+                let dns = match run_names {
+                    Some(names) => match sys::receive(&socket) {
+                        Ok(sys::HandOver::Listener { listener, .. }) => Some((names, listener)),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let run = proxied.serve(listeners, record.clone(), inner.pid());
+                if let (Some((names, listener)), Some(run)) = (dns, &run) {
+                    let sink = record;
                     let answerer = transparent::Answerer::start(
                         listener,
-                        Arc::new(proxied.allowlist().clone()),
+                        run.decisions(),
                         names,
                         move |name, why| {
                             if let Some(sink) = &sink {
                                 crate::violation::lock(sink)
-                                    .push(crate::Violation::dns_refused(name, why));
+                                    .push(crate::Violation::dns_refused(name, &why));
                             }
                         },
                     );
@@ -840,7 +849,7 @@ impl Cage {
                         *keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(answerer));
                     }
                 }
-                proxied.serve(listeners, record)
+                run
             }
             // T2: the run's own listeners, the only endpoints its
             // supervisor lets it connect to. The supervisor keeps the proxy
@@ -851,7 +860,7 @@ impl Cage {
                     child::Reporting::On { record, .. } => Some(record.clone()),
                     _ => None,
                 };
-                if let Some(run) = proxied.serve(listeners, record) {
+                if let Some(run) = proxied.serve(listeners, record, inner.pid()) {
                     *keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(run));
                 }
                 None
@@ -1973,6 +1982,7 @@ fn facts(
         crate::receipt::approximations(&plan.degradations),
         relaxed,
     )
+    .with_options(policy, options)
 }
 
 /// The audits of a cage for `policy`: the link check's targets, with the

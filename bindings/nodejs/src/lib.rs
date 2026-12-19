@@ -14,11 +14,13 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use napi::bindgen_prelude::{Buffer, Object, ToNapiValue};
+use napi::bindgen_prelude::{Buffer, FnArgs, Function, Object, ToNapiValue};
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Error, Result, Status};
 use napi_derive::napi;
 use procage::policy::path::AbsPath;
@@ -241,6 +243,101 @@ pub struct CageOptionsJs {
     pub allow: Option<Vec<String>>,
     /// Put the policy into each run's receipt.
     pub policy_in_receipt: Option<bool>,
+    /// How long the decider may take, in milliseconds (30 000).
+    pub decide_timeout_ms: Option<f64>,
+}
+
+/// A flow the egress allowlist does not allow, offered to the cage's
+/// decider: the canonical bare host (a name or an IP literal), the port
+/// (0 for a DNS query), the protocol and the run's id.
+#[napi(object)]
+pub struct FlowJs {
+    /// The host: lowercase, no trailing dot, A-labels, IPv6 without brackets.
+    pub host: String,
+    /// The port; 0 for a DNS query.
+    pub port: u16,
+    /// `http`, `socks5`, `transparent` or `dns`.
+    pub protocol: String,
+    /// The run's id (its process id).
+    pub run: u32,
+}
+
+/// The JavaScript module's wrapper of the caller's `decide`: it is given a
+/// token and the flow and answers through [`decided`] with that token.
+type Ask = ThreadsafeFunction<(u32, FlowJs), (), FnArgs<(u32, FlowJs)>, Status, false, true>;
+
+/// An answer: allowed or not, or why there is none.
+type Answer = std::result::Result<bool, String>;
+
+/// Decisions on their way back from JavaScript, by token.
+static WAITING: LazyLock<Mutex<HashMap<u32, Sender<Answer>>>> = LazyLock::new(Mutex::default);
+static TOKEN: AtomicU32 = AtomicU32::new(0);
+
+/// At most this many decisions of one cage wait for JavaScript at once.
+const MAX_PENDING_DECISIONS: usize = 64;
+
+/// The caller's decider: the proxy thread queues the flow on the event loop
+/// and waits for the answer, at most `timeout`; anything but `true` in time
+/// denies. The function is weak: it never keeps the process alive.
+struct JsDecider {
+    ask: Ask,
+    timeout: Duration,
+    pending: AtomicUsize,
+}
+
+impl std::panic::RefUnwindSafe for JsDecider {}
+impl std::panic::UnwindSafe for JsDecider {}
+
+impl procage::proxy::Decide for JsDecider {
+    fn decide(&self, flow: &procage::proxy::Flow) -> Answer {
+        if self.pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING_DECISIONS {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+            return Err("too many pending decisions".into());
+        }
+        let token = TOKEN.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        lock(&WAITING).insert(token, tx);
+        let flow = FlowJs {
+            host: flow.host.clone(),
+            port: flow.port,
+            protocol: flow.protocol.to_string(),
+            run: flow.run,
+        };
+        let answer = if self
+            .ask
+            .call((token, flow), ThreadsafeFunctionCallMode::NonBlocking)
+            == Status::Ok
+        {
+            match rx.recv_timeout(self.timeout) {
+                Ok(answer) => answer,
+                Err(RecvTimeoutError::Timeout) => Err(format!(
+                    "the decider did not answer within {} ms",
+                    self.timeout.as_millis()
+                )),
+                Err(RecvTimeoutError::Disconnected) => {
+                    Err("the decider ended without an answer".into())
+                }
+            }
+        } else {
+            Err("the JavaScript runtime is gone".into())
+        };
+        lock(&WAITING).remove(&token);
+        self.pending.fetch_sub(1, Ordering::AcqRel);
+        answer
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The answer to the decision `token`: `why` names a decider that failed.
+/// A token no longer waited for (timed out) is ignored.
+#[napi]
+pub fn decided(token: u32, allow: bool, why: Option<String>) {
+    if let Some(tx) = lock(&WAITING).remove(&token) {
+        let _ = tx.send(why.map_or(Ok(allow), |why| Err(format!("the decider failed: {why}"))));
+    }
 }
 
 /// A prepared policy: spawn any number of runs from it.
@@ -276,14 +373,21 @@ fn bound(grants: Option<HashMap<String, String>>) -> SpawnArgs<'static> {
 impl Cage {
     /// Lowers `policy` for this host; a gap throws with the options that
     /// would accept it.
+    /// `decide` is the module's wrapper of the caller's decider, asked with
+    /// a token and a flow and answered through `decided`.
     #[napi(constructor)]
-    pub fn new(policy: &Policy, options: Option<CageOptionsJs>) -> Result<Self> {
+    pub fn new(
+        policy: &Policy,
+        options: Option<CageOptionsJs>,
+        decide: Option<Function<'_, FnArgs<(u32, FlowJs)>, ()>>,
+    ) -> Result<Self> {
         let o = options.unwrap_or(CageOptionsJs {
             violations: None,
             relax: None,
             accept_spawn_snapshot: None,
             allow: None,
             policy_in_receipt: None,
+            decide_timeout_ms: None,
         });
         let lower = common::lower_options(
             o.accept_spawn_snapshot.unwrap_or(false),
@@ -296,6 +400,25 @@ impl Cage {
         }
         if o.policy_in_receipt.unwrap_or(false) {
             options = options.with_policy_in_receipt();
+        }
+        if let Some(decide) = decide {
+            let ms = o.decide_timeout_ms.unwrap_or(30_000.0);
+            if !(ms.is_finite() && ms > 0.0) {
+                return Err(Error::new(
+                    Status::InvalidArg,
+                    "decideTimeoutMs is a positive number",
+                ));
+            }
+            let ask = decide
+                .build_threadsafe_function::<(u32, FlowJs)>()
+                .weak::<true>()
+                .callee_handled::<false>()
+                .build_callback(|ctx| Ok(FnArgs::from(ctx.value)))?;
+            options = options.with_proxy_decider(JsDecider {
+                ask,
+                timeout: Duration::from_secs_f64(ms / 1000.0),
+                pending: AtomicUsize::new(0),
+            });
         }
         let names = o.relax.unwrap_or_default();
         let (inner, relaxed) = if names.is_empty() {

@@ -29,7 +29,13 @@
 //! The allowlist binds host names, not content: an allowed host that serves
 //! other sites (shared hosting, domain fronting through a CDN) is reachable
 //! with whatever those sites serve.
+//!
+//! A [`Decide`] (see [`Proxy::with_decider`]) answers the flows the
+//! allowlist does not allow: once per host per run, before the name is
+//! resolved. It widens the allowlist, never the address checks: an address
+//! that is not public stays refused unless an allowlisted range names it.
 
+mod decide;
 mod http;
 mod resolve;
 mod socks;
@@ -44,6 +50,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+pub use decide::{Decide, Decisions, Flow, MAX_DECISIONS};
 pub use procage_policy::net::{Allowlist, AllowlistError, Host, HostError, is_public};
 pub use resolve::{Resolve, SystemResolver};
 
@@ -63,6 +70,10 @@ pub enum Protocol {
     /// nothing is ever sent back but the upstream's bytes, and a refused
     /// target is closed.
     Transparent,
+    /// A DNS query of the run (procage's DNS answerer on Linux tier T1),
+    /// decided through [`Decisions`]; no listener serves it, and
+    /// [`Proxy::serve`] refuses one.
+    Dns,
 }
 
 impl fmt::Display for Protocol {
@@ -71,6 +82,7 @@ impl fmt::Display for Protocol {
             Protocol::Http => "http",
             Protocol::Socks5 => "socks5",
             Protocol::Transparent => "transparent",
+            Protocol::Dns => "dns",
         })
     }
 }
@@ -93,10 +105,16 @@ pub struct Refusal {
 #[non_exhaustive]
 pub enum Reason {
     /// No allowlist entry names the host (and port), or an address is in no
-    /// range. A refused name is never resolved.
+    /// range, and no decider allowed it. A refused name is never resolved.
     NotAllowed,
-    /// The name is allowed but resolved only to addresses that are not
-    /// public and in no range (the first is given).
+    /// The caller's decider denied the host.
+    Denied,
+    /// The caller's decider failed to decide (the reason, escaped): the
+    /// flow is refused and the next one asks again.
+    Undecided(String),
+    /// The address is not public and in no range: given as the request's
+    /// address, or the first an allowed name resolved to. No decider is
+    /// asked about such an address.
     Address(IpAddr),
     /// The name did not resolve.
     Unresolved,
@@ -110,7 +128,9 @@ impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Reason::NotAllowed => f.write_str("not on the allowlist"),
-            Reason::Address(ip) => write!(f, "resolves to {ip}, which is not public"),
+            Reason::Denied => f.write_str("denied by the caller's decision"),
+            Reason::Undecided(why) => write!(f, "no decision: {why}"),
+            Reason::Address(ip) => write!(f, "{ip} is not public"),
             Reason::Unresolved => f.write_str("does not resolve"),
             Reason::Malformed(why) => write!(f, "malformed request: {why}"),
             Reason::Busy => f.write_str("too many connections"),
@@ -153,6 +173,8 @@ pub struct Proxy {
     allow: Arc<Allowlist>,
     resolver: Arc<dyn Resolve>,
     limits: Limits,
+    decider: Option<Arc<dyn Decide>>,
+    run: u32,
 }
 
 impl fmt::Debug for Proxy {
@@ -160,6 +182,8 @@ impl fmt::Debug for Proxy {
         f.debug_struct("Proxy")
             .field("allow", &self.allow)
             .field("limits", &self.limits)
+            .field("decider", &self.decider.is_some())
+            .field("run", &self.run)
             .finish_non_exhaustive()
     }
 }
@@ -171,6 +195,8 @@ impl Proxy {
             allow: Arc::new(allow),
             resolver: Arc::new(SystemResolver),
             limits: Limits::default(),
+            decider: None,
+            run: 0,
         }
     }
 
@@ -186,13 +212,47 @@ impl Proxy {
         self
     }
 
+    /// The same proxy with `decider` for what the allowlist does not
+    /// allow: each run asks it once per host, before the name is resolved,
+    /// and remembers the answer for the rest of the run ([`Decisions`]).
+    /// Malformed requests, a run at its connection limit and addresses that
+    /// are not public (outside the allowlist's ranges) are refused before
+    /// it is asked; an allowed name still connects only to an address the
+    /// proxy checked. A flow waiting for a decision holds one of the run's
+    /// connections.
+    ///
+    /// ```
+    /// use procage_proxy::{Allowlist, Flow, Proxy};
+    ///
+    /// let proxy = Proxy::new(Allowlist::new(["crates.io"])?)
+    ///     .with_decider(|flow: &Flow| flow.host == "pypi.org");
+    /// # Ok::<(), procage_proxy::AllowlistError>(())
+    /// ```
+    pub fn with_decider(mut self, decider: impl Decide) -> Proxy {
+        self.decider = Some(Arc::new(decider));
+        self
+    }
+
+    /// The same proxy naming its runs `run` in each [`Flow`] (procage: the
+    /// process id of the run's first process).
+    pub fn with_run(mut self, run: u32) -> Proxy {
+        self.run = run;
+        self
+    }
+
+    /// Whether a decider answers what the allowlist does not allow.
+    pub fn has_decider(&self) -> bool {
+        self.decider.is_some()
+    }
+
     /// The allowlist.
     pub fn allowlist(&self) -> &Allowlist {
         &self.allow
     }
 
     /// Serves `listeners` until the returned [`Run`] is dropped or closed,
-    /// calling `on_refusal` for each refused request.
+    /// calling `on_refusal` for each refused request. A listener for
+    /// [`Protocol::Dns`] is refused (`InvalidInput`).
     ///
     /// Each listener gets a thread that blocks in `accept` (the listeners
     /// are set to blocking mode): an idle run never wakes, and a connection
@@ -202,7 +262,14 @@ impl Proxy {
         listeners: Vec<(Protocol, TcpListener)>,
         on_refusal: impl Fn(Refusal) + Send + Sync + RefUnwindSafe + UnwindSafe + 'static,
     ) -> io::Result<Run> {
+        if listeners.iter().any(|(p, _)| *p == Protocol::Dns) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no listener serves DNS",
+            ));
+        }
         let shared = Arc::new(Shared {
+            decisions: Decisions::new(self.allow.clone(), self.decider.clone(), self.run),
             proxy: self.clone(),
             on_refusal: Box::new(on_refusal),
             stop: AtomicBool::new(false),
@@ -241,20 +308,27 @@ impl Proxy {
         Ok(run)
     }
 
-    /// Decides `host:port` and connects: the name check before any query,
+    /// Decides `host:port` and connects: the decision before any query,
     /// one resolution, and only to an address that was checked.
-    pub(crate) fn open(&self, host: &Host, port: u16) -> Result<TcpStream, Reason> {
+    fn open(
+        &self,
+        decisions: &Decisions,
+        host: &Host,
+        port: u16,
+        protocol: Protocol,
+    ) -> Result<TcpStream, Reason> {
         let target = match host {
             Host::Ip(ip) => {
-                if !self.allow.in_range(*ip) {
-                    return Err(Reason::NotAllowed);
+                // An address outside the ranges must be public before
+                // anyone is asked about it.
+                if !self.allow.in_range(*ip) && !is_public(*ip) {
+                    return Err(Reason::Address(*ip));
                 }
+                decisions.decide(host, port, protocol)?;
                 *ip
             }
             Host::Name(name) => {
-                if !self.allow.allows_name(name, port) {
-                    return Err(Reason::NotAllowed);
-                }
+                decisions.decide(host, port, protocol)?;
                 let addrs = self
                     .resolver
                     .resolve(name)
@@ -297,6 +371,12 @@ impl Run {
             .iter()
             .find(|(p, _)| *p == protocol)
             .map(|(_, a)| *a)
+    }
+
+    /// The run's decisions, to decide a DNS query as the proxy decides a
+    /// connection (procage's DNS answerer does).
+    pub fn decisions(&self) -> Decisions {
+        self.shared.decisions.clone()
     }
 
     /// Connections open right now.
@@ -379,6 +459,7 @@ fn wake(listener: TcpListener) {
 
 struct Shared {
     proxy: Proxy,
+    decisions: Decisions,
     on_refusal: Box<dyn Fn(Refusal) + Send + Sync + RefUnwindSafe + UnwindSafe>,
     stop: AtomicBool,
     active: AtomicUsize,
@@ -438,6 +519,16 @@ impl Shared {
 
     pub(crate) fn refuse(&self, refusal: Refusal) {
         (self.on_refusal)(refusal);
+    }
+
+    /// Decides and opens `host:port` for a request of `protocol`.
+    pub(crate) fn open(
+        &self,
+        host: &Host,
+        port: u16,
+        protocol: Protocol,
+    ) -> Result<TcpStream, Reason> {
+        self.proxy.open(&self.decisions, host, port, protocol)
     }
 }
 
@@ -505,6 +596,7 @@ fn connection(shared: &Shared, id: u64, mut client: TcpStream, protocol: Protoco
         Protocol::Http => http::handshake(shared, &mut client),
         Protocol::Socks5 => socks::handshake(shared, &mut client),
         Protocol::Transparent => transparent::handshake(shared, &mut client),
+        Protocol::Dns => None,
     };
     let Some((mut upstream, pending)) = opened else {
         return;

@@ -36,7 +36,7 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
             return None;
         }
     };
-    match shared.proxy.open(&host, port) {
+    match shared.open(&host, port, Protocol::Transparent) {
         Ok(upstream) => Some((upstream, Vec::new())),
         Err(reason) => {
             refuse(host.to_string().as_bytes(), port, reason);

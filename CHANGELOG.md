@@ -6,6 +6,27 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-flow egress decisions: `CageOptions::with_proxy_decider` (and
+  `Proxy::with_decider`) asks the caller about each host a proxied run's
+  allowlist does not allow, once per host and run. The decider gets
+  `Flow { host, port, protocol, run }`, with `host` the canonical bare
+  name or IP literal on every route; on Linux T1 the run's DNS asks at the
+  query and refuses a denied name. Hard refusals stay; a decision that
+  fails denies. Python: `Cage(..., decide=, decide_timeout=)`; Node.js:
+  `new Cage(policy, { decide, decideTimeoutMs })`. Receipts gain
+  `egress_decider`.
+
+### Changed
+
+- An empty allowlist is valid and allows nothing (each flow is refused,
+  or left to a decider); `AllowlistError::Empty` is gone.
+- The proxy refuses an address literal that is not public, outside the
+  allowlisted ranges, as `Reason::Address` ("… is not public") before any
+  other check; `Protocol::Dns` names the transparent DNS answerer, and
+  `Reason::Denied` and `Reason::Undecided` the decider's answers.
+
 ## [0.9.0] - 2026-12-19
 
 A breaking release: the API that 1.0 freezes, cut hard (no aliases, no

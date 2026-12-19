@@ -61,14 +61,23 @@ impl Proxied {
         self.proxy.allowlist()
     }
 
-    /// Serves the run's listeners; refusals go into `record` when the run
-    /// reports violations.
+    /// Whether a decider answers what the allowlist does not allow.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn decides(&self) -> bool {
+        self.proxy.has_decider()
+    }
+
+    /// Serves the run's listeners for run `run` (its first process id);
+    /// refusals go into `record` when the run reports violations.
     pub(crate) fn serve(
         &self,
         listeners: Vec<(Protocol, TcpListener)>,
         record: Option<Sink>,
+        run: u32,
     ) -> Option<Run> {
         self.proxy
+            .clone()
+            .with_run(run)
             .serve(listeners, move |refusal| {
                 if let Some(record) = &record {
                     lock(record).push(Violation::refused(&refusal));

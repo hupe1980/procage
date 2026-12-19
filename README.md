@@ -112,6 +112,8 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
   other route (macOS and both Linux tiers). One canonical host parser, checked
   resolution, no allow-all. On Linux tier T1 programs that ignore the
   proxy variables are routed through it too (the run answers its own DNS).
+  A decider of yours (`with_proxy_decider`) can approve each other host
+  at run time, once per run; anything but an allow denies.
 - ⚡ **One API, every OS; async too.** `Cage`, `Child` and their errors
   are the same on macOS and Linux; `cage.output(cmd)` runs a command to
   completion with its violations and receipt. Errors say what to do

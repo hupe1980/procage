@@ -35,7 +35,7 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
             return None;
         }
     };
-    match shared.proxy.open(&request.host, request.port) {
+    match shared.open(&request.host, request.port, Protocol::Http) {
         Ok(upstream) => {
             if request.connect {
                 if client
