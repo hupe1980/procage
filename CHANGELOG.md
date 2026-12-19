@@ -9,44 +9,47 @@ All notable changes to procage are listed here. The format follows
 ### Added
 
 - Per-flow egress decisions: `CageOptions::with_proxy_decider` (and
-  `Proxy::with_decider`) asks the caller about each host a proxied run's
-  allowlist does not allow, once per host and run. The decider gets
-  `Flow { host, port, protocol, run }`, with `host` the canonical bare
-  name or IP literal on every route; on Linux T1 the run's DNS asks at the
-  query and refuses a denied name. Hard refusals stay; a decision that
-  fails denies. Python: `Cage(..., decide=, decide_timeout=)`; Node.js:
+  `Proxy::with_decider`) asks your code about each host a proxied run's
+  allowlist does not allow, once per host and run. It gets
+  `Flow { host, port, protocol, run }`, `host` the canonical bare name or
+  IP literal on every route; on Linux T1 the run's DNS asks at the query
+  and refuses a denied name. Anything but an allow in time denies; hard
+  refusals stay. Python: `Cage(..., decide=, decide_timeout=)`; Node.js:
   `new Cage(policy, { decide, decideTimeoutMs })`. Receipts gain
   `egress_decider`.
-- The public API of `procage`, `procage-policy` and `procage-proxy` is
-  pinned per target (macOS, Linux) and checked by `just api` in CI.
-- The text of every public error and hint is pinned in golden files;
-  `just bless` rewrites them, the API snapshots and the help texts.
+- `Protocol::Dns`, `Reason::Denied` and `Reason::Undecided` in
+  `procage-proxy`.
 - [Stability and versions](https://hupe1980.github.io/procage/docs/stability/):
   the policy, receipt and CLI JSON format versions, what a reader must
-  accept, and the MSRV policy (N-2).
-- SECURITY.md states response times and the supported versions from 1.0.
+  accept, the API rules and the MSRV policy.
+- The public API of `procage`, `procage-policy` and `procage-proxy` is
+  pinned per target and checked in CI (`just api`); the text of every
+  public error and hint is pinned in golden files (`just bless`).
+- SECURITY.md states response times and the supported versions.
 
 ### Changed
 
-- An empty allowlist is valid and allows nothing (each flow is refused,
-  or left to a decider); `AllowlistError::Empty` is gone.
+- An empty allowlist is valid and allows nothing: each flow is refused,
+  or left to a decider.
 - The proxy refuses an address literal that is not public, outside the
-  allowlisted ranges, as `Reason::Address` ("… is not public") before any
-  other check; `Protocol::Dns` names the transparent DNS answerer, and
-  `Reason::Denied` and `Reason::Undecided` the decider's answers.
+  allowlisted ranges, first and as `Reason::Address` ("… is not public").
 - MSRV 1.98 (N-2), built in CI on macOS and Linux.
 - `#[non_exhaustive]` on the public structs and enums that will grow:
-  plan types (`SeatbeltPlan`, `LinuxPlan` and their rules and layers),
+  plan types (`SeatbeltPlan`, `LinuxPlan`, their rules and layers),
   `CapabilityGap`, `Degradation`, `Hygiene`, `Lift`, `Relaxed`, the
   explain and diff types, `Ipc`, `Process`, `Rlimits`, `PresetTag`,
-  `NameError`, `procage_proxy::Limits` and `Refusal`, the receipt's
-  parts, `LinkFinding`, `HandoffFinding`, `EnvDecision` and
-  `macos::PathRewrite`. Migration: build them with their new `new`
-  constructors (`CapabilityGap::new`, `Relaxed::new`, `Lift::new`,
-  `PresetTag::new`, `seatbelt::Rule::new`, …) or `Default` with field
-  assignment, and match with `..`.
+  `NameError`, `procage_proxy::Limits` and `Refusal`, the receipt's parts,
+  `LinkFinding`, `HandoffFinding`, `EnvDecision`, `macos::PathRewrite`.
+  **Migration:** build them with their `new` constructors
+  (`CapabilityGap::new`, `Relaxed::new`, `Lift::new`, `PresetTag::new`,
+  `seatbelt::Rule::new`, …) or `Default` and field assignment; match
+  with `..`.
 - Threat model: trust handoff (R-07) and helper replacement (R-26) are
   `won't fix`, with their reasons.
+
+### Removed
+
+- `AllowlistError::Empty`.
 
 ## [0.9.0] - 2026-12-19
 

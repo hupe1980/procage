@@ -217,8 +217,9 @@
 //! [`Allowlist`](policy::Allowlist). Each run reaches them through a proxy
 //! of its own (feature `proxy`, on by default; [`proxy`]) and no other route,
 //! on macOS and both Linux tiers. On tier T1 programs that ignore the proxy
-//! variables are routed through it too. Refusals are in the run's
-//! violations.
+//! variables are routed through it too. A decider
+//! (`CageOptions::with_proxy_decider`) can allow, once per host and run,
+//! hosts the allowlist does not name. Refusals are in the run's violations.
 //!
 //! # Async (tokio)
 //!

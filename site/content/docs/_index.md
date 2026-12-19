@@ -29,6 +29,6 @@ procage is a library that runs a child process in an OS sandbox. You describe wh
 | [Violations](@/docs/violations.md) | What the sandbox denied, and which rule denied it |
 | [Explain and diff](@/docs/explain.md) | Which rule decides a path, and what a policy change allows |
 | [Receipts](@/docs/receipts.md) | How each run was caged: policy digest, backend, tier, everything accepted |
-| [Proxy](@/docs/proxy.md) | Network only to the hosts an allowlist names |
+| [Proxy](@/docs/proxy.md) | Network only to the hosts an allowlist names or your code allows per flow |
 | [Python](@/docs/python.md), [Node.js](@/docs/nodejs.md), [CLI](@/docs/cli.md) | The same cages from other languages and the shell |
 | [Threat model](@/docs/threat-model.md) | Escape classes, their status, and the [tests](@/docs/testing.md) behind them |

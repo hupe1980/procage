@@ -1,6 +1,6 @@
 +++
 title = "procage"
-description = "Sandbox child processes from Rust, Python and Node.js: macOS Seatbelt without sandbox-exec, Linux Landlock, seccomp and namespaces. Built for AI agents."
+description = "Sandbox child processes from Rust, Python and Node.js: macOS Seatbelt without sandbox-exec, Linux Landlock, seccomp and namespaces, an egress allowlist. Built for AI agents."
 template = "index.html"
 +++
 

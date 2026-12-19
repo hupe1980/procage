@@ -1,7 +1,7 @@
 # procage: landing page and documentation, built with Zola (0.23.6).
 base_url = "https://hupe1980.github.io/procage"
 title = "procage: sandbox child processes on macOS and Linux"
-description = "Sandbox child processes from Rust, Python and Node.js: macOS Seatbelt without sandbox-exec, Linux Landlock, seccomp and namespaces. Built for AI agents."
+description = "Sandbox child processes from Rust, Python and Node.js: macOS Seatbelt without sandbox-exec, Linux Landlock, seccomp and namespaces, an egress allowlist. Built for AI agents."
 default_language = "en"
 compile_sass = false
 minify_html = true

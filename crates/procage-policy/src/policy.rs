@@ -148,8 +148,12 @@ pub enum Network {
     /// connect to such an address, or to an allowlisted range, to the
     /// proxy, which decides it as a `CONNECT`.
     ///
-    /// A proxy of the caller's own on a fixed loopback port is
-    /// [`Network::Loopback`] with the proxy variables set on the command.
+    /// procage's `CageOptions::with_proxy_decider` lets the caller allow,
+    /// per run, hosts the allowlist does not name.
+    ///
+    /// A proxy of the caller's own on a fixed loopback port (for URL-level
+    /// rules, a TLS-terminating one) is [`Network::Loopback`] with the
+    /// proxy variables set on the command.
     Proxy(crate::net::Allowlist),
     /// Connect to and listen on any IP address. Unix sockets only at
     /// [`Ipc::unix_sockets`], as with the network off, so the D-Bus and

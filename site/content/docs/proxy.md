@@ -1,10 +1,10 @@
 +++
-title = "Egress proxy and allowlist"
-description = "Limit a sandboxed child process's network to an allowlist of hosts: a per-run HTTP and SOCKS5 proxy, checked DNS resolution, no direct route, no allow-all."
+title = "Egress proxy, allowlist and per-flow decisions"
+description = "Limit a sandboxed child process's network to an allowlist of hosts, or decide each flow in your code: a per-run HTTP and SOCKS5 proxy, checked DNS, no direct route."
 weight = 81
 
 [extra]
-seo_title = "Network egress allowlist for sandboxed processes · procage"
+seo_title = "Egress allowlist and per-flow decisions for sandboxed processes · procage"
 group = "Guides"
 nav = "Proxy"
 +++
@@ -108,4 +108,23 @@ let run = proxy.serve(vec![(Protocol::Http, TcpListener::bind("127.0.0.1:0")?)],
 // ended within a second) stops serving and closes every connection.
 ```
 
-A proxy of your own on a fixed loopback port is `Network::Loopback` with its ports, and the proxy variables set on the command.
+## URL-level rules: bring your own proxy
+
+procage decides per host, never per URL: its proxy does not terminate TLS. For rules on method or path, run your own TLS-terminating proxy and cage the child with `Network::Loopback` at that proxy's port, with the proxy variables on the command. On macOS, T1 and T2 the child then connects to loopback at that port and nowhere else.
+
+```rust
+use procage::policy::{Network, Port, Ports};
+
+policy.net = Network::Loopback(Ports::List([Port::new(8080)?].into()));
+let mut cmd = std::process::Command::new("pip");
+cmd.args(["install", "requests"]);
+for var in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+    cmd.env(var, "http://127.0.0.1:8080");
+}
+cmd.env("SSL_CERT_FILE", "/path/to/your-proxy-ca.pem");
+let out = Cage::new(&policy)?.output(&mut cmd)?;
+```
+
+- **CA trust is per client**: `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `CARGO_HTTP_CAINFO`, …, at a path the policy lets the child read. Clients that pin certificates fail.
+- **Programs that ignore the proxy variables fail closed** on every system: transparent egress (T1) routes only to procage's own proxy.
+- **The CA key and the decrypted traffic stay with you**, outside procage's trust boundary; protect the proxy as the boundary it now is.

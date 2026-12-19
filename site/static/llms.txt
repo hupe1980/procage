@@ -1,6 +1,6 @@
 # procage
 
-> procage runs child processes in an OS sandbox from Rust, Python, Node.js or the shell: Seatbelt on macOS (without sandbox-exec), Landlock, seccomp and namespaces on Linux. One deny-by-default policy, enforced as written or refused with the reason. No root, no helper binary. Built for AI agent tool calls, MCP servers and build scripts.
+> procage runs child processes in an OS sandbox from Rust, Python, Node.js or the shell: Seatbelt on macOS (without sandbox-exec), Landlock, seccomp and namespaces on Linux. One deny-by-default policy, enforced as written or refused with the reason. No root, no helper binary. Network egress through a per-run proxy with a host allowlist and optional per-flow decisions by the caller. Built for AI agent tool calls, MCP servers and build scripts.
 
 Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm install procage` (Node.js 22.12+), `brew install hupe1980/tap/procage` or `cargo install procage --features cli` (the `procage` command). Platforms: macOS (Apple silicon) and Linux 5.13+. Pre-1.0.
 
@@ -29,7 +29,7 @@ Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm 
 - [Async with tokio](https://hupe1980.github.io/procage/docs/async/): Cage::spawn_async with the tokio feature: an awaitable sandboxed child process that still ends the whole run, with violations as an async stream.
 - [Python package](https://hupe1980.github.io/procage/docs/python/): Sandbox subprocesses from Python with pip install procage: presets, a subprocess.run-like API, asyncio, streams, violations, an egress proxy and receipts.
 - [Running helpers with Cage::exec](https://hupe1980.github.io/procage/docs/exec/): Cage::exec and Cage::exec_session turn a helper into the sandboxed command, for MCP clients, terminals and runtimes that own the process themselves.
-- [Egress proxy and allowlist](https://hupe1980.github.io/procage/docs/proxy/): Limit a sandboxed child process's network to an allowlist of hosts: a per-run HTTP and SOCKS5 proxy, checked DNS resolution, no direct route, no allow-all.
+- [Egress proxy, allowlist and per-flow decisions](https://hupe1980.github.io/procage/docs/proxy/): Limit a sandboxed child process's network to an allowlist of hosts, or decide each flow in your code: a per-run HTTP and SOCKS5 proxy, checked DNS, no direct route. URL-level rules: bring your own proxy.
 - [Node.js package](https://hupe1980.github.io/procage/docs/nodejs/): Sandbox child processes from Node.js with npm install procage: presets, promise and stream APIs, AbortSignal, violations, an egress proxy and receipts.
 - [Command line](https://hupe1980.github.io/procage/docs/cli/): The procage command: run a command in a sandbox and see what was denied, check a policy against a host, explain a path, diff policies, print the JSON Schema.
 - [Lifetime and hygiene](https://hupe1980.github.io/procage/docs/lifetime-and-hygiene/): How procage ends a sandboxed run, double-forked daemons included, and keeps descriptors, secret environment variables and the terminal from leaking into it.
@@ -42,7 +42,7 @@ Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm 
 
 ## Help
 
-- [FAQ](https://hupe1980.github.io/procage/docs/faq/): Answers about procage: sandboxing a subprocess from Rust, Python or Node.js, root, Linux tiers T1 and T2, sandbox-exec, bubblewrap, Docker and AI agents.
+- [FAQ](https://hupe1980.github.io/procage/docs/faq/): Answers about procage: sandboxing a subprocess from Rust, Python or Node.js, root, Linux tiers T1 and T2, sandbox-exec, bubblewrap, Docker, egress and AI agents.
 
 ## Optional
 
