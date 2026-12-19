@@ -6,6 +6,11 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
+Per-flow egress decisions made by your code, and the groundwork for
+freezing the API at 1.0. Breaking: see Changed and Removed.
+
 ### Added
 
 - Per-flow egress decisions: `CageOptions::with_proxy_decider` (and
@@ -663,7 +668,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/hupe1980/procage/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hupe1980/procage/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/hupe1980/procage/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/hupe1980/procage/compare/v0.7.1...v0.7.2

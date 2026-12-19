@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Render the Homebrew formula for a release from its checksums.txt.
 #
-#   packaging/homebrew/formula.sh 0.9.0 checksums.txt > Formula/procage.rb
+#   packaging/homebrew/formula.sh 0.10.0 checksums.txt > Formula/procage.rb
 #
 # Refuses a missing or malformed checksum and a placeholder left in the output.
 set -euo pipefail
