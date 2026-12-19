@@ -47,4 +47,4 @@ std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())
 
 A receipt holds no environment value, command argument, file content or process name. Paths appear only with `CageOptions::with_policy_in_receipt()`, which adds the whole policy, the subjects of relaxations and the audits' paths.
 
-`Receipt::to_json` writes a versioned form (`"version": 1`); `Receipt::from_json` refuses another version and any unknown field, at any depth, rather than show a receipt it understood only in part.
+`Receipt::to_json` writes a versioned form (`"version": 1`); `Receipt::from_json` refuses another version and any unknown field, at any depth, rather than show a receipt it understood only in part. See [stability](@/docs/stability.md).

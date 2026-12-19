@@ -63,6 +63,7 @@ use crate::unix::TmpdirGuard;
 
 /// A policy path that was rewritten to the spelling the kernel matches.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct PathRewrite {
     /// As written in the policy.
     pub from: String,
@@ -373,10 +374,9 @@ impl Cage {
             let done = relax
                 .apply(&mut fitted, &gaps)
                 .map_err(|rest| CageError::Lower(LowerError::Gaps(rest)))?;
-            relaxed.extend(done.into_iter().map(|(gap, relaxation)| Relaxed {
-                lift: lift(policy, &gap, &options.lower, 0),
-                gap,
-                relaxation,
+            relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
+                let lift = lift(policy, &gap, &options.lower, 0);
+                Relaxed::new(gap, relaxation, lift)
             }));
         }
         Cage::with_options(&fitted, options).map(|cage| cage.relaxed(&fitted, options, relaxed))

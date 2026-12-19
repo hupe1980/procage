@@ -101,6 +101,7 @@ pub enum Direction {
 
 /// A rule one plan has and the other lacks.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct DiffEntry {
     /// The target.
     pub target: Target,
@@ -124,6 +125,7 @@ impl DiffEntry {
 
 /// The difference between two policies' plans.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Diff {
     /// Rules one plan has and the other lacks.
     pub entries: Vec<DiffEntry>,

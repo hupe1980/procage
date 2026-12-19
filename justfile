@@ -4,14 +4,19 @@
 # skip) when run inside another Seatbelt sandbox, such as an agent harness:
 # run them from a plain terminal (`just test-outside`).
 
-msrv := "1.99.0"
+msrv := "1.98.0"
 rust_image := "rust:1.99"
+# The public API snapshots: rustdoc's JSON (nightly only) through
+# cargo-public-api; both are pinned, since their output changes between
+# nightlies. Moving either rewrites the snapshots (`just api-update`).
+api_nightly := "nightly-2026-11-14"
+api_tool := "0.52.0"
 
 default:
     @just --list --unsorted
 
 # Every local quality gate, in order; stops at the first failure.
-ci: fmt-check lint test doc package-docs deny msrv no-std features semver planning-paths workflows formula versions readme examples
+ci: fmt-check lint test doc package-docs deny msrv no-std features semver api planning-paths workflows formula versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
 ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-t1 linux-no-pidfd
@@ -116,9 +121,18 @@ deny:
     @echo "==> gate: deny"
     cargo deny --workspace check
 
+# The MSRV is at most the stable release two before the newest (N-2): the
+# workspace builds with it on both systems.
 msrv:
-    @echo "==> gate: msrv"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> gate: msrv"
+    other=aarch64-unknown-linux-gnu
+    [[ "$(uname -s)" == Darwin ]] || other=aarch64-apple-darwin
+    declared=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+    [[ "{{msrv}}" == "$declared".* ]] || { echo "Cargo.toml says rust-version $declared, the justfile {{msrv}}" >&2; exit 1; }
     cargo +{{msrv}} check --workspace --all-targets --all-features
+    cargo +{{msrv}} check --workspace --all-targets --all-features --target "$other"
 
 # The policy crate must build without std (bare-metal target), with and
 # without its data format.
@@ -165,6 +179,71 @@ features:
 semver:
     @echo "==> gate: semver"
     cargo semver-checks -p procage --release-type major
+
+# The public API of the published crates, per docs.rs target, equals the
+# committed snapshots: every API change is a reviewed diff.
+api:
+    @just _api check
+
+# Rewrites the public API snapshots.
+api-update:
+    @just _api update
+
+# Rewrites every golden file: the API snapshots, the error messages and the
+# command's help texts.
+bless: api-update
+    PROCAGE_BLESS=1 cargo test -q -p procage-policy --features serde --lib golden
+    PROCAGE_BLESS=1 cargo test -q -p procage-proxy --lib golden
+    PROCAGE_BLESS=1 cargo test -q -p procage --lib golden
+    PROCAGE_BLESS=1 cargo test -q -p procage --features cli --test cli help_texts
+
+_api mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> gate: api"
+    nightly={{api_nightly}}
+    targets=(aarch64-apple-darwin x86_64-unknown-linux-gnu)
+    installed=$(rustup +"$nightly" target list --installed 2>/dev/null || true)
+    tool=$(cargo public-api --version 2>/dev/null || true)
+    for t in "${targets[@]}"; do
+        if ! grep -qx "$t" <<< "$installed" || [[ "$tool" != "cargo-public-api {{api_tool}}" ]]; then
+            echo "the API gate needs $nightly with both targets and cargo-public-api {{api_tool}}:" >&2
+            echo "  rustup toolchain install $nightly --profile minimal --target ${targets[0]},${targets[1]}" >&2
+            echo "  cargo install --locked cargo-public-api@{{api_tool}}" >&2
+            exit 1
+        fi
+    done
+    # crate, features, snapshot per target (one file: the API must not differ).
+    jobs=(
+        "procage-policy serde,std crates/procage-policy/public-api.txt crates/procage-policy/public-api.txt"
+        "procage-proxy - crates/procage-proxy/public-api.txt crates/procage-proxy/public-api.txt"
+        "procage tokio,proxy crates/procage/public-api-macos.txt crates/procage/public-api-linux.txt"
+    )
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    status=0
+    written=()
+    for job in "${jobs[@]}"; do
+        read -r crate features macos linux <<< "$job"
+        args=(-p "$crate" -s --color never)
+        [[ "$features" == - ]] || args+=(--features "$features")
+        for t in "${targets[@]}"; do
+            snapshot=$macos
+            [[ "$t" == *linux* ]] && snapshot=$linux
+            out="$dir/$crate-$t.txt"
+            cargo +"$nightly" public-api "${args[@]}" --target "$t" > "$out" 2> "$dir/err"                 || { cat "$dir/err" >&2; exit 1; }
+            if [[ "{{mode}}" == update && " ${written[*]-} " != *" $snapshot "* ]]; then
+                cmp -s "$out" "$snapshot" || { cp "$out" "$snapshot"; echo "rewrote $snapshot ($t)"; }
+                written+=("$snapshot")
+            elif ! diff -u "$snapshot" "$out" > "$dir/diff"; then
+                echo "the public API of $crate on $t differs from $snapshot:" >&2
+                cat "$dir/diff" >&2
+                status=1
+            fi
+        done
+    done
+    if [[ $status -ne 0 ]]; then echo "review the change; just api-update rewrites the snapshots" >&2; fi
+    exit $status
 
 # The README's quick start is the `quickstart` example's, verbatim.
 readme:
@@ -241,6 +320,10 @@ workflows:
     if grep -nE 'actions/cache|cache:|continue-on-error' "${wf[@]}"; then fail "a cache or a lane allowed to fail"; fi
     # The test lanes: no widened token, no secrets.
     if grep -nE '^ +permissions:|secrets\.' .github/workflows/ci.yml | grep -vE '^[0-9]+: *#'; then fail "ci.yml widens the token or uses secrets"; fi
+    # Goldens and snapshots are rewritten by hand, never by a workflow.
+    if grep -n 'PROCAGE_BLESS' "${wf[@]}"; then fail "a workflow rewrites the error goldens"; fi
+    grep -q 'cargo-public-api@{{api_tool}}' .github/workflows/ci.yml \
+        || fail "ci.yml installs another cargo-public-api than the justfile's {{api_tool}}"
     ci=$(grep -oE '(runs-on|os): *[a-z][a-z0-9.-]+' .github/workflows/ci.yml | sed 's/.*: *//' | sort -u || true)
     readme=$(grep -oE '^\| `[a-z][a-z0-9.-]+` \|' README.md | tr -d '|` ' | sort -u || true)
     if [[ "$ci" != "$readme" ]]; then

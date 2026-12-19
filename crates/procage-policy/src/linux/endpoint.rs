@@ -127,6 +127,7 @@ pub enum Call {
 
 /// What a run's supervised network allows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Rule {
     /// The plan's setting.
     pub net: SupervisedNet,
@@ -136,6 +137,18 @@ pub struct Rule {
     /// (`net.ipv4.ip_unprivileged_port_start`): the supervisor binds with
     /// the parent's privileges, so lower ports are refused.
     pub unprivileged_from: u16,
+}
+
+impl Rule {
+    /// The rule of a run's supervised network `net`, its proxy
+    /// `listeners`, and the host's first unprivileged port.
+    pub fn new(net: SupervisedNet, listeners: Vec<SocketAddr>, unprivileged_from: u16) -> Rule {
+        Rule {
+            net,
+            listeners,
+            unprivileged_from,
+        }
+    }
 }
 
 impl Rule {

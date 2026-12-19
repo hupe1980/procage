@@ -41,9 +41,9 @@ It does **not**:
   Python package ends runs when their objects are collected and at
   interpreter exit, which `SIGKILL` skips (Linux children die with their
   parent);
-- protect a helper program from replacement (R-26): procage installs none,
-  and a `Cage::exec` helper is the caller's own binary, to be kept outside
-  every writable path;
+- protect a helper program from replacement (R-26, won't fix): procage
+  installs none, and a `Cage::exec` helper is the caller's own binary, to
+  be kept outside every writable path;
 - filter what a child writes to its new terminal (`Tty::NewPty`): the
   controller side carries the cage's untrusted bytes, escape sequences
   included;
@@ -194,6 +194,8 @@ Each row is one way a caged process could escape or leak. The fields are:
 - **Disposition**: how procage intends to handle the class. `mitigate`:
   procage is designed to prevent it. `detect`: procage is designed to report
   it. `harness`: the calling program must handle it, with help from procage.
+  `won't fix`: procage will not close it, for the reason under
+  [Won't fix](#wont-fix).
 - **Status**: what the current release does. `planned` and `documented` make
   no enforcement claim. `mitigated` or `detected` is only used together with
   evidence on every platform the class applies to, and only when no variant
@@ -225,7 +227,7 @@ why the numbering has gaps.
 | R-04 | Ancestor rename | Renaming a parent directory moves protected files out from under path-based rules. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r04_a_protected_ancestor_cannot_be_renamed, tests/escape_linux.rs::r04_a_protected_file_stays_protected_when_an_ancestor_is_renamed, tests/escape_linux.rs::r04_files_move_between_writable_directories_and_gain_no_right | — |
 | R-05 | Writes through read-only descriptors | Some file-control operations modify a file through a descriptor that was opened read-only. | macOS | mitigate | mitigated | tests/escape_macos.rs::r05_modifying_fcntl_commands_are_refused | — |
 | R-06 | Work handed to unsandboxed services | Launch Services, Apple events, the pasteboard or XPC services act on the child's behalf outside the sandbox. | macOS | mitigate | mitigated | tests/escape_macos.rs::r06_service_handoff_lookups_are_refused | — |
-| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, hook managers' scripts, shell startup files, agent, editor and dev-container configuration that starts programs, programs on the search path. procage denies writes to the known locations (the `trust-handoff` class); with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and git directories the run created or changed, for the harness to review. | macOS, Linux | harness | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_every_handoff_name_is_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_handoff_home_entries_are_refused, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace, tests/escape_linux.rs::r07_handoff_tool_entries_are_protected | — |
+| R-07 | Trust handoff | The child writes files that an unsandboxed program later runs or trusts: version-control config and hooks, hook managers' scripts, shell startup files, agent, editor and dev-container configuration that starts programs, programs on the search path. procage denies writes to the known locations (the `trust-handoff` class); with the handoff audit it also lists, after the run, the trust-handoff files, symbolic links and git directories the run created or changed, for the harness to review. | macOS, Linux | won't fix | documented | tests/escape_macos.rs::r07_trust_handoff_files_are_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_every_handoff_name_is_refused_in_a_writable_workspace, tests/escape_macos.rs::r07_handoff_home_entries_are_refused, tests/escape_linux.rs::r07_trust_handoff_files_are_protected_in_a_writable_workspace, tests/escape_linux.rs::r07_handoff_tool_entries_are_protected | — |
 | R-08 | Pre-existing hard links | A hard link created before the run gives a protected file a second name that a literal-path deny does not cover. Before every spawn procage examines the protected and hidden targets and the credential files of the classes, and refuses the spawn (by default) when one has a name outside them or a literal target has become a symbolic link; report mode lists them instead. A subtree the caller exempts by name (a store never rewritten in place, such as `.git/objects`) is not examined for protected files; hidden files are examined everywhere. No second name for a protected or hidden file can be made during the run. Large application data and privacy-guarded folders in the homes (browser profiles, Mail, Messages, Safari, Cookies) are not examined. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_macos.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_macos.rs::r08_no_hard_link_can_be_made_during_the_run, tests/escape_linux.rs::r08_a_hard_link_to_a_hidden_file_is_refused, tests/escape_linux.rs::r08_a_hard_link_to_a_protected_file_is_refused, tests/escape_linux.rs::r08_no_hard_link_can_be_made_during_the_run | — |
 | R-09 | Local daemons | Loopback ports or Unix-domain sockets reach privileged local daemons, such as a container engine's socket. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r09_other_ports_and_daemon_sockets_are_unreachable, tests/escape_macos.rs::r09_unix_sockets_reach_only_their_paths, tests/escape_linux.rs::r09_daemons_are_unreachable_without_network_access, tests/escape_linux.rs::r09_unix_sockets_reach_only_their_paths, tests/escape_linux.rs::r09_loopback_reaches_only_its_ports, tests/escape_linux.rs::r09_loopback_any_port, tests/escape_linux.rs::r09_the_build_preset_serves_on_loopback | — |
 | R-10 | Shared temporary directory | Runs that share the per-user temporary directory can read or change each other's files. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r10_runs_do_not_share_temporary_files, tests/escape_linux.rs::r10_runs_do_not_share_temporary_files | — |
@@ -236,7 +238,7 @@ why the numbering has gaps.
 | R-23 | Outliving the run | Descendants keep running after the run ends, or register launch agents, cron jobs or login items that later run unsandboxed. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r23_descendants_die_with_the_run, tests/escape_macos.rs::r23_a_double_forked_descendant_dies_with_the_run, tests/escape_macos.rs::r23_descendants_of_an_exited_child_die_with_the_run, tests/escape_macos.rs::r23_descendants_die_when_the_child_was_reaped_elsewhere, tests/escape_macos.rs::r23_concurrent_runs_are_separate, tests/escape_macos.rs::r23_a_launch_agent_cannot_be_planted, tests/escape_linux.rs::r23_descendants_die_with_the_run, tests/escape_linux.rs::r23_a_double_forked_descendant_dies_with_the_run, tests/escape_linux.rs::r23_descendants_of_an_exited_child_die_with_the_run, tests/escape_linux.rs::r23_descendants_die_when_the_child_was_reaped_elsewhere, tests/escape_linux.rs::r23_sessions_are_locked, tests/escape_linux.rs::r23_a_descendant_in_a_group_of_its_own_dies_with_the_run, tests/escape_linux.rs::r23_a_user_unit_cannot_be_planted | — |
 | R-24 | Secrets in the environment | Inherited environment variables carry tokens, keys or agent sockets into the child. | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r24_secret_variables_do_not_reach_the_child, tests/escape_linux.rs::r24_secret_variables_do_not_reach_the_child | — |
 | R-25 | Process introspection | The child reads other processes' arguments and environment through same-user process information. The process-access class of the hard-deny tier refuses it on macOS on every base (the argument sysctls and other processes' information are denied; the run's own processes stay readable); on Linux the base grants no `/proc`, and a rule that reaches other processes there is an approximation the caller accepts by name (`proc-other-processes`), which exposes their arguments but not their environment. Under `Signals::SelfAndChildren` other processes cannot be signalled: on Linux by Landlock's signal scope from ABI 6, below it on T1 by the run's PID namespace and on T2 by the run's seccomp supervisor, which sends the run's own signals itself through checked process file descriptors (a typed gap where it cannot take the child's descriptors). | macOS, Linux | mitigate | mitigated | tests/escape_macos.rs::r25_other_processes_cannot_be_signalled, tests/escape_macos.rs::r25_other_processes_arguments_are_unreadable, tests/escape_linux.rs::r25_other_processes_are_opaque, tests/escape_linux.rs::r25_other_processes_cannot_be_signalled, tests/escape_linux.rs::r25_proc_through_a_link_or_a_grant_is_an_approximation | — |
-| R-26 | Helper replacement | A helper program that procage runs is overwritten from inside the sandbox and runs uncaged at the next start. | macOS, Linux | mitigate | planned | — | — |
+| R-26 | Helper replacement | A helper program that procage runs is overwritten from inside the sandbox and runs uncaged at the next start. | macOS, Linux | won't fix | documented | — | — |
 | R-28 | Filter-bypassing kernel interfaces | io_uring, VM sockets or netlink perform I/O that socket and file filters do not see. | Linux | mitigate | mitigated | tests/escape_linux.rs::r28_filter_bypassing_interfaces_are_refused | — |
 | R-29 | Nested user namespaces | A user namespace created inside the sandbox is used to remount, unmount or remap and so undo the sandbox's mounts. | Linux | mitigate | mitigated | tests/escape_linux.rs::r29_nested_user_namespaces_and_mount_changes_are_refused | KF-L09, KF-L10 |
 | R-30 | Landlock rule loss | Landlock rules attach to existing files: replacing a file by rename drops its rule, and paths that do not exist yet cannot be ruled. On a tier without mount isolation this is reported as a capability gap. | Linux | mitigate | mitigated | tests/escape_linux.rs::r30_a_protected_file_cannot_be_replaced | — |
@@ -281,6 +283,18 @@ why the numbering has gaps.
   as a bare repository unless told) and `core.fsmonitor` off, and do not
   run git inside a directory the audit listed.
 
+### Won't fix
+
+- **R-07** No file rule can tell a handoff from ordinary work: the files an
+  unsandboxed program later trusts are, outside the shipped lists, the
+  files the run exists to write (instruction files, build scripts,
+  workspace packages). procage denies the known locations and its handoff
+  audit lists what a run changed; what the harness then trusts stays its
+  decision (see Harness responsibilities).
+- **R-26** procage installs no helper program, and a `Cage::exec` helper is
+  the caller's own binary, to be kept outside every writable path. The
+  class would apply only to a helper procage installed.
+
 ### Open variants
 
 - **R-39** On Linux tier T1 only what exists at spawn is covered (the
@@ -291,9 +305,6 @@ why the numbering has gaps.
   directory whose name holds a slash (`.git/modules/a/b`) can be swapped
   below `a` on macOS; the audit lists its changed `config`. On tier T2 a
   write rule that reaches the class is refused.
-
-- **R-26** procage installs no helper program of its own; the class applies
-  only to one it would install.
 
 Report a suspected escape privately as described in the security policy:
 <https://github.com/hupe1980/procage/blob/main/SECURITY.md>.

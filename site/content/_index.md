@@ -23,7 +23,7 @@ The child reads the workspace, writes nowhere, has no network, and is killed wit
 ### Rust
 
 ```sh
-cargo add procage   # Rust 1.99+, macOS and Linux
+cargo add procage   # Rust 1.98+, macOS and Linux
 ```
 
 ```rust

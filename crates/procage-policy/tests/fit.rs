@@ -47,12 +47,12 @@ fn gaps(p: &Policy, target: Target) -> Vec<CapabilityGap> {
 /// Landlock ABI 6 where the run's supervisor cannot run (lowering keeps
 /// signals within the run with the supervisor).
 fn signals_gap() -> CapabilityGap {
-    CapabilityGap {
-        construct: Construct::SignalsSelfAndChildren,
-        target: t2(5),
-        kind: GapKind::Unsupported,
-        subject: Some("pidfd_getfd: Operation not permitted".into()),
-    }
+    CapabilityGap::new(
+        Construct::SignalsSelfAndChildren,
+        t2(5),
+        GapKind::Unsupported,
+        Some("pidfd_getfd: Operation not permitted".into()),
+    )
 }
 
 /// The harness's gaps on T2 at ABI 5 on a host without the supervisor.
@@ -127,12 +127,12 @@ fn a_gap_without_a_named_relaxation_changes_nothing() {
 #[test]
 fn approximations_are_never_relaxed() {
     let mut p = harness();
-    let gap = CapabilityGap {
-        construct: Construct::FsHide,
-        target: t2(8),
-        kind: GapKind::Approximation,
-        subject: Some("/w/.env".into()),
-    };
+    let gap = CapabilityGap::new(
+        Construct::FsHide,
+        t2(8),
+        GapKind::Approximation,
+        Some("/w/.env".into()),
+    );
     assert_eq!(
         all().apply(&mut p, std::slice::from_ref(&gap)),
         Err(vec![gap])
@@ -144,22 +144,22 @@ fn approximations_are_never_relaxed() {
 fn only_the_rule_the_gap_names_is_left_out() {
     let mut p = harness();
     p.fs.push(subpath(Access::Protect, "/other"));
-    let gap = CapabilityGap {
-        construct: Construct::FsProtect,
-        target: t2(8),
-        kind: GapKind::Unsupported,
-        subject: Some("/w/.git".into()),
-    };
+    let gap = CapabilityGap::new(
+        Construct::FsProtect,
+        t2(8),
+        GapKind::Unsupported,
+        Some("/w/.git".into()),
+    );
     all().apply(&mut p, &[gap]).unwrap();
     assert!(p.fs.contains(&subpath(Access::Protect, "/other")));
     assert!(!p.fs.contains(&subpath(Access::Protect, "/w/.git")));
     // A gap that names no rule of the policy relaxes nothing.
-    let stray = CapabilityGap {
-        construct: Construct::FsProtect,
-        target: t2(8),
-        kind: GapKind::Unsupported,
-        subject: Some("/nowhere".into()),
-    };
+    let stray = CapabilityGap::new(
+        Construct::FsProtect,
+        t2(8),
+        GapKind::Unsupported,
+        Some("/nowhere".into()),
+    );
     let before = p.clone();
     assert_eq!(
         all().apply(&mut p, std::slice::from_ref(&stray)),
@@ -175,12 +175,12 @@ fn loopback_becomes_no_network_when_named() {
     // Linux lowers loopback exactly; the backend reports this gap where no
     // supervisor can run (an enclosing seccomp listener).
     assert!(lower(&p, t2(8), &options()).is_ok());
-    let g = vec![CapabilityGap {
-        construct: Construct::NetLoopback,
-        target: t2(8),
-        kind: GapKind::Unsupported,
-        subject: Some("no seccomp listener".into()),
-    }];
+    let g = vec![CapabilityGap::new(
+        Construct::NetLoopback,
+        t2(8),
+        GapKind::Unsupported,
+        Some("no seccomp listener".into()),
+    )];
     assert!(Relax::new().apply(&mut p.clone(), &g).is_err());
     let relaxed = Relax::new().no_loopback().apply(&mut p, &g).unwrap();
     assert_eq!(relaxed[0].1, Relaxation::NoLoopback);
@@ -195,22 +195,11 @@ fn lifts_come_from_lowering() {
         let g = at5.iter().find(|g| g.construct == c).unwrap();
         lift(&p, g, &options(), 8)
     };
-    assert_eq!(
-        lift_of(Construct::FsProtect),
-        Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: None
-        }
-    );
+    assert_eq!(lift_of(Construct::FsProtect), Lift::new(true, false, None,));
     // ABI 9 would do on T2, but procage's backend stops at 8 here.
     assert_eq!(
         lift_of(Construct::IpcUnixSockets),
-        Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: None
-        }
+        Lift::new(true, false, None,)
     );
     let g = at5
         .iter()
@@ -218,19 +207,15 @@ fn lifts_come_from_lowering() {
         .unwrap();
     assert_eq!(lift(&p, g, &options(), 12).landlock_abi, Some(9));
     // On macOS, or for a gap lowering does not report, nothing is known.
-    let mac = CapabilityGap {
-        construct: Construct::FsProtect,
-        target: Target::MacOs,
-        kind: GapKind::Unsupported,
-        subject: None,
-    };
+    let mac = CapabilityGap::new(
+        Construct::FsProtect,
+        Target::MacOs,
+        GapKind::Unsupported,
+        None,
+    );
     assert!(!lift(&p, &mac, &options(), 8).is_known());
-    let unreported = CapabilityGap {
-        construct: Construct::HdPersistence,
-        target: t2(8),
-        kind: GapKind::Unsupported,
-        subject: None,
-    };
+    let unreported =
+        CapabilityGap::new(Construct::HdPersistence, t2(8), GapKind::Unsupported, None);
     assert!(!lift(&p, &unreported, &options(), 8).is_known());
     // The signal gap comes from the backend (no supervisor), not lowering:
     // the backend names its lift.
@@ -242,15 +227,11 @@ fn a_relaxed_gap_reads_as_one_sentence() {
     // As the Linux backend gives it where the run's supervisor cannot run.
     let mut g = signals_gap();
     g.subject = None;
-    let r = Relaxed {
-        lift: Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: Some(6),
-        },
-        gap: g,
-        relaxation: Relaxation::SignalsSameUser,
-    };
+    let r = Relaxed::new(
+        g,
+        Relaxation::SignalsSameUser,
+        Lift::new(true, false, Some(6)),
+    );
     assert_eq!(
         r.to_string(),
         "signals-self-and-children on Linux T2 (Landlock ABI 5): signals reach every process of \
@@ -260,12 +241,7 @@ fn a_relaxed_gap_reads_as_one_sentence() {
 
 /// A socket class's gap as the Linux backend reports it at cage creation.
 fn socket_gap(construct: Construct, subject: &str) -> CapabilityGap {
-    CapabilityGap {
-        construct,
-        target: t2(8),
-        kind: GapKind::Unsupported,
-        subject: Some(subject.into()),
-    }
+    CapabilityGap::new(construct, t2(8), GapKind::Unsupported, Some(subject.into()))
 }
 
 #[test]
@@ -316,25 +292,11 @@ fn a_class_under_a_writable_tree_is_lifted_by_t1_with_the_snapshot() {
         other => panic!("expected gaps, got {other:?}"),
     };
     let found = lift(&p, &g, &strict, 8);
-    assert_eq!(
-        found,
-        Lift {
-            tier1: true,
-            tier1_with_snapshot: true,
-            landlock_abi: None
-        }
-    );
+    assert_eq!(found, Lift::new(true, true, None,));
     assert_eq!(
         found.to_string(),
         "tier T1 (user namespaces) with the spawn snapshot accepted would enforce it"
     );
     let accepted = LowerOptions::default().accept_spawn_snapshot();
-    assert_eq!(
-        lift(&p, &g, &accepted, 8),
-        Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: None
-        }
-    );
+    assert_eq!(lift(&p, &g, &accepted, 8), Lift::new(true, false, None,));
 }

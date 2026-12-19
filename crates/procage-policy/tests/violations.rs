@@ -113,13 +113,11 @@ fn each_deny_names_its_kind() {
 fn a_raw_layer_deny_is_a_layer_denial() {
     use procage_policy::seatbelt::{Effect, Layer, Operation, Rule};
     let mut policy = Policy::default();
-    policy.seatbelt = Some(Layer {
-        rules: vec![Rule {
-            effect: Effect::Deny,
-            ops: vec![Operation::SysctlRead],
-            filters: vec![],
-        }],
-    });
+    policy.seatbelt = Some(Layer::new(vec![Rule::new(
+        Effect::Deny,
+        vec![Operation::SysctlRead],
+        vec![],
+    )]));
     let text = profile(&policy, &common::allow_all().with_violations());
     let layer = format!(
         "(deny sysctl-read (with message (string-append (param \"{RUN_MARKER_PARAM}\") \" layer\")))"

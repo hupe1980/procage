@@ -40,11 +40,11 @@ fn policy() -> Policy {
     p.seatbelt
         .get_or_insert_with(Default::default)
         .rules
-        .push(seatbelt::Rule {
-            effect: seatbelt::Effect::Allow,
-            ops: vec![seatbelt::Operation::SysctlRead],
-            filters: vec![],
-        });
+        .push(seatbelt::Rule::new(
+            seatbelt::Effect::Allow,
+            vec![seatbelt::Operation::SysctlRead],
+            vec![],
+        ));
     p.process.fork = true;
     with_tmpdir(p)
 }

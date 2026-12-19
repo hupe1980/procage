@@ -77,7 +77,7 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
-struct UnsupportedVersion(u32);
+pub(crate) struct UnsupportedVersion(pub(crate) u32);
 
 impl fmt::Display for UnsupportedVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

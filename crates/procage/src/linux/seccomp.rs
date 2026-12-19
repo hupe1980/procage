@@ -340,12 +340,7 @@ mod tests {
     }
 
     fn rule(syscall: Syscall, condition: Condition) -> SeccompRule {
-        SeccompRule {
-            syscall,
-            condition,
-            action: Action::Eperm,
-            reason: None,
-        }
+        SeccompRule::new(syscall, condition, Action::Eperm, None)
     }
 
     const EPERM: u32 = RET_ERRNO | libc::EPERM as u32;
@@ -363,12 +358,7 @@ mod tests {
                 Condition::IoctlCommand(vec![TIOCSTI, 0x541c]),
             ),
             rule(Syscall::Clone, Condition::CloneNewNamespace),
-            SeccompRule {
-                syscall: Syscall::Clone3,
-                condition: Condition::Always,
-                action: Action::Enosys,
-                reason: None,
-            },
+            SeccompRule::new(Syscall::Clone3, Condition::Always, Action::Enosys, None),
         ];
         let prog = build(&rules, &NATIVE, false).unwrap();
         let v = |s: Syscall, args: [u64; 6]| run(&prog, &call(s, args));

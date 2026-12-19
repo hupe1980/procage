@@ -641,16 +641,17 @@ fn explain_agrees_with_the_kernel() {
             let flipped: Vec<Asked> = all
                 .iter()
                 .filter(|a| kinds_of(&a.answer).contains(k))
-                .map(|a| Asked {
-                    question: a.question.clone(),
-                    answer: Answer {
-                        decision: match a.answer.decision {
-                            Decision::Allowed => Decision::Denied,
-                            _ => Decision::Allowed,
-                        },
-                        ..a.answer.clone()
-                    },
-                    kernel: a.kernel,
+                .map(|a| {
+                    let mut answer = a.answer.clone();
+                    answer.decision = match a.answer.decision {
+                        Decision::Allowed => Decision::Denied,
+                        _ => Decision::Allowed,
+                    };
+                    Asked {
+                        question: a.question.clone(),
+                        answer,
+                        kernel: a.kernel,
+                    }
                 })
                 .collect();
             let found = disagreements(&flipped);

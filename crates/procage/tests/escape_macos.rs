@@ -97,11 +97,7 @@ fn raw_allow(p: &mut Policy, op: Operation, filters: Vec<Filter>) {
     p.seatbelt
         .get_or_insert_with(Default::default)
         .rules
-        .push(seatbelt::Rule {
-            effect: Effect::Allow,
-            ops: vec![op],
-            filters,
-        });
+        .push(seatbelt::Rule::new(Effect::Allow, vec![op], filters));
 }
 
 /// This test binary as a caged child performing `action`.
@@ -1524,12 +1520,12 @@ fn r25_other_processes_arguments_are_unreadable() {
 
 // ---- R-26 Helper replacement ----
 
-/// procage installs no helper program; this canary attacks one once it
-/// does.
+/// Won't fix: procage installs no helper program; this canary would
+/// attack one it installed.
 #[test]
-#[ignore = "open: R-26 procage installs no helper"]
+#[ignore = "won't fix: R-26 procage installs no helper"]
 fn r26_the_helper_cannot_be_replaced() {
-    panic!("open: R-26: procage installs no helper");
+    panic!("won't fix: R-26: procage installs no helper");
 }
 
 // ---- R-34 Service handoff over Unix sockets ----

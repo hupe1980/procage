@@ -11,7 +11,7 @@ group = "Start"
 ## Before you start
 
 - **macOS** (tested on 26 and 27, Apple silicon) or **Linux** 5.13 or later (Landlock ABI 1). On other targets only the policy types and the hygiene helpers build.
-- **Rust 1.99** or newer.
+- **Rust 1.98** or newer ([MSRV policy](@/docs/stability.md#msrv): N-2).
 - The caller must **not already be sandboxed** (macOS: `CageError::AlreadySandboxed`). Inside an AI agent's sandbox, run from a plain terminal.
 - procage is **pre-1.0**: the API may change between minor versions.
 

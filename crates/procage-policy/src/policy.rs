@@ -264,6 +264,7 @@ pub enum Lifetime {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields, default)
 )]
+#[non_exhaustive]
 pub struct Process {
     /// Where programs may be executed.
     pub exec: Exec,
@@ -282,6 +283,7 @@ pub struct Process {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields, default)
 )]
+#[non_exhaustive]
 pub struct Ipc {
     /// POSIX shared memory.
     pub posix_shm: bool,
@@ -329,6 +331,7 @@ impl Default for EnvPolicy {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields, default)
 )]
+#[non_exhaustive]
 pub struct Rlimits {
     /// Maximum number of processes.
     pub nproc: Option<u64>,
@@ -522,9 +525,17 @@ impl fmt::Display for HardDenyClass {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+#[non_exhaustive]
 pub struct PresetTag {
     /// The preset's name, e.g. `agent_workspace`.
     pub name: String,
+}
+
+impl PresetTag {
+    /// The tag of the preset `name`.
+    pub fn new(name: impl Into<String>) -> PresetTag {
+        PresetTag { name: name.into() }
+    }
 }
 
 /// A named slot for a path that is bound per spawn.

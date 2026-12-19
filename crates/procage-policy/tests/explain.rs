@@ -106,10 +106,10 @@ fn kinds(target: Target) -> Policy {
 }
 
 fn context(target: Target) -> Context {
-    Context {
-        grants: vec![(GrantName::new("out").unwrap(), abs("/out"))],
-        homes: vec![abs(home(target))],
-    }
+    Context::new(
+        vec![(GrantName::new("out").unwrap(), abs("/out"))],
+        vec![abs(home(target))],
+    )
 }
 
 #[test]
@@ -558,10 +558,10 @@ fn one_more_writable_path_or_waiver() {
 fn entries_are_tagged_with_their_target() {
     let a = kinds(T1);
     let mut b = a.clone();
-    b.linux = Some(procage_policy::linux::Layer {
-        landlock_extra: vec![(abs("/srv"), Access::Read)],
-        ..Default::default()
-    });
+    b.linux = Some(procage_policy::linux::Layer::new(
+        vec![],
+        vec![(abs("/srv"), Access::Read)],
+    ));
     let opts = options(&b, T2).allow(procage_policy::Construct::LinuxLayer);
     let mut opts = opts;
     opts.allow_degrade.extend(options(&b, T1).allow_degrade);

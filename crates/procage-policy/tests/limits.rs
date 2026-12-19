@@ -120,14 +120,10 @@ fn over_the_limit_fails_closed() {
     let rules: Vec<RawRule> = (0..all.len())
         .flat_map(|i| (i + 1..all.len()).map(move |j| (i, j)))
         .take(2001)
-        .map(|(i, j)| RawRule {
-            effect: Effect::Allow,
-            ops: vec![all[i].clone(), all[j].clone()],
-            filters: vec![],
-        })
+        .map(|(i, j)| RawRule::new(Effect::Allow, vec![all[i].clone(), all[j].clone()], vec![]))
         .collect();
     let mut p = Policy::default();
-    p.seatbelt = Some(Layer { rules });
+    p.seatbelt = Some(Layer::new(rules));
     match lower(&p, Target::MacOs, &LowerOptions::default()) {
         Err(LowerError::LimitExceeded { limit, rules }) => {
             assert_eq!(limit, 2000);

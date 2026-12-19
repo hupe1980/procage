@@ -190,16 +190,20 @@ a real kernel show the refusal.
 ## 🛠️ Development
 
 ```sh
-just ci            # every local gate: fmt, lints, tests, docs, deny, MSRV (1.99), no_std, semver
+just ci            # every local gate: fmt, lints, tests, docs, deny, MSRV (1.98, N-2), no_std, semver, public API
 just escape        # the macOS escape suite
 just linux-t1      # the Linux tests in Docker, tier T1 (`just linux` for T2)
 just kernel        # the Linux suites on mainline kernels, one per Landlock ABI step
 just test-outside  # the kernel facts, from a terminal outside any sandbox
+just bless         # rewrite the API snapshots and pinned error and help texts
 ```
 
 The kernel facts (`crates/procage-kernel-facts`) re-verify on the running
 kernel the OS behaviour procage relies on. Facts that apply a sandbox fail
 rather than skip inside another Seatbelt sandbox, such as an AI agent's.
+
+What stays stable (the policy, receipt and JSON formats, the API rules)
+and the MSRV policy (N-2, now Rust 1.98): [stability](https://hupe1980.github.io/procage/docs/stability/).
 
 ## 📄 License
 

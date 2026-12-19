@@ -2133,12 +2133,12 @@ fn r25_proc_through_a_link_or_a_grant_is_an_approximation() {
 
 // ---- R-26 Helper replacement ----
 
-/// procage installs no helper program; this canary attacks one once it
-/// does.
+/// Won't fix: procage installs no helper program; this canary would
+/// attack one it installed.
 #[test]
-#[ignore = "open: R-26 procage installs no helper"]
+#[ignore = "won't fix: R-26 procage installs no helper"]
 fn r26_the_helper_cannot_be_replaced() {
-    panic!("open: R-26: procage installs no helper");
+    panic!("won't fix: R-26: procage installs no helper");
 }
 
 // ---- R-28 Filter-bypassing kernel interfaces ----

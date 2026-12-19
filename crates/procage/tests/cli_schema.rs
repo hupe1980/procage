@@ -5,6 +5,8 @@
 #[path = "../../procage-policy/tests/common/mod.rs"]
 #[allow(unused_imports)]
 mod common;
+#[path = "support/stability.rs"]
+mod stability;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -262,6 +264,23 @@ fn the_names_are_the_librarys() {
         names(&defs["seatbelt_rule"]["properties"]["ops"]["items"]["enum"]),
         ops
     );
+}
+
+/// The reader accepts exactly the versions the stability page states.
+#[test]
+fn the_readers_accept_the_versions_the_stability_page_states() {
+    let policy = stability::version("Policy JSON");
+    let receipt = stability::version("Receipt JSON");
+    for version in 0..=9u64 {
+        let read = serde_json::from_value::<Policy>(json!({"version": version})).is_ok();
+        assert_eq!(read, version == policy, "policy version {version}");
+        let text = json!({"version": version}).to_string();
+        let newer = matches!(
+            procage::receipt::Receipt::from_json(&text),
+            Err(procage::receipt::ReceiptError::UnsupportedVersion(_))
+        );
+        assert_eq!(newer, version != receipt, "receipt version {version}");
+    }
 }
 
 /// Every version the reader accepts has a schema, and no other.

@@ -173,6 +173,7 @@ pub struct Receipt {
 /// policy included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptAudit {
     /// The link check's mode: `refuse`, `report` or `off`.
     pub links_mode: String,
@@ -194,6 +195,8 @@ pub struct ReceiptAudit {
 
 /// A path as the policy format writes it: a string when its bytes are valid
 /// UTF-8, otherwise the bytes.
+///
+/// Closed: a path is text or bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ReceiptPath {
@@ -252,6 +255,7 @@ pub enum ReceiptBackend {
 /// An approximation the caller accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptApproximation {
     /// The construct, as named in the lowering table.
     pub construct: Construct,
@@ -262,6 +266,7 @@ pub struct ReceiptApproximation {
 /// A construct `Cage::fit` relaxed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptRelaxation {
     /// The construct the host could not enforce.
     pub construct: Construct,
@@ -278,6 +283,7 @@ pub struct ReceiptRelaxation {
 /// What would make a relaxed construct enforceable; neither means unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptLift {
     /// Tier T1 (user namespaces) lifts it.
     pub tier1: bool,
@@ -309,6 +315,7 @@ pub enum ReceiptCoverage {
 /// What a run's violation record held when the receipt was made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptViolations {
     /// The record's coverage.
     pub coverage: ReceiptCoverage,
@@ -327,6 +334,7 @@ pub struct ReceiptViolations {
 /// How a run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ReceiptExit {
     /// The exit code, when the child exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]

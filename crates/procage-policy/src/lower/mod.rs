@@ -260,6 +260,7 @@ pub enum GapKind {
 
 /// A construct a target cannot express exactly.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct CapabilityGap {
     /// The construct.
     pub construct: Construct,
@@ -269,6 +270,24 @@ pub struct CapabilityGap {
     pub kind: GapKind,
     /// The path or name concerned, for messages.
     pub subject: Option<String>,
+}
+
+impl CapabilityGap {
+    /// A gap, for a backend that finds one lowering cannot (a host
+    /// refusal, a socket found at cage creation).
+    pub fn new(
+        construct: Construct,
+        target: Target,
+        kind: GapKind,
+        subject: Option<String>,
+    ) -> CapabilityGap {
+        CapabilityGap {
+            construct,
+            target,
+            kind,
+            subject,
+        }
+    }
 }
 
 impl fmt::Display for CapabilityGap {
@@ -354,6 +373,7 @@ impl fmt::Display for CapabilityGap {
 
 /// An approximation the caller allowed, recorded in the plan.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct Degradation {
     /// The construct.
     pub construct: Construct,
@@ -361,6 +381,18 @@ pub struct Degradation {
     pub target: Target,
     /// What the approximation does.
     pub note: &'static str,
+}
+
+impl Degradation {
+    /// An approximation of `construct` on `target`, for a backend that
+    /// applies one lowering does not.
+    pub fn new(construct: Construct, target: Target, note: &'static str) -> Degradation {
+        Degradation {
+            construct,
+            target,
+            note,
+        }
+    }
 }
 
 /// A target the lowering refuses.
@@ -527,6 +559,7 @@ impl LowerOptions {
 /// Environment, limits, terminal and exec setting, carried unchanged into a
 /// plan for the spawn backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Hygiene {
     /// The environment policy.
     pub env: EnvPolicy,
@@ -552,6 +585,7 @@ impl Hygiene {
 
 /// A grant slot in a Seatbelt plan.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct GrantSlot {
     /// The grant.
     pub name: GrantName,
@@ -563,6 +597,7 @@ pub struct GrantSlot {
 
 /// The plan for macOS.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SeatbeltPlan {
     /// The SBPL profile.
     pub profile: String,

@@ -53,7 +53,7 @@ fn every_preset_is_pinned() {
 #[test]
 fn presets_carry_their_tag_and_the_full_tier() {
     for (name, policy) in all() {
-        assert_eq!(policy.preset, Some(PresetTag { name: name.into() }));
+        assert_eq!(policy.preset, Some(PresetTag::new(name)));
         assert_eq!(policy.base, Base::System);
         assert!(policy.waive.is_empty(), "{name} waives a class");
         for class in [
@@ -270,9 +270,7 @@ fn presets_differ_only_by_their_additions() {
     assert_eq!(same.ipc.unix_sockets, std::slice::from_ref(&w));
     same.net = Network::None;
     same.ipc.unix_sockets.clear();
-    same.preset = Some(PresetTag {
-        name: "agent_workspace".into(),
-    });
+    same.preset = Some(PresetTag::new("agent_workspace"));
     assert_eq!(same, agent_workspace(&w));
     let readonly = agent_readonly(&w);
     assert_eq!(

@@ -231,10 +231,9 @@ pub fn fit(
             .relax
             .apply(&mut fitted, &gaps)
             .map_err(Unfit::Gaps)?;
-        relaxed.extend(done.into_iter().map(|(gap, relaxation)| Relaxed {
-            lift: lift_of(policy, &gap, &options).unwrap_or_default(),
-            gap,
-            relaxation,
+        relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
+            let lift = lift_of(policy, &gap, &options).unwrap_or_default();
+            Relaxed::new(gap, relaxation, lift)
         }));
     }
     match lower(&fitted, target, &options) {

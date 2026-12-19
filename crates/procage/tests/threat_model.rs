@@ -78,6 +78,7 @@ enum Rule {
     Heading,
     ReleaseStatus,
     HarnessNote,
+    WontFixNote,
     Link,
 }
 
@@ -102,6 +103,7 @@ impl Rule {
             Rule::Heading => "heading",
             Rule::ReleaseStatus => "release-status",
             Rule::HarnessNote => "harness-note",
+            Rule::WontFixNote => "wont-fix-note",
             Rule::Link => "link",
         }
     }
@@ -138,6 +140,7 @@ enum Disposition {
     Mitigate,
     Detect,
     Harness,
+    WontFix,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,7 +159,7 @@ impl Disposition {
         match self {
             Disposition::Mitigate => matches!(status, Planned | Partial | Mitigated | Retired),
             Disposition::Detect => matches!(status, Planned | Partial | Detected | Retired),
-            Disposition::Harness => matches!(status, Documented | Retired),
+            Disposition::Harness | Disposition::WontFix => matches!(status, Documented | Retired),
         }
     }
 }
@@ -359,8 +362,9 @@ fn parse_row(c: &[String], id: &str, out: &mut Vec<Violation>) -> Option<EscapeC
         "mitigate" => Some(Disposition::Mitigate),
         "detect" => Some(Disposition::Detect),
         "harness" => Some(Disposition::Harness),
+        "won't fix" => Some(Disposition::WontFix),
         v => {
-            bad("disposition", v, "mitigate | detect | harness");
+            bad("disposition", v, "mitigate | detect | harness | won't fix");
             None
         }
     };
@@ -644,7 +648,15 @@ fn notes(doc: &str, title: &str) -> BTreeSet<String> {
 fn check_notes(doc: &str, rows: &[EscapeClass], out: &mut Vec<Violation>) {
     let harness = notes(doc, "Harness responsibilities");
     let open = notes(doc, "Open variants");
+    let wont_fix = notes(doc, "Won't fix");
     for row in rows {
+        if row.disposition == Disposition::WontFix && !wont_fix.contains(&row.id) {
+            out.push(violation(
+                Rule::WontFixNote,
+                &row.id,
+                "a won't-fix class needs its reason under `### Won't fix`",
+            ));
+        }
         if row.disposition == Disposition::Harness && !harness.contains(&row.id) {
             out.push(violation(
                 Rule::HarnessNote,
@@ -879,9 +891,41 @@ fn unknown_status_is_caught() {
 #[test]
 fn harness_class_cannot_be_planned() {
     assert_caught(
-        |f| f.doc = edit_row(&f.doc, "R-07", set(5, "planned")),
+        |f| {
+            f.doc = edit_row(&f.doc, "R-07", |c| {
+                c[4] = "harness".into();
+                c[5] = "planned".into();
+            })
+        },
         Rule::DispositionStatus,
         "R-07",
+    );
+}
+
+#[test]
+fn wont_fix_class_cannot_be_planned() {
+    assert_caught(
+        |f| f.doc = edit_row(&f.doc, "R-26", set(5, "planned")),
+        Rule::DispositionStatus,
+        "R-26",
+    );
+}
+
+#[test]
+fn wont_fix_class_cannot_claim_mitigated() {
+    assert_caught(
+        |f| f.doc = edit_row(&f.doc, "R-07", set(5, "mitigated")),
+        Rule::DispositionStatus,
+        "R-07",
+    );
+}
+
+#[test]
+fn missing_wont_fix_reason_is_caught() {
+    assert_caught(
+        |f| f.doc = f.doc.replace("- **R-26**", "- R-26"),
+        Rule::WontFixNote,
+        "R-26",
     );
 }
 
@@ -1080,7 +1124,10 @@ fn wrong_release_is_caught() {
 #[test]
 fn missing_harness_note_is_caught() {
     assert_caught(
-        |f| f.doc = f.doc.replace("- **R-07**", "- R-07"),
+        |f| {
+            f.doc = edit_row(&f.doc, "R-07", set(4, "harness"));
+            f.doc = f.doc.replace("- **R-07** On macOS", "- R-07 On macOS");
+        },
         Rule::HarnessNote,
         "R-07",
     );
@@ -1117,5 +1164,5 @@ fn statuses_are_parsed() {
     assert_eq!(status("R-10"), Some(Status::Mitigated));
     assert_eq!(status("R-23"), Some(Status::Mitigated));
     assert_eq!(status("R-25"), Some(Status::Mitigated));
-    assert_eq!(status("R-26"), Some(Status::Planned));
+    assert_eq!(status("R-26"), Some(Status::Documented));
 }

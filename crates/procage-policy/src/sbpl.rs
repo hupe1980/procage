@@ -206,6 +206,7 @@ impl DenyReason {
 /// rendered as `(require-any …)`, so the filters are alternatives; no filter
 /// means the rule applies to every request of its operations.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct Rule {
     /// Allow or deny.
     pub effect: Effect,
@@ -463,6 +464,7 @@ pub fn merge_adjacent(rules: Vec<Rule>, max_filters: usize) -> Vec<Rule> {
 
 /// A rendered profile and its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rendered {
     /// The SBPL text.
     pub text: String,

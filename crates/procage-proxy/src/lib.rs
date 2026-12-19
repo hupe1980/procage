@@ -89,6 +89,7 @@ impl fmt::Display for Protocol {
 
 /// A request the proxy refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Refusal {
     /// The host as the request named it, escaped (no control bytes).
     pub host: String,
@@ -150,6 +151,7 @@ impl fmt::Display for Refusal {
 
 /// The bounds of a run.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Limits {
     /// Concurrent connections; more are closed at once.
     pub connections: usize,
@@ -719,3 +721,6 @@ mod tests {
         drop(keep);
     }
 }
+
+#[cfg(test)]
+mod golden;

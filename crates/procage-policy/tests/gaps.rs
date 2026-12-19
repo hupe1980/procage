@@ -223,17 +223,11 @@ fn protect_and_hide_by_glob_are_unsupported_on_linux() {
 fn malformed_backend_layers_are_invalid_on_every_target() {
     use procage_policy::seatbelt::{Effect, Layer, Rule};
     let mut p = Policy::default();
-    p.seatbelt = Some(Layer {
-        rules: vec![Rule {
-            effect: Effect::Allow,
-            ops: vec![],
-            filters: vec![],
-        }],
-    });
-    p.linux = Some(linux::Layer {
-        syscalls_deny: vec![],
-        landlock_extra: vec![(path("/work"), Access::Protect)],
-    });
+    p.seatbelt = Some(Layer::new(vec![Rule::new(Effect::Allow, vec![], vec![])]));
+    p.linux = Some(linux::Layer::new(
+        vec![],
+        vec![(path("/work"), Access::Protect)],
+    ));
     for target in targets() {
         assert_eq!(
             lower(&p, target, &allow_all()),

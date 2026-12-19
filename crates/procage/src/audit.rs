@@ -67,6 +67,7 @@ pub enum LinkAudit {
 
 /// A protected, hidden or class file with another name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct LinkFinding {
     /// The file, as the policy or the class names it.
     pub path: PathBuf,
@@ -110,6 +111,7 @@ pub enum HandoffKind {
 
 /// One thing the run left behind.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct HandoffFinding {
     /// Where.
     pub path: PathBuf,

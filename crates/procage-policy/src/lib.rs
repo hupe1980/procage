@@ -83,3 +83,6 @@ pub use policy::{
 };
 pub use sbpl::{DenyReason, EscapeError};
 pub use suggest::Suggestion;
+
+#[cfg(all(test, feature = "serde"))]
+mod golden;

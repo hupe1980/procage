@@ -37,7 +37,7 @@ Facts that apply a sandbox **fail rather than skip** inside a Seatbelt sandbox, 
 The repository uses [just](https://just.systems) as its task runner:
 
 ```sh
-just ci            # the local gates: fmt, clippy, tests, docs, cargo-deny, MSRV, no_std, semver
+just ci            # the local gates: fmt, clippy, tests, docs, cargo-deny, MSRV, no_std, semver, public API
 just test-outside  # the kernel facts, from a terminal outside any sandbox
 just escape        # the macOS escape suite
 just linux         # the Linux backend's tests in Docker, tier T2 (Docker's defaults)
@@ -49,6 +49,8 @@ just kernel        # the Linux facts and suites on mainline kernels, one per Lan
 just fuzz-all      # fuzz the policy crate (nightly, cargo-fuzz)
 just bench         # the spawn benchmark (indicative)
 ```
+
+`just ci` also holds the public API and every error message to files in the repository: `just api` compares the API of the three crates per target with its snapshot (pinned nightly and `cargo-public-api`, which the recipe names when missing), and the error goldens pin the text of every error and hint. After a deliberate change, `just bless` rewrites the snapshots, goldens and help texts; review the diff. The formats' versions and the MSRV policy are on [Stability and versions](@/docs/stability.md).
 
 ## Benchmarks
 

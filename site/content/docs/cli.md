@@ -80,7 +80,7 @@ The first `SIGINT`, `SIGTERM` or `SIGHUP` is passed to the command's process gro
 
 ### Receipts and reports
 
-`--receipt FILE` writes the run's [receipt](@/docs/receipts.md) (policy digest, backend and tier, what was accepted). `--report FILE` writes one JSON document for scripts: the exit status, what the flags added, what was relaxed, the denials with their suggestions, and the receipt.
+`--receipt FILE` writes the run's [receipt](@/docs/receipts.md) (policy digest, backend and tier, what was accepted). `--report FILE` writes one JSON document for scripts: the exit status, what the flags added, what was relaxed, the denials with their suggestions, and the receipt. Its `version` and that of every `--json` output follow the [stability rules](@/docs/stability.md): new fields may appear.
 
 ```sh
 if ! procage run -q --report report.json -p policy.json -- ./step.sh; then

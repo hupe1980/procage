@@ -46,6 +46,7 @@ pub fn dropped_by_default(name: &OsStr) -> bool {
 
 /// The child's environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EnvDecision {
     /// The variables the child receives, sorted by name.
     pub set: Vec<(OsString, OsString)>,

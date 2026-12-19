@@ -227,11 +227,8 @@ pub(crate) fn decide(
         landlock_abi: plan.landlock_abi,
     };
     let mut out = Outcome::default();
-    let gap = |construct, kind, subject: String| CapabilityGap {
-        construct,
-        target,
-        kind,
-        subject: Some(subject),
+    let gap = |construct, kind, subject: String| {
+        CapabilityGap::new(construct, target, kind, Some(subject))
     };
     // From Landlock ABI 9 without `Network::All`, a pathname socket no
     // Unix-socket rule reaches cannot be connected to; abstract ones are
@@ -252,11 +249,8 @@ pub(crate) fn decide(
                 Tier::T1 if allowed.contains(&f.construct) => {
                     out.covers.push((p.clone(), Cover::Hide));
                     if !out.degradations.iter().any(|d| d.construct == f.construct) {
-                        out.degradations.push(Degradation {
-                            construct: f.construct,
-                            target,
-                            note: SNAPSHOT,
-                        });
+                        out.degradations
+                            .push(Degradation::new(f.construct, target, SNAPSHOT));
                     }
                 }
                 Tier::T1 => out.gaps.push(gap(

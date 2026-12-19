@@ -281,6 +281,7 @@ pub enum Filter {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+#[non_exhaustive]
 pub struct Rule {
     /// Allow or deny.
     pub effect: Effect,
@@ -297,9 +298,29 @@ pub struct Rule {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+#[non_exhaustive]
 pub struct Layer {
     /// The rules, in any order.
     pub rules: Vec<Rule>,
+}
+
+impl Rule {
+    /// A rule with `effect` over `ops`, matching any of `filters` (empty:
+    /// every request of the operations).
+    pub fn new(effect: Effect, ops: Vec<Operation>, filters: Vec<Filter>) -> Rule {
+        Rule {
+            effect,
+            ops,
+            filters,
+        }
+    }
+}
+
+impl Layer {
+    /// A layer of `rules`.
+    pub fn new(rules: Vec<Rule>) -> Layer {
+        Layer { rules }
+    }
 }
 
 #[cfg(test)]

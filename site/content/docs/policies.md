@@ -170,4 +170,4 @@ A Seatbelt profile is written in fixed blocks: `(deny default)`, every allow, ev
 
 ## A data format
 
-With the `serde` feature, `procage-policy` reads and writes a JSON document, format version 2 (`"version": 2`; any other version is refused). `net.proxy` is the allowlist; `workdir` and `accept` are optional; a top-level `"$schema"` string is ignored, so editors can use the [JSON Schema](@/docs/cli.md#edit-with-a-schema). Unknown fields are refused, since one may be a restriction from a newer writer.
+With the `serde` feature, `procage-policy` reads and writes a JSON document, format version 2 (`"version": 2`; any other version is refused). `net.proxy` is the allowlist; `workdir` and `accept` are optional; a top-level `"$schema"` string is ignored, so editors can use the [JSON Schema](@/docs/cli.md#edit-with-a-schema). Unknown fields are refused, since one may be a restriction from a newer writer ([stability](@/docs/stability.md)).

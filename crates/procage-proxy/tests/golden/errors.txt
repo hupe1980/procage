@@ -1,0 +1,29 @@
+Reason::NotAllowed
+  plain: not on the allowlist
+
+Reason::Address
+  plain: resolves to 10.0.0.1, which is not public
+
+Reason::Unresolved
+  plain: does not resolve
+
+Reason::Malformed
+  plain: malformed request: no Host header
+
+Reason::Busy
+  plain: too many connections
+
+Refusal::NotAllowed
+  plain: http example.com:443 refused: not on the allowlist
+
+Refusal::Address
+  plain: socks5 example.com:443 refused: resolves to 10.0.0.1, which is not public
+
+Refusal::Unresolved
+  plain: transparent example.com:443 refused: does not resolve
+
+Refusal::Malformed
+  plain: http example.com:443 refused: malformed request: no Host header
+
+Refusal::Busy
+  plain: socks5 example.com:443 refused: too many connections

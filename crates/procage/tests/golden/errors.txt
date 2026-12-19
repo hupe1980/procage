@@ -1,0 +1,274 @@
+Step::Session
+  plain: new session
+
+Step::Lifetime
+  plain: parent-death signal
+
+Step::Namespaces
+  plain: create namespaces
+
+Step::IdMap
+  plain: write id maps
+
+Step::Mounts
+  plain: mounts
+
+Step::Capabilities
+  plain: drop capabilities
+
+Step::Rlimit
+  plain: resource limits
+
+Step::Fds
+  plain: close inherited descriptors
+
+Step::NoNewPrivs
+  plain: no_new_privs
+
+Step::Landlock
+  plain: apply Landlock
+
+Step::Seccomp
+  plain: install seccomp filter
+
+Step::Apply
+  plain: apply profile
+
+Step::Verify
+  plain: verify sandbox
+
+Step::Consume
+  plain: consume grant token
+
+Step::Listener
+  plain: hand over a listener
+
+Unsupported::Symbol
+  plain: libsandbox symbol `sandbox_compile_string` is missing on macOS build 25G342
+  hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
+
+Unsupported::ApplyMethod
+  plain: the in-child apply method failed its probe on macOS build 25G342: probe exited 1
+  hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
+
+Unsupported::RunMarker
+  plain: the run-marker query failed its probe on macOS build 25G342: no marker
+  hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
+
+Unsupported::Landlock
+  plain: Landlock is not available (ABI 1 needed)
+  hint: run on Linux 5.13 or later with Landlock enabled (`lsm=landlock` on the kernel command line where it is not on by default)
+
+Unsupported::Landlock #2
+  plain: Landlock ABI 2 is older than the 3 needed
+  hint: run on Linux 5.13 or later with Landlock enabled (`lsm=landlock` on the kernel command line where it is not on by default)
+
+Unsupported::Tier
+  plain: tier T1 is not available on this host (user namespaces: Operation not permitted (os error 1))
+  hint: allow unprivileged user namespaces (a container: seccomp and AppArmor unconfined), or choose tier T2 with linux::CageOptionsExt::with_tier
+
+Unsupported::Tier #2
+  plain: tier T2 is not available on this host
+  hint: allow unprivileged user namespaces (a container: seccomp and AppArmor unconfined), or choose tier T2 with linux::CageOptionsExt::with_tier
+
+Unsupported::Syscall
+  plain: syscall `open` has no number on this architecture
+
+Unsupported::ExecThreads
+  plain: Cage::exec on tier T1 needs a single-threaded process (this one has 4 threads, which user namespaces refuse)
+  hint: call Cage::exec before starting threads, or choose tier T2 with linux::CageOptionsExt::with_tier
+
+Unsupported::Setting
+  plain: Signals::Any is not supported in this release
+
+Unsupported::EnvClear
+  plain: EnvPolicy::Passthrough needs to see whether Command::env_clear was called, which this Rust standard library does not show
+  hint: use EnvPolicy::Allowlist
+
+GrantError::Undeclared
+  plain: the policy declares no grant named "x"
+  hint: declare the grant in the policy's `grants`, or bind only declared names
+
+GrantError::Missing
+  plain: grant out: cannot resolve /w/out: No such file or directory (os error 2)
+  hint: bind the grant to a path that exists
+
+GrantError::Reserved
+  plain: grant tmpdir is bound by procage itself (a private temporary directory)
+  hint: procage binds `tmpdir` itself: bind your directory to another grant
+
+GrantError::TmpdirWithExec
+  plain: the tmpdir grant needs a handle that removes the directory, and Cage::exec returns none
+  hint: use Cage::spawn, or bind a directory of your own to another grant
+
+GrantError::Issue
+  plain: grant out: no extension token issued for /w/out
+
+GrantError::CaseSensitive
+  plain: grant out: /Vol/out is on a case-sensitive volume, where Seatbelt would also allow its case variants
+  hint: bind the grant to a path on a case-insensitive volume
+
+GrantError::Covers
+  plain: grant out gives write access around /w/out/.env, which tier T2 cannot keep hidden inside a writable tree
+  hint: bind the grant to a tree without the hidden path, or use tier T1
+
+GrantError::CoversClass
+  plain: grant out reaches paths of the hard-deny class secrets, which tier T2 cannot deny inside it
+  hint: bind the grant to a narrower path, or use tier T1; or waive the secrets class (lifts a protection)
+
+CageError::AlreadySandboxed
+  plain: the calling process is already sandboxed
+  hint: build the cage in a process that is not sandboxed itself (for example outside the agent's own sandbox, or in a helper started from outside it)
+
+CageError::Unsupported
+  plain: unsupported: EnvPolicy::Passthrough needs to see whether Command::env_clear was called, which this Rust standard library does not show
+  hint: use EnvPolicy::Allowlist
+
+CageError::Lower
+  plain: capability gaps: fs-protect on Linux T2 (Landlock ABI 4): not supported; net-proxy on Linux T2 (Landlock ABI 4): not supported; signals-self-and-children on Linux T2 (Landlock ABI 4): not supported
+  alt: capability gaps:
+         - fs-protect on Linux T2 (Landlock ABI 4): not supported
+         - net-proxy on Linux T2 (Landlock ABI 4): not supported
+         - signals-self-and-children on Linux T2 (Landlock ABI 4): not supported
+  hint: run where the host enforces it (each gap names what would lift it); or accept named relaxations with Cage::fit, or approximations with LowerOptions::allow_degrade (lifts a protection)
+
+CageError::Lower #2
+  plain: capability gaps: hd-trust-handoff on Linux T2 (Landlock ABI 4): only approximated from the file system as it is at spawn (accept it with LowerOptions::accept_spawn_snapshot, or allow it by name); grant-tmpdir on Linux T2 (Landlock ABI 4): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+  alt: capability gaps:
+         - hd-trust-handoff on Linux T2 (Landlock ABI 4): only approximated from the file system as it is at spawn (accept it with LowerOptions::accept_spawn_snapshot, or allow it by name)
+         - grant-tmpdir on Linux T2 (Landlock ABI 4): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+  hint: run where the host enforces it exactly (tier T1 for a tier T2 gap); or accept the spawn snapshot: Cage::with_options(&policy, &CageOptions::default().with_lower(LowerOptions::default().accept_spawn_snapshot())) (lifts a protection): paths created after the spawn are not covered; the plan and every receipt list each approximation
+
+CageError::Lower #3
+  plain: capability gaps: exec-program on Linux T2 (Landlock ABI 4): only approximated: the program's ELF interpreter stays executable and can start any ELF file the run can read. Accept it with LowerOptions::allow(Construct::ExecProgram) (Python: allow=["exec-program"], Node.js: allow: ["exec-program"]); grant-tmpdir on Linux T2 (Landlock ABI 4): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+  alt: capability gaps:
+         - exec-program on Linux T2 (Landlock ABI 4): only approximated: the program's ELF interpreter stays executable and can start any ELF file the run can read. Accept it with LowerOptions::allow(Construct::ExecProgram) (Python: allow=["exec-program"], Node.js: allow: ["exec-program"])
+         - grant-tmpdir on Linux T2 (Landlock ABI 4): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+  hint: run where the host enforces it exactly (each gap says what it approximates); or accept them by name: Cage::with_options(&policy, &CageOptions::default().with_lower(LowerOptions::default().allow(Construct::ExecProgram).allow(Construct::GrantTmpdir))) (lifts a protection): the plan and every receipt list each approximation
+
+CageError::Lower #4
+  plain: invalid policy: exec is `never` or `program` (only the spawned program) but a rule or grant allows exec: remove it, or use `granted`
+  alt: invalid policy:
+         - exec is `never` or `program` (only the spawned program) but a rule or grant allows exec: remove it, or use `granted`
+  hint: fix the policy: each item names a contradiction
+
+CageError::Lower #5
+  plain: profile has 2001 rules, more than the limit of 2000
+  hint: merge file rules into fewer subpath rules or drop raw layer rules; or raise the limit with macos::CageOptionsExt::with_compile_limit (libsandbox may abort a very large compile)
+
+CageError::Path
+  plain: cannot resolve /nope: No such file or directory (os error 2)
+  hint: create the path, or remove the rule that names it
+
+CageError::CaseSensitive
+  plain: /Vol/x is on a case-sensitive volume, where Seatbelt would also allow its case variants: allow rules and grants there are refused
+  hint: keep allow rules and grants on a case-insensitive volume, or give that tree no allow rule
+
+CageError::Compile
+  plain: libsandbox refused the profile: bad
+  hint: the message names the construct libsandbox refused, usually a raw Seatbelt layer rule: remove or fix it
+
+CageError::LimitExceeded
+  plain: the profile has 2001 rules, more than the in-process compile limit of 2000
+  hint: merge file rules into fewer subpath rules or drop raw layer rules; or raise the limit with macos::CageOptionsExt::with_compile_limit (libsandbox may abort a very large compile)
+
+CageError::Grant
+  plain: the policy declares no grant named "x"
+  hint: declare the grant in the policy's `grants`, or bind only declared names
+
+CageError::Explain
+  plain: the path is not absolute
+
+CageError::ProxyFeature
+  plain: the policy's network is Network::Proxy, and procage was built without its `proxy` feature
+  hint: build procage with its `proxy` feature (on by default), or reach a proxy of your own through Network::Loopback
+
+CageError::Io
+  plain: No such file or directory (os error 2)
+
+SpawnError::AlreadySandboxed
+  plain: the calling process is already sandboxed
+  hint: build the cage in a process that is not sandboxed itself (for example outside the agent's own sandbox, or in a helper started from outside it)
+
+SpawnError::Unsupported
+  plain: unsupported: tier T1 is not available on this host (user namespaces: Operation not permitted (os error 1))
+  hint: allow unprivileged user namespaces (a container: seccomp and AppArmor unconfined), or choose tier T2 with linux::CageOptionsExt::with_tier
+
+SpawnError::Path
+  plain: cannot use /p: No such file or directory (os error 2)
+  hint: create the path, or remove the rule that names it
+
+SpawnError::Compile
+  plain: libsandbox refused the profile: bad
+  hint: the message names the construct libsandbox refused, usually a raw Seatbelt layer rule: remove or fix it
+
+SpawnError::Grant
+  plain: grant out reaches paths of the hard-deny class secrets, which tier T2 cannot deny inside it
+  hint: bind the grant to a narrower path, or use tier T1; or waive the secrets class (lifts a protection)
+
+SpawnError::Fd
+  plain: descriptor 9 handed to the spawn is not open
+  hint: hand only open descriptors, and keep their owners alive until the spawn returns
+
+SpawnError::Tmpdir
+  plain: cannot create the private temporary directory: No such file or directory (os error 2)
+  hint: make the caller's temporary directory writable
+
+SpawnError::Workdir
+  plain: cannot start in the workdir /w: No such file or directory (os error 2)
+  hint: create the directory, or set another on the command with current_dir
+
+SpawnError::Walk
+  plain: /w has more than 10 entries to search for hard-deny paths
+  hint: raise the limit with CageOptions::with_walk_limit, or make the writable tree smaller
+
+SpawnError::MountMoved
+  plain: /m moved after the mount plan (through the link /l); nothing was mounted and the target did not run
+  hint: spawn again; if it repeats, something replaces paths under the policy while the cage is in use
+
+SpawnError::MountMoved #2
+  plain: /m moved after the mount plan; nothing was mounted and the target did not run
+  hint: spawn again; if it repeats, something replaces paths under the policy while the cage is in use
+
+SpawnError::Gaps
+  plain: capability gaps at this spawn: ipc-unix-sockets on Linux T2 (Landlock ABI 4): not supported
+  alt: capability gaps at this spawn:
+         - ipc-unix-sockets on Linux T2 (Landlock ABI 4): not supported
+  hint: make the cage again where the host enforces it (each gap names what would lift it), or accept the gaps with Cage::fit (lifts a protection)
+
+SpawnError::Apply
+  plain: the child failed at step `apply Landlock`: Operation not permitted (os error 1); the target did not run
+  hint: the host refused the step `apply Landlock`: run where the kernel allows it (inside a container, check its seccomp and AppArmor profiles)
+
+SpawnError::Io
+  plain: No such file or directory (os error 2)
+  hint: name the program by its path, or set PATH on the command
+
+SpawnError::Script
+  plain: /w/run.sh is a script: exec `never` and `program` run binaries only
+  hint: start its interpreter as the program (for example `python3 /w/run.sh`)
+
+SpawnError::Interpreter
+  plain: /w/a.out: its ELF interpreter cannot be allowed (not absolute)
+  hint: use a program whose ELF interpreter is an absolute path to a regular file, or use Exec::Granted
+
+SpawnError::HardLinks
+  plain: a protected, hidden or class file has another name, which path rules do not cover: /w/.env has 2 names, /w/.env is a symbolic link
+  alt: a protected, hidden or class file has another name, which path rules do not cover:
+         - /w/.env has 2 names
+         - /w/.env is a symbolic link
+  hint: remove the extra name, or exempt a store whose files are never rewritten with CageOptions::with_link_exemption; or choose LinkAudit::Report or LinkAudit::Off (lifts a protection)
+
+SpawnError::GroupLeader
+  plain: Cage::exec_session in a process group leader that leads no session
+  hint: start the helper as a plain child, or in a session of its own
+
+SpawnError::NoRuntime
+  plain: spawn_async needs a tokio runtime on the calling thread
+  hint: call spawn_async from a task of a tokio runtime with its I/O driver enabled
+
+ReceiptError::UnsupportedVersion
+  plain: unsupported receipt version 2
+
+ReceiptError::Invalid
+  plain: not a receipt this version can read: unknown field `extra`

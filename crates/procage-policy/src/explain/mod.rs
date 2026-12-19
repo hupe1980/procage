@@ -92,6 +92,7 @@ impl Op {
 
 /// A question: may the child perform `op` on `path`?
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Question {
     /// The operation.
     pub op: Op,
@@ -122,6 +123,7 @@ impl Question {
 
 /// What a spawn binds and finds: the grants' paths and, on Linux, the homes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Context {
     /// Each grant and the canonical path it is bound to.
     pub grants: Vec<(GrantName, AbsPath)>,
@@ -130,6 +132,11 @@ pub struct Context {
 }
 
 impl Context {
+    /// The grants' bound paths and the homes a spawn covers.
+    pub fn new(grants: Vec<(GrantName, AbsPath)>, homes: Vec<AbsPath>) -> Context {
+        Context { grants, homes }
+    }
+
     fn grant(&self, name: &str) -> Option<&AbsPath> {
         self.grants
             .iter()
@@ -176,6 +183,7 @@ pub enum Decider {
 
 /// An answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Answer {
     /// Allowed, denied or not modelled.
     pub decision: Decision,
@@ -202,6 +210,7 @@ pub enum Change {
 /// What would allow a denied question, checked by lowering the changed
 /// policy and asking again.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Remedy {
     /// The changes, applied in order.
     pub changes: Vec<Change>,

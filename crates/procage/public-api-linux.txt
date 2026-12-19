@@ -1,0 +1,1742 @@
+pub mod procage
+pub use procage::Suggestion
+pub use procage::TMPDIR_GRANT
+pub use procage::policy
+pub use procage::proxy
+pub mod procage::audit
+#[non_exhaustive] pub enum procage::audit::HandoffKind
+pub procage::audit::HandoffKind::Created
+pub procage::audit::HandoffKind::Link
+pub procage::audit::HandoffKind::Link::target: std::path::PathBuf
+pub procage::audit::HandoffKind::Modified
+pub procage::audit::HandoffKind::Repository
+impl core::clone::Clone for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::HandoffKind
+impl core::cmp::Ord for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::HandoffKind
+impl core::marker::Forget for procage::audit::HandoffKind
+impl core::marker::Freeze for procage::audit::HandoffKind
+impl core::marker::Move for procage::audit::HandoffKind
+impl core::marker::Send for procage::audit::HandoffKind
+impl core::marker::Sync for procage::audit::HandoffKind
+impl core::marker::Unpin for procage::audit::HandoffKind
+impl core::marker::UnsafeUnpin for procage::audit::HandoffKind
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::HandoffKind
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::HandoffKind
+#[non_exhaustive] pub enum procage::audit::LinkAudit
+pub procage::audit::LinkAudit::Off
+pub procage::audit::LinkAudit::Refuse
+pub procage::audit::LinkAudit::Report
+impl core::clone::Clone for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::LinkAudit
+impl core::cmp::Ord for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::default() -> Self
+impl core::fmt::Debug for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage::audit::LinkAudit
+impl core::marker::StructuralPartialEq for procage::audit::LinkAudit
+impl core::marker::Forget for procage::audit::LinkAudit
+impl core::marker::Freeze for procage::audit::LinkAudit
+impl core::marker::Move for procage::audit::LinkAudit
+impl core::marker::Send for procage::audit::LinkAudit
+impl core::marker::Sync for procage::audit::LinkAudit
+impl core::marker::Unpin for procage::audit::LinkAudit
+impl core::marker::UnsafeUnpin for procage::audit::LinkAudit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::LinkAudit
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::LinkAudit
+#[non_exhaustive] pub struct procage::audit::Audit
+pub procage::audit::Audit::handoff: core::option::Option<alloc::vec::Vec<procage::audit::HandoffFinding>>
+pub procage::audit::Audit::handoff_complete: bool
+pub procage::audit::Audit::handoff_visited: usize
+pub procage::audit::Audit::links: alloc::vec::Vec<procage::audit::LinkFinding>
+pub procage::audit::Audit::links_complete: bool
+pub procage::audit::Audit::links_exempt: alloc::vec::Vec<std::path::PathBuf>
+pub procage::audit::Audit::links_visited: usize
+pub procage::audit::Audit::mode: procage::audit::LinkAudit
+impl core::clone::Clone for procage::audit::Audit
+pub fn procage::audit::Audit::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::Audit
+impl core::cmp::PartialEq for procage::audit::Audit
+pub fn procage::audit::Audit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::audit::Audit
+pub fn procage::audit::Audit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::audit::Audit
+impl core::marker::Forget for procage::audit::Audit
+impl core::marker::Freeze for procage::audit::Audit
+impl core::marker::Move for procage::audit::Audit
+impl core::marker::Send for procage::audit::Audit
+impl core::marker::Sync for procage::audit::Audit
+impl core::marker::Unpin for procage::audit::Audit
+impl core::marker::UnsafeUnpin for procage::audit::Audit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::Audit
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::Audit
+#[non_exhaustive] pub struct procage::audit::HandoffFinding
+pub procage::audit::HandoffFinding::kind: procage::audit::HandoffKind
+pub procage::audit::HandoffFinding::path: std::path::PathBuf
+impl core::clone::Clone for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::HandoffFinding
+impl core::cmp::Ord for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::HandoffFinding
+impl core::marker::Forget for procage::audit::HandoffFinding
+impl core::marker::Freeze for procage::audit::HandoffFinding
+impl core::marker::Move for procage::audit::HandoffFinding
+impl core::marker::Send for procage::audit::HandoffFinding
+impl core::marker::Sync for procage::audit::HandoffFinding
+impl core::marker::Unpin for procage::audit::HandoffFinding
+impl core::marker::UnsafeUnpin for procage::audit::HandoffFinding
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::HandoffFinding
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::HandoffFinding
+#[non_exhaustive] pub struct procage::audit::LinkFinding
+pub procage::audit::LinkFinding::links: u64
+pub procage::audit::LinkFinding::path: std::path::PathBuf
+pub procage::audit::LinkFinding::symbolic: bool
+impl core::clone::Clone for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::LinkFinding
+impl core::cmp::Ord for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::LinkFinding
+impl core::marker::Forget for procage::audit::LinkFinding
+impl core::marker::Freeze for procage::audit::LinkFinding
+impl core::marker::Move for procage::audit::LinkFinding
+impl core::marker::Send for procage::audit::LinkFinding
+impl core::marker::Sync for procage::audit::LinkFinding
+impl core::marker::Unpin for procage::audit::LinkFinding
+impl core::marker::UnsafeUnpin for procage::audit::LinkFinding
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::LinkFinding
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::LinkFinding
+pub mod procage::hygiene
+#[non_exhaustive] pub struct procage::hygiene::EnvDecision
+pub procage::hygiene::EnvDecision::dropped: alloc::vec::Vec<alloc::string::String>
+pub procage::hygiene::EnvDecision::set: alloc::vec::Vec<(std::ffi::os_str::OsString, std::ffi::os_str::OsString)>
+impl core::clone::Clone for procage::hygiene::EnvDecision
+pub fn procage::hygiene::EnvDecision::clone(&self) -> Self
+impl core::cmp::Eq for procage::hygiene::EnvDecision
+impl core::cmp::PartialEq for procage::hygiene::EnvDecision
+pub fn procage::hygiene::EnvDecision::eq(&self, &Self) -> bool
+impl core::default::Default for procage::hygiene::EnvDecision
+pub fn procage::hygiene::EnvDecision::default() -> Self
+impl core::fmt::Debug for procage::hygiene::EnvDecision
+pub fn procage::hygiene::EnvDecision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::hygiene::EnvDecision
+impl core::marker::Forget for procage::hygiene::EnvDecision
+impl core::marker::Freeze for procage::hygiene::EnvDecision
+impl core::marker::Move for procage::hygiene::EnvDecision
+impl core::marker::Send for procage::hygiene::EnvDecision
+impl core::marker::Sync for procage::hygiene::EnvDecision
+impl core::marker::Unpin for procage::hygiene::EnvDecision
+impl core::marker::UnsafeUnpin for procage::hygiene::EnvDecision
+impl core::panic::unwind_safe::RefUnwindSafe for procage::hygiene::EnvDecision
+impl core::panic::unwind_safe::UnwindSafe for procage::hygiene::EnvDecision
+pub const procage::hygiene::DROPPED_NAMES: &[&str]
+pub const procage::hygiene::DROPPED_PREFIXES: &[&str]
+pub const procage::hygiene::DROPPED_SUFFIXES: &[&str]
+pub fn procage::hygiene::dropped_by_default(&std::ffi::os_str::OsStr) -> bool
+pub fn procage::hygiene::environment(impl core::iter::traits::collect::IntoIterator<Item = (std::ffi::os_str::OsString, std::ffi::os_str::OsString)>, &procage_policy::policy::EnvPolicy, &[(std::ffi::os_str::OsString, core::option::Option<std::ffi::os_str::OsString>)]) -> procage::hygiene::EnvDecision
+pub mod procage::linux
+#[non_exhaustive] pub struct procage::linux::Probe
+pub procage::linux::Probe::errata: u32
+pub procage::linux::Probe::landlock_abi: u8
+pub procage::linux::Probe::pidfd_errno: core::option::Option<i32>
+pub procage::linux::Probe::tier: core::option::Option<procage_policy::lower::Tier>
+pub procage::linux::Probe::userns_errno: core::option::Option<i32>
+impl core::clone::Clone for procage::linux::Probe
+pub fn procage::linux::Probe::clone(&self) -> Self
+impl core::cmp::Eq for procage::linux::Probe
+impl core::cmp::PartialEq for procage::linux::Probe
+pub fn procage::linux::Probe::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::linux::Probe
+pub fn procage::linux::Probe::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::linux::Probe
+impl core::marker::Forget for procage::linux::Probe
+impl core::marker::Freeze for procage::linux::Probe
+impl core::marker::Move for procage::linux::Probe
+impl core::marker::Send for procage::linux::Probe
+impl core::marker::Sync for procage::linux::Probe
+impl core::marker::Unpin for procage::linux::Probe
+impl core::marker::UnsafeUnpin for procage::linux::Probe
+impl core::panic::unwind_safe::RefUnwindSafe for procage::linux::Probe
+impl core::panic::unwind_safe::UnwindSafe for procage::linux::Probe
+pub const procage::linux::BACKEND_MAX_ABI: u8
+pub trait procage::linux::CageExt: procage::backend::sealed::Sealed
+pub fn procage::linux::CageExt::landlock_abi(&self) -> u8
+pub fn procage::linux::CageExt::plan(&self) -> &procage_policy::linux::LinuxPlan
+pub fn procage::linux::CageExt::tier(&self) -> procage_policy::lower::Tier
+impl procage::linux::CageExt for procage::Cage
+pub fn procage::Cage::landlock_abi(&self) -> u8
+pub fn procage::Cage::plan(&self) -> &procage_policy::linux::LinuxPlan
+pub fn procage::Cage::tier(&self) -> procage_policy::lower::Tier
+pub trait procage::linux::CageOptionsExt: procage::backend::sealed::Sealed
+pub fn procage::linux::CageOptionsExt::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::linux::CageOptionsExt::with_landlock_abi(self, u8) -> Self
+pub fn procage::linux::CageOptionsExt::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::linux::CageOptionsExt::with_tier(self, procage_policy::lower::Tier) -> Self
+impl procage::linux::CageOptionsExt for procage::CageOptions
+pub fn procage::CageOptions::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_landlock_abi(self, u8) -> Self
+pub fn procage::CageOptions::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_tier(self, procage_policy::lower::Tier) -> Self
+pub fn procage::linux::probe() -> &'static procage::linux::Probe
+pub mod procage::receipt
+#[non_exhaustive] pub enum procage::receipt::ReceiptBackend
+pub procage::receipt::ReceiptBackend::Linux
+pub procage::receipt::ReceiptBackend::Linux::errata: u32
+pub procage::receipt::ReceiptBackend::Linux::kernel: alloc::string::String
+pub procage::receipt::ReceiptBackend::Linux::landlock_abi: u8
+pub procage::receipt::ReceiptBackend::Linux::network: alloc::string::String
+pub procage::receipt::ReceiptBackend::Linux::tier: alloc::string::String
+pub procage::receipt::ReceiptBackend::MacOs
+pub procage::receipt::ReceiptBackend::MacOs::apply: alloc::string::String
+pub procage::receipt::ReceiptBackend::MacOs::os_build: alloc::string::String
+pub procage::receipt::ReceiptBackend::MacOs::os_release: alloc::string::String
+impl core::clone::Clone for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptBackend
+impl core::cmp::PartialEq for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptBackend
+impl serde_core::ser::Serialize for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptBackend
+impl core::marker::Freeze for procage::receipt::ReceiptBackend
+impl core::marker::Move for procage::receipt::ReceiptBackend
+impl core::marker::Send for procage::receipt::ReceiptBackend
+impl core::marker::Sync for procage::receipt::ReceiptBackend
+impl core::marker::Unpin for procage::receipt::ReceiptBackend
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptBackend
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptBackend
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptBackend
+#[non_exhaustive] pub enum procage::receipt::ReceiptCoverage
+pub procage::receipt::ReceiptCoverage::Observed
+pub procage::receipt::ReceiptCoverage::Off
+pub procage::receipt::ReceiptCoverage::SystemCalls
+pub procage::receipt::ReceiptCoverage::Unavailable
+pub procage::receipt::ReceiptCoverage::Unsupported
+impl core::clone::Clone for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptCoverage
+impl core::cmp::PartialEq for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptCoverage
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptCoverage
+impl serde_core::ser::Serialize for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptCoverage
+impl core::marker::Freeze for procage::receipt::ReceiptCoverage
+impl core::marker::Move for procage::receipt::ReceiptCoverage
+impl core::marker::Send for procage::receipt::ReceiptCoverage
+impl core::marker::Sync for procage::receipt::ReceiptCoverage
+impl core::marker::Unpin for procage::receipt::ReceiptCoverage
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptCoverage
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptCoverage
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptCoverage
+#[non_exhaustive] pub enum procage::receipt::ReceiptError
+pub procage::receipt::ReceiptError::Invalid(alloc::string::String)
+pub procage::receipt::ReceiptError::UnsupportedVersion(u64)
+impl core::error::Error for procage::receipt::ReceiptError
+impl core::fmt::Debug for procage::receipt::ReceiptError
+pub fn procage::receipt::ReceiptError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::receipt::ReceiptError
+pub fn procage::receipt::ReceiptError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::receipt::ReceiptError
+impl core::marker::Freeze for procage::receipt::ReceiptError
+impl core::marker::Move for procage::receipt::ReceiptError
+impl core::marker::Send for procage::receipt::ReceiptError
+impl core::marker::Sync for procage::receipt::ReceiptError
+impl core::marker::Unpin for procage::receipt::ReceiptError
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptError
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptError
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptError
+pub enum procage::receipt::ReceiptPath
+pub procage::receipt::ReceiptPath::Bytes(alloc::vec::Vec<u8>)
+pub procage::receipt::ReceiptPath::Text(alloc::string::String)
+impl core::clone::Clone for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptPath
+impl core::cmp::PartialEq for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::eq(&self, &Self) -> bool
+impl core::convert::From<&std::path::Path> for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::from(&std::path::Path) -> Self
+impl core::fmt::Debug for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptPath
+impl serde_core::ser::Serialize for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptPath
+impl core::marker::Freeze for procage::receipt::ReceiptPath
+impl core::marker::Move for procage::receipt::ReceiptPath
+impl core::marker::Send for procage::receipt::ReceiptPath
+impl core::marker::Sync for procage::receipt::ReceiptPath
+impl core::marker::Unpin for procage::receipt::ReceiptPath
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptPath
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptPath
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptPath
+#[non_exhaustive] pub struct procage::receipt::Receipt
+pub procage::receipt::Receipt::approximations: alloc::vec::Vec<procage::receipt::ReceiptApproximation>
+pub procage::receipt::Receipt::audit: procage::receipt::ReceiptAudit
+pub procage::receipt::Receipt::backend: procage::receipt::ReceiptBackend
+pub procage::receipt::Receipt::base: procage_policy::policy::Base
+pub procage::receipt::Receipt::base_revision: core::option::Option<alloc::string::String>
+pub procage::receipt::Receipt::enforced_as_written: bool
+pub procage::receipt::Receipt::exit: procage::receipt::ReceiptExit
+pub procage::receipt::Receipt::grants: alloc::vec::Vec<alloc::string::String>
+pub procage::receipt::Receipt::policy: core::option::Option<procage_policy::policy::Policy>
+pub procage::receipt::Receipt::policy_digest: alloc::string::String
+pub procage::receipt::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>
+pub procage::receipt::Receipt::procage: alloc::string::String
+pub procage::receipt::Receipt::relaxations: alloc::vec::Vec<procage::receipt::ReceiptRelaxation>
+pub procage::receipt::Receipt::version: u32
+pub procage::receipt::Receipt::violations: procage::receipt::ReceiptViolations
+pub procage::receipt::Receipt::waivers: alloc::vec::Vec<procage_policy::policy::HardDenyClass>
+impl procage::receipt::Receipt
+pub fn procage::receipt::Receipt::from_json(&str) -> core::result::Result<procage::receipt::Receipt, procage::receipt::ReceiptError>
+pub fn procage::receipt::Receipt::to_json(&self) -> alloc::string::String
+impl core::clone::Clone for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::clone(&self) -> Self
+impl core::cmp::PartialEq for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::Receipt
+impl serde_core::ser::Serialize for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::Receipt
+impl core::marker::Freeze for procage::receipt::Receipt
+impl core::marker::Move for procage::receipt::Receipt
+impl core::marker::Send for procage::receipt::Receipt
+impl core::marker::Sync for procage::receipt::Receipt
+impl core::marker::Unpin for procage::receipt::Receipt
+impl core::marker::UnsafeUnpin for procage::receipt::Receipt
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::Receipt
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::Receipt
+#[non_exhaustive] pub struct procage::receipt::ReceiptApproximation
+pub procage::receipt::ReceiptApproximation::construct: procage_policy::lower::Construct
+pub procage::receipt::ReceiptApproximation::note: alloc::string::String
+impl core::clone::Clone for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptApproximation
+impl core::cmp::PartialEq for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptApproximation
+impl serde_core::ser::Serialize for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptApproximation
+impl core::marker::Freeze for procage::receipt::ReceiptApproximation
+impl core::marker::Move for procage::receipt::ReceiptApproximation
+impl core::marker::Send for procage::receipt::ReceiptApproximation
+impl core::marker::Sync for procage::receipt::ReceiptApproximation
+impl core::marker::Unpin for procage::receipt::ReceiptApproximation
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptApproximation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptApproximation
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptApproximation
+#[non_exhaustive] pub struct procage::receipt::ReceiptAudit
+pub procage::receipt::ReceiptAudit::handoff: core::option::Option<usize>
+pub procage::receipt::ReceiptAudit::handoff_complete: bool
+pub procage::receipt::ReceiptAudit::links: usize
+pub procage::receipt::ReceiptAudit::links_complete: bool
+pub procage::receipt::ReceiptAudit::links_mode: alloc::string::String
+pub procage::receipt::ReceiptAudit::paths: core::option::Option<alloc::vec::Vec<procage::receipt::ReceiptPath>>
+pub procage::receipt::ReceiptAudit::visited: usize
+impl core::clone::Clone for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptAudit
+impl core::cmp::PartialEq for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptAudit
+impl serde_core::ser::Serialize for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptAudit
+impl core::marker::Freeze for procage::receipt::ReceiptAudit
+impl core::marker::Move for procage::receipt::ReceiptAudit
+impl core::marker::Send for procage::receipt::ReceiptAudit
+impl core::marker::Sync for procage::receipt::ReceiptAudit
+impl core::marker::Unpin for procage::receipt::ReceiptAudit
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptAudit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptAudit
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptAudit
+#[non_exhaustive] pub struct procage::receipt::ReceiptExit
+pub procage::receipt::ReceiptExit::code: core::option::Option<i32>
+pub procage::receipt::ReceiptExit::ended_by_caller: bool
+pub procage::receipt::ReceiptExit::signal: core::option::Option<i32>
+impl core::clone::Clone for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptExit
+impl core::cmp::PartialEq for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptExit
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptExit
+impl serde_core::ser::Serialize for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptExit
+impl core::marker::Freeze for procage::receipt::ReceiptExit
+impl core::marker::Move for procage::receipt::ReceiptExit
+impl core::marker::Send for procage::receipt::ReceiptExit
+impl core::marker::Sync for procage::receipt::ReceiptExit
+impl core::marker::Unpin for procage::receipt::ReceiptExit
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptExit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptExit
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptExit
+#[non_exhaustive] pub struct procage::receipt::ReceiptLift
+pub procage::receipt::ReceiptLift::landlock_abi: core::option::Option<u8>
+pub procage::receipt::ReceiptLift::tier1: bool
+pub procage::receipt::ReceiptLift::tier1_with_snapshot: bool
+impl core::clone::Clone for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptLift
+impl core::cmp::PartialEq for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptLift
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptLift
+impl serde_core::ser::Serialize for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptLift
+impl core::marker::Freeze for procage::receipt::ReceiptLift
+impl core::marker::Move for procage::receipt::ReceiptLift
+impl core::marker::Send for procage::receipt::ReceiptLift
+impl core::marker::Sync for procage::receipt::ReceiptLift
+impl core::marker::Unpin for procage::receipt::ReceiptLift
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptLift
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptLift
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptLift
+#[non_exhaustive] pub struct procage::receipt::ReceiptRelaxation
+pub procage::receipt::ReceiptRelaxation::construct: procage_policy::lower::Construct
+pub procage::receipt::ReceiptRelaxation::lift: procage::receipt::ReceiptLift
+pub procage::receipt::ReceiptRelaxation::relaxation: alloc::string::String
+pub procage::receipt::ReceiptRelaxation::subject: core::option::Option<alloc::string::String>
+impl core::clone::Clone for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptRelaxation
+impl core::cmp::PartialEq for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptRelaxation
+impl serde_core::ser::Serialize for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptRelaxation
+impl core::marker::Freeze for procage::receipt::ReceiptRelaxation
+impl core::marker::Move for procage::receipt::ReceiptRelaxation
+impl core::marker::Send for procage::receipt::ReceiptRelaxation
+impl core::marker::Sync for procage::receipt::ReceiptRelaxation
+impl core::marker::Unpin for procage::receipt::ReceiptRelaxation
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRelaxation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRelaxation
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRelaxation
+#[non_exhaustive] pub struct procage::receipt::ReceiptViolations
+pub procage::receipt::ReceiptViolations::complete: bool
+pub procage::receipt::ReceiptViolations::count: core::option::Option<usize>
+pub procage::receipt::ReceiptViolations::coverage: procage::receipt::ReceiptCoverage
+pub procage::receipt::ReceiptViolations::dropped: u64
+pub procage::receipt::ReceiptViolations::reason: core::option::Option<alloc::string::String>
+impl core::clone::Clone for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptViolations
+impl core::cmp::PartialEq for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptViolations
+impl serde_core::ser::Serialize for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptViolations
+impl core::marker::Freeze for procage::receipt::ReceiptViolations
+impl core::marker::Move for procage::receipt::ReceiptViolations
+impl core::marker::Send for procage::receipt::ReceiptViolations
+impl core::marker::Sync for procage::receipt::ReceiptViolations
+impl core::marker::Unpin for procage::receipt::ReceiptViolations
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptViolations
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptViolations
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptViolations
+pub fn procage::receipt::base_revision(procage_policy::policy::Base, procage_policy::base::BaseSystem) -> core::option::Option<alloc::string::String>
+pub fn procage::receipt::policy_digest(&procage_policy::policy::Policy) -> alloc::string::String
+pub mod procage::threat_model
+pub mod procage::violation
+#[non_exhaustive] pub enum procage::violation::Coverage
+pub procage::violation::Coverage::NotObserved
+pub procage::violation::Coverage::Observed
+pub procage::violation::Coverage::Off
+pub procage::violation::Coverage::SystemCalls
+pub procage::violation::Coverage::Unavailable(alloc::string::String)
+impl core::clone::Clone for procage::violation::Coverage
+pub fn procage::violation::Coverage::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Coverage
+impl core::cmp::PartialEq for procage::violation::Coverage
+pub fn procage::violation::Coverage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Coverage
+pub fn procage::violation::Coverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::Coverage
+pub fn procage::violation::Coverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::violation::Coverage
+impl core::marker::Forget for procage::violation::Coverage
+impl core::marker::Freeze for procage::violation::Coverage
+impl core::marker::Move for procage::violation::Coverage
+impl core::marker::Send for procage::violation::Coverage
+impl core::marker::Sync for procage::violation::Coverage
+impl core::marker::Unpin for procage::violation::Coverage
+impl core::marker::UnsafeUnpin for procage::violation::Coverage
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Coverage
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Coverage
+#[non_exhaustive] pub enum procage::violation::DeniedBy
+pub procage::violation::DeniedBy::Allowlist
+pub procage::violation::DeniedBy::Exec
+pub procage::violation::DeniedBy::HardDeny(procage_policy::policy::HardDenyClass)
+pub procage::violation::DeniedBy::Hide
+pub procage::violation::DeniedBy::Layer
+pub procage::violation::DeniedBy::Lifetime
+pub procage::violation::DeniedBy::NotGranted
+pub procage::violation::DeniedBy::OlderKernel
+pub procage::violation::DeniedBy::Protect
+pub procage::violation::DeniedBy::Unknown(alloc::string::String)
+impl core::clone::Clone for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::DeniedBy
+impl core::cmp::PartialEq for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::violation::DeniedBy
+impl core::marker::Forget for procage::violation::DeniedBy
+impl core::marker::Freeze for procage::violation::DeniedBy
+impl core::marker::Move for procage::violation::DeniedBy
+impl core::marker::Send for procage::violation::DeniedBy
+impl core::marker::Sync for procage::violation::DeniedBy
+impl core::marker::Unpin for procage::violation::DeniedBy
+impl core::marker::UnsafeUnpin for procage::violation::DeniedBy
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::DeniedBy
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::DeniedBy
+#[non_exhaustive] pub enum procage::violation::ViolationKind
+pub procage::violation::ViolationKind::Connect
+pub procage::violation::ViolationKind::Exec
+pub procage::violation::ViolationKind::Other
+pub procage::violation::ViolationKind::Read
+pub procage::violation::ViolationKind::Signal
+pub procage::violation::ViolationKind::Write
+impl procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::as_str(self) -> &'static str
+impl core::clone::Clone for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::ViolationKind
+impl core::cmp::PartialEq for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage::violation::ViolationKind
+impl core::marker::StructuralPartialEq for procage::violation::ViolationKind
+impl core::marker::Forget for procage::violation::ViolationKind
+impl core::marker::Freeze for procage::violation::ViolationKind
+impl core::marker::Move for procage::violation::ViolationKind
+impl core::marker::Send for procage::violation::ViolationKind
+impl core::marker::Sync for procage::violation::ViolationKind
+impl core::marker::Unpin for procage::violation::ViolationKind
+impl core::marker::UnsafeUnpin for procage::violation::ViolationKind
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::ViolationKind
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::ViolationKind
+#[non_exhaustive] pub struct procage::violation::Violation
+pub procage::violation::Violation::denied_by: procage::violation::DeniedBy
+pub procage::violation::Violation::kind: procage::violation::ViolationKind
+pub procage::violation::Violation::operation: alloc::string::String
+pub procage::violation::Violation::pid: u32
+pub procage::violation::Violation::process: alloc::string::String
+pub procage::violation::Violation::received: std::time::SystemTime
+pub procage::violation::Violation::repeats: u32
+pub procage::violation::Violation::target: core::option::Option<alloc::string::String>
+impl procage::violation::Violation
+pub fn procage::violation::Violation::new(procage::violation::ViolationKind, core::option::Option<alloc::string::String>, procage::violation::DeniedBy) -> procage::violation::Violation
+impl core::clone::Clone for procage::violation::Violation
+pub fn procage::violation::Violation::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Violation
+impl core::cmp::PartialEq for procage::violation::Violation
+pub fn procage::violation::Violation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Violation
+pub fn procage::violation::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::Violation
+pub fn procage::violation::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::violation::Violation
+impl core::marker::Forget for procage::violation::Violation
+impl core::marker::Freeze for procage::violation::Violation
+impl core::marker::Move for procage::violation::Violation
+impl core::marker::Send for procage::violation::Violation
+impl core::marker::Sync for procage::violation::Violation
+impl core::marker::Unpin for procage::violation::Violation
+impl core::marker::UnsafeUnpin for procage::violation::Violation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Violation
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Violation
+pub struct procage::violation::ViolationStream
+impl procage::violation::ViolationStream
+pub async fn procage::violation::ViolationStream::next(&mut self) -> core::option::Option<procage::violation::Violation>
+impl core::fmt::Debug for procage::violation::ViolationStream
+pub fn procage::violation::ViolationStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl futures_core::stream::Stream for procage::violation::ViolationStream
+pub type procage::violation::ViolationStream::Item = procage::violation::Violation
+pub fn procage::violation::ViolationStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<procage::violation::Violation>>
+impl core::marker::Forget for procage::violation::ViolationStream
+impl core::marker::Freeze for procage::violation::ViolationStream
+impl core::marker::Move for procage::violation::ViolationStream
+impl core::marker::Send for procage::violation::ViolationStream
+impl core::marker::Sync for procage::violation::ViolationStream
+impl core::marker::Unpin for procage::violation::ViolationStream
+impl core::marker::UnsafeUnpin for procage::violation::ViolationStream
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::ViolationStream
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::ViolationStream
+pub struct procage::violation::Violations
+impl procage::violation::Violations
+pub fn procage::violation::Violations::complete(&self) -> bool
+pub fn procage::violation::Violations::coverage(&self) -> &procage::violation::Coverage
+pub fn procage::violation::Violations::dropped(&self) -> u64
+pub fn procage::violation::Violations::is_empty(&self) -> bool
+pub fn procage::violation::Violations::iter(&self) -> core::slice::iter::Iter<'_, procage::violation::Violation>
+pub fn procage::violation::Violations::len(&self) -> usize
+impl core::clone::Clone for procage::violation::Violations
+pub fn procage::violation::Violations::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Violations
+impl core::cmp::PartialEq for procage::violation::Violations
+pub fn procage::violation::Violations::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Violations
+pub fn procage::violation::Violations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::iter::traits::collect::IntoIterator for procage::violation::Violations
+pub type procage::violation::Violations::IntoIter = alloc::vec::into_iter::IntoIter<procage::violation::Violation>
+pub type procage::violation::Violations::Item = procage::violation::Violation
+pub fn procage::violation::Violations::into_iter(self) -> Self::IntoIter
+impl core::marker::StructuralPartialEq for procage::violation::Violations
+impl<'a> core::iter::traits::collect::IntoIterator for &'a procage::violation::Violations
+pub type &'a procage::violation::Violations::IntoIter = core::slice::iter::Iter<'a, procage::violation::Violation>
+pub type &'a procage::violation::Violations::Item = &'a procage::violation::Violation
+pub fn &'a procage::violation::Violations::into_iter(self) -> Self::IntoIter
+impl core::marker::Forget for procage::violation::Violations
+impl core::marker::Freeze for procage::violation::Violations
+impl core::marker::Move for procage::violation::Violations
+impl core::marker::Send for procage::violation::Violations
+impl core::marker::Sync for procage::violation::Violations
+impl core::marker::Unpin for procage::violation::Violations
+impl core::marker::UnsafeUnpin for procage::violation::Violations
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Violations
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Violations
+#[non_exhaustive] pub enum procage::CageError
+pub procage::CageError::AlreadySandboxed
+pub procage::CageError::CaseSensitive
+pub procage::CageError::CaseSensitive::path: std::path::PathBuf
+pub procage::CageError::Compile
+pub procage::CageError::Compile::message: alloc::string::String
+pub procage::CageError::Explain(procage_policy::explain::ExplainError)
+pub procage::CageError::Grant(procage::GrantError)
+pub procage::CageError::Io(core::io::error::Error)
+pub procage::CageError::LimitExceeded
+pub procage::CageError::LimitExceeded::limit: usize
+pub procage::CageError::LimitExceeded::rules: usize
+pub procage::CageError::Lower(procage_policy::lower::LowerError)
+pub procage::CageError::Path
+pub procage::CageError::Path::error: core::io::error::Error
+pub procage::CageError::Path::path: std::path::PathBuf
+pub procage::CageError::ProxyFeature
+pub procage::CageError::Unsupported(procage::Unsupported)
+impl procage::CageError
+pub fn procage::CageError::hint(&self) -> core::option::Option<alloc::string::String>
+impl core::convert::From<procage::GrantError> for procage::CageError
+pub fn procage::CageError::from(procage::GrantError) -> Self
+impl core::convert::From<procage::Unsupported> for procage::CageError
+pub fn procage::CageError::from(procage::Unsupported) -> Self
+impl core::convert::From<procage_policy::lower::LowerError> for procage::CageError
+pub fn procage::CageError::from(procage_policy::lower::LowerError) -> Self
+impl core::error::Error for procage::CageError
+pub fn procage::CageError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for procage::CageError
+pub fn procage::CageError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::CageError
+pub fn procage::CageError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::CageError
+impl core::marker::Freeze for procage::CageError
+impl core::marker::Move for procage::CageError
+impl core::marker::Send for procage::CageError
+impl core::marker::Sync for procage::CageError
+impl core::marker::Unpin for procage::CageError
+impl core::marker::UnsafeUnpin for procage::CageError
+impl !core::panic::unwind_safe::RefUnwindSafe for procage::CageError
+impl !core::panic::unwind_safe::UnwindSafe for procage::CageError
+#[non_exhaustive] pub enum procage::Coverage
+pub procage::Coverage::NotObserved
+pub procage::Coverage::Observed
+pub procage::Coverage::Off
+pub procage::Coverage::SystemCalls
+pub procage::Coverage::Unavailable(alloc::string::String)
+impl core::clone::Clone for procage::violation::Coverage
+pub fn procage::violation::Coverage::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Coverage
+impl core::cmp::PartialEq for procage::violation::Coverage
+pub fn procage::violation::Coverage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Coverage
+pub fn procage::violation::Coverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::Coverage
+pub fn procage::violation::Coverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::violation::Coverage
+impl core::marker::Forget for procage::violation::Coverage
+impl core::marker::Freeze for procage::violation::Coverage
+impl core::marker::Move for procage::violation::Coverage
+impl core::marker::Send for procage::violation::Coverage
+impl core::marker::Sync for procage::violation::Coverage
+impl core::marker::Unpin for procage::violation::Coverage
+impl core::marker::UnsafeUnpin for procage::violation::Coverage
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Coverage
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Coverage
+#[non_exhaustive] pub enum procage::DeniedBy
+pub procage::DeniedBy::Allowlist
+pub procage::DeniedBy::Exec
+pub procage::DeniedBy::HardDeny(procage_policy::policy::HardDenyClass)
+pub procage::DeniedBy::Hide
+pub procage::DeniedBy::Layer
+pub procage::DeniedBy::Lifetime
+pub procage::DeniedBy::NotGranted
+pub procage::DeniedBy::OlderKernel
+pub procage::DeniedBy::Protect
+pub procage::DeniedBy::Unknown(alloc::string::String)
+impl core::clone::Clone for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::DeniedBy
+impl core::cmp::PartialEq for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::violation::DeniedBy
+pub fn procage::violation::DeniedBy::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::violation::DeniedBy
+impl core::marker::Forget for procage::violation::DeniedBy
+impl core::marker::Freeze for procage::violation::DeniedBy
+impl core::marker::Move for procage::violation::DeniedBy
+impl core::marker::Send for procage::violation::DeniedBy
+impl core::marker::Sync for procage::violation::DeniedBy
+impl core::marker::Unpin for procage::violation::DeniedBy
+impl core::marker::UnsafeUnpin for procage::violation::DeniedBy
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::DeniedBy
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::DeniedBy
+#[non_exhaustive] pub enum procage::GrantError
+pub procage::GrantError::CaseSensitive
+pub procage::GrantError::CaseSensitive::name: alloc::string::String
+pub procage::GrantError::CaseSensitive::path: std::path::PathBuf
+pub procage::GrantError::Covers
+pub procage::GrantError::Covers::hidden: std::path::PathBuf
+pub procage::GrantError::Covers::name: alloc::string::String
+pub procage::GrantError::CoversClass
+pub procage::GrantError::CoversClass::class: procage_policy::policy::HardDenyClass
+pub procage::GrantError::CoversClass::name: alloc::string::String
+pub procage::GrantError::Issue
+pub procage::GrantError::Issue::name: alloc::string::String
+pub procage::GrantError::Issue::path: alloc::string::String
+pub procage::GrantError::Missing
+pub procage::GrantError::Missing::error: core::io::error::Error
+pub procage::GrantError::Missing::name: alloc::string::String
+pub procage::GrantError::Missing::path: std::path::PathBuf
+pub procage::GrantError::Reserved
+pub procage::GrantError::Reserved::name: alloc::string::String
+pub procage::GrantError::TmpdirWithExec
+pub procage::GrantError::Undeclared
+pub procage::GrantError::Undeclared::name: alloc::string::String
+impl procage::GrantError
+pub fn procage::GrantError::hint(&self) -> core::option::Option<alloc::string::String>
+impl core::convert::From<procage::GrantError> for procage::CageError
+pub fn procage::CageError::from(procage::GrantError) -> Self
+impl core::convert::From<procage::GrantError> for procage::SpawnError
+pub fn procage::SpawnError::from(procage::GrantError) -> Self
+impl core::error::Error for procage::GrantError
+pub fn procage::GrantError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for procage::GrantError
+pub fn procage::GrantError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::GrantError
+pub fn procage::GrantError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::GrantError
+impl core::marker::Freeze for procage::GrantError
+impl core::marker::Move for procage::GrantError
+impl core::marker::Send for procage::GrantError
+impl core::marker::Sync for procage::GrantError
+impl core::marker::Unpin for procage::GrantError
+impl core::marker::UnsafeUnpin for procage::GrantError
+impl !core::panic::unwind_safe::RefUnwindSafe for procage::GrantError
+impl !core::panic::unwind_safe::UnwindSafe for procage::GrantError
+#[non_exhaustive] pub enum procage::HandoffKind
+pub procage::HandoffKind::Created
+pub procage::HandoffKind::Link
+pub procage::HandoffKind::Link::target: std::path::PathBuf
+pub procage::HandoffKind::Modified
+pub procage::HandoffKind::Repository
+impl core::clone::Clone for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::HandoffKind
+impl core::cmp::Ord for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::HandoffKind
+pub fn procage::audit::HandoffKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::HandoffKind
+impl core::marker::Forget for procage::audit::HandoffKind
+impl core::marker::Freeze for procage::audit::HandoffKind
+impl core::marker::Move for procage::audit::HandoffKind
+impl core::marker::Send for procage::audit::HandoffKind
+impl core::marker::Sync for procage::audit::HandoffKind
+impl core::marker::Unpin for procage::audit::HandoffKind
+impl core::marker::UnsafeUnpin for procage::audit::HandoffKind
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::HandoffKind
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::HandoffKind
+#[non_exhaustive] pub enum procage::LinkAudit
+pub procage::LinkAudit::Off
+pub procage::LinkAudit::Refuse
+pub procage::LinkAudit::Report
+impl core::clone::Clone for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::LinkAudit
+impl core::cmp::Ord for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::default() -> Self
+impl core::fmt::Debug for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::LinkAudit
+pub fn procage::audit::LinkAudit::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage::audit::LinkAudit
+impl core::marker::StructuralPartialEq for procage::audit::LinkAudit
+impl core::marker::Forget for procage::audit::LinkAudit
+impl core::marker::Freeze for procage::audit::LinkAudit
+impl core::marker::Move for procage::audit::LinkAudit
+impl core::marker::Send for procage::audit::LinkAudit
+impl core::marker::Sync for procage::audit::LinkAudit
+impl core::marker::Unpin for procage::audit::LinkAudit
+impl core::marker::UnsafeUnpin for procage::audit::LinkAudit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::LinkAudit
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::LinkAudit
+#[non_exhaustive] pub enum procage::ReceiptBackend
+pub procage::ReceiptBackend::Linux
+pub procage::ReceiptBackend::Linux::errata: u32
+pub procage::ReceiptBackend::Linux::kernel: alloc::string::String
+pub procage::ReceiptBackend::Linux::landlock_abi: u8
+pub procage::ReceiptBackend::Linux::network: alloc::string::String
+pub procage::ReceiptBackend::Linux::tier: alloc::string::String
+pub procage::ReceiptBackend::MacOs
+pub procage::ReceiptBackend::MacOs::apply: alloc::string::String
+pub procage::ReceiptBackend::MacOs::os_build: alloc::string::String
+pub procage::ReceiptBackend::MacOs::os_release: alloc::string::String
+impl core::clone::Clone for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptBackend
+impl core::cmp::PartialEq for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptBackend
+impl serde_core::ser::Serialize for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptBackend
+pub fn procage::receipt::ReceiptBackend::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptBackend
+impl core::marker::Freeze for procage::receipt::ReceiptBackend
+impl core::marker::Move for procage::receipt::ReceiptBackend
+impl core::marker::Send for procage::receipt::ReceiptBackend
+impl core::marker::Sync for procage::receipt::ReceiptBackend
+impl core::marker::Unpin for procage::receipt::ReceiptBackend
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptBackend
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptBackend
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptBackend
+#[non_exhaustive] pub enum procage::ReceiptCoverage
+pub procage::ReceiptCoverage::Observed
+pub procage::ReceiptCoverage::Off
+pub procage::ReceiptCoverage::SystemCalls
+pub procage::ReceiptCoverage::Unavailable
+pub procage::ReceiptCoverage::Unsupported
+impl core::clone::Clone for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptCoverage
+impl core::cmp::PartialEq for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptCoverage
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptCoverage
+impl serde_core::ser::Serialize for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptCoverage
+pub fn procage::receipt::ReceiptCoverage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptCoverage
+impl core::marker::Freeze for procage::receipt::ReceiptCoverage
+impl core::marker::Move for procage::receipt::ReceiptCoverage
+impl core::marker::Send for procage::receipt::ReceiptCoverage
+impl core::marker::Sync for procage::receipt::ReceiptCoverage
+impl core::marker::Unpin for procage::receipt::ReceiptCoverage
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptCoverage
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptCoverage
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptCoverage
+#[non_exhaustive] pub enum procage::ReceiptError
+pub procage::ReceiptError::Invalid(alloc::string::String)
+pub procage::ReceiptError::UnsupportedVersion(u64)
+impl core::error::Error for procage::receipt::ReceiptError
+impl core::fmt::Debug for procage::receipt::ReceiptError
+pub fn procage::receipt::ReceiptError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::receipt::ReceiptError
+pub fn procage::receipt::ReceiptError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::receipt::ReceiptError
+impl core::marker::Freeze for procage::receipt::ReceiptError
+impl core::marker::Move for procage::receipt::ReceiptError
+impl core::marker::Send for procage::receipt::ReceiptError
+impl core::marker::Sync for procage::receipt::ReceiptError
+impl core::marker::Unpin for procage::receipt::ReceiptError
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptError
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptError
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptError
+pub enum procage::ReceiptPath
+pub procage::ReceiptPath::Bytes(alloc::vec::Vec<u8>)
+pub procage::ReceiptPath::Text(alloc::string::String)
+impl core::clone::Clone for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptPath
+impl core::cmp::PartialEq for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::eq(&self, &Self) -> bool
+impl core::convert::From<&std::path::Path> for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::from(&std::path::Path) -> Self
+impl core::fmt::Debug for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptPath
+impl serde_core::ser::Serialize for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptPath
+pub fn procage::receipt::ReceiptPath::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptPath
+impl core::marker::Freeze for procage::receipt::ReceiptPath
+impl core::marker::Move for procage::receipt::ReceiptPath
+impl core::marker::Send for procage::receipt::ReceiptPath
+impl core::marker::Sync for procage::receipt::ReceiptPath
+impl core::marker::Unpin for procage::receipt::ReceiptPath
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptPath
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptPath
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptPath
+#[non_exhaustive] pub enum procage::SpawnError
+pub procage::SpawnError::AlreadySandboxed
+pub procage::SpawnError::Apply
+pub procage::SpawnError::Apply::errno: i32
+pub procage::SpawnError::Apply::step: procage::Step
+pub procage::SpawnError::Compile
+pub procage::SpawnError::Compile::message: alloc::string::String
+pub procage::SpawnError::Fd
+pub procage::SpawnError::Fd::fd: i32
+pub procage::SpawnError::Gaps(alloc::vec::Vec<procage_policy::lower::CapabilityGap>)
+pub procage::SpawnError::Grant(procage::GrantError)
+pub procage::SpawnError::GroupLeader
+pub procage::SpawnError::HardLinks(alloc::vec::Vec<procage::audit::LinkFinding>)
+pub procage::SpawnError::Interpreter
+pub procage::SpawnError::Interpreter::program: std::path::PathBuf
+pub procage::SpawnError::Interpreter::reason: alloc::string::String
+pub procage::SpawnError::Io(core::io::error::Error)
+pub procage::SpawnError::MountMoved
+pub procage::SpawnError::MountMoved::link: core::option::Option<std::path::PathBuf>
+pub procage::SpawnError::MountMoved::path: std::path::PathBuf
+pub procage::SpawnError::NoRuntime
+pub procage::SpawnError::Path
+pub procage::SpawnError::Path::error: core::io::error::Error
+pub procage::SpawnError::Path::path: std::path::PathBuf
+pub procage::SpawnError::Script
+pub procage::SpawnError::Script::program: std::path::PathBuf
+pub procage::SpawnError::Tmpdir(core::io::error::Error)
+pub procage::SpawnError::Unsupported(procage::Unsupported)
+pub procage::SpawnError::Walk
+pub procage::SpawnError::Walk::limit: usize
+pub procage::SpawnError::Walk::root: std::path::PathBuf
+pub procage::SpawnError::Workdir
+pub procage::SpawnError::Workdir::error: core::io::error::Error
+pub procage::SpawnError::Workdir::path: std::path::PathBuf
+impl procage::SpawnError
+pub fn procage::SpawnError::hint(&self) -> core::option::Option<alloc::string::String>
+impl core::convert::From<procage::GrantError> for procage::SpawnError
+pub fn procage::SpawnError::from(procage::GrantError) -> Self
+impl core::convert::From<procage::Unsupported> for procage::SpawnError
+pub fn procage::SpawnError::from(procage::Unsupported) -> Self
+impl core::error::Error for procage::SpawnError
+pub fn procage::SpawnError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for procage::SpawnError
+pub fn procage::SpawnError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::SpawnError
+pub fn procage::SpawnError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::SpawnError
+impl core::marker::Freeze for procage::SpawnError
+impl core::marker::Move for procage::SpawnError
+impl core::marker::Send for procage::SpawnError
+impl core::marker::Sync for procage::SpawnError
+impl core::marker::Unpin for procage::SpawnError
+impl core::marker::UnsafeUnpin for procage::SpawnError
+impl !core::panic::unwind_safe::RefUnwindSafe for procage::SpawnError
+impl !core::panic::unwind_safe::UnwindSafe for procage::SpawnError
+#[non_exhaustive] pub enum procage::Step
+pub procage::Step::Apply
+pub procage::Step::Capabilities
+pub procage::Step::Consume
+pub procage::Step::Fds
+pub procage::Step::IdMap
+pub procage::Step::Landlock
+pub procage::Step::Lifetime
+pub procage::Step::Listener
+pub procage::Step::Mounts
+pub procage::Step::Namespaces
+pub procage::Step::NoNewPrivs
+pub procage::Step::Rlimit
+pub procage::Step::Seccomp
+pub procage::Step::Session
+pub procage::Step::Verify
+impl core::clone::Clone for procage::Step
+pub fn procage::Step::clone(&self) -> Self
+impl core::cmp::Eq for procage::Step
+impl core::cmp::PartialEq for procage::Step
+pub fn procage::Step::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::Step
+pub fn procage::Step::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::Step
+pub fn procage::Step::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::Step
+pub fn procage::Step::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage::Step
+impl core::marker::StructuralPartialEq for procage::Step
+impl core::marker::Forget for procage::Step
+impl core::marker::Freeze for procage::Step
+impl core::marker::Move for procage::Step
+impl core::marker::Send for procage::Step
+impl core::marker::Sync for procage::Step
+impl core::marker::Unpin for procage::Step
+impl core::marker::UnsafeUnpin for procage::Step
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Step
+impl core::panic::unwind_safe::UnwindSafe for procage::Step
+#[non_exhaustive] pub enum procage::Unsupported
+pub procage::Unsupported::ApplyMethod
+pub procage::Unsupported::ApplyMethod::detail: alloc::string::String
+pub procage::Unsupported::ApplyMethod::os_build: alloc::string::String
+pub procage::Unsupported::EnvClear
+pub procage::Unsupported::ExecThreads
+pub procage::Unsupported::ExecThreads::threads: usize
+pub procage::Unsupported::Landlock
+pub procage::Unsupported::Landlock::abi: u8
+pub procage::Unsupported::Landlock::needed: u8
+pub procage::Unsupported::RunMarker
+pub procage::Unsupported::RunMarker::detail: alloc::string::String
+pub procage::Unsupported::RunMarker::os_build: alloc::string::String
+pub procage::Unsupported::Setting
+pub procage::Unsupported::Setting::setting: &'static str
+pub procage::Unsupported::Symbol
+pub procage::Unsupported::Symbol::os_build: alloc::string::String
+pub procage::Unsupported::Symbol::symbol: &'static str
+pub procage::Unsupported::Syscall
+pub procage::Unsupported::Syscall::name: alloc::string::String
+pub procage::Unsupported::Tier
+pub procage::Unsupported::Tier::requested: procage_policy::lower::Tier
+pub procage::Unsupported::Tier::userns_errno: core::option::Option<i32>
+impl procage::Unsupported
+pub fn procage::Unsupported::hint(&self) -> core::option::Option<alloc::string::String>
+impl core::clone::Clone for procage::Unsupported
+pub fn procage::Unsupported::clone(&self) -> Self
+impl core::cmp::Eq for procage::Unsupported
+impl core::cmp::PartialEq for procage::Unsupported
+pub fn procage::Unsupported::eq(&self, &Self) -> bool
+impl core::convert::From<procage::Unsupported> for procage::CageError
+pub fn procage::CageError::from(procage::Unsupported) -> Self
+impl core::convert::From<procage::Unsupported> for procage::SpawnError
+pub fn procage::SpawnError::from(procage::Unsupported) -> Self
+impl core::error::Error for procage::Unsupported
+impl core::fmt::Debug for procage::Unsupported
+pub fn procage::Unsupported::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::Unsupported
+pub fn procage::Unsupported::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::Unsupported
+impl core::marker::Forget for procage::Unsupported
+impl core::marker::Freeze for procage::Unsupported
+impl core::marker::Move for procage::Unsupported
+impl core::marker::Send for procage::Unsupported
+impl core::marker::Sync for procage::Unsupported
+impl core::marker::Unpin for procage::Unsupported
+impl core::marker::UnsafeUnpin for procage::Unsupported
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Unsupported
+impl core::panic::unwind_safe::UnwindSafe for procage::Unsupported
+#[non_exhaustive] pub enum procage::ViolationKind
+pub procage::ViolationKind::Connect
+pub procage::ViolationKind::Exec
+pub procage::ViolationKind::Other
+pub procage::ViolationKind::Read
+pub procage::ViolationKind::Signal
+pub procage::ViolationKind::Write
+impl procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::as_str(self) -> &'static str
+impl core::clone::Clone for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::ViolationKind
+impl core::cmp::PartialEq for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::violation::ViolationKind
+pub fn procage::violation::ViolationKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage::violation::ViolationKind
+impl core::marker::StructuralPartialEq for procage::violation::ViolationKind
+impl core::marker::Forget for procage::violation::ViolationKind
+impl core::marker::Freeze for procage::violation::ViolationKind
+impl core::marker::Move for procage::violation::ViolationKind
+impl core::marker::Send for procage::violation::ViolationKind
+impl core::marker::Sync for procage::violation::ViolationKind
+impl core::marker::Unpin for procage::violation::ViolationKind
+impl core::marker::UnsafeUnpin for procage::violation::ViolationKind
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::ViolationKind
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::ViolationKind
+pub struct procage::AsyncChild(_)
+impl procage::AsyncChild
+pub fn procage::AsyncChild::as_std(&self) -> &tokio::process::Child
+pub fn procage::AsyncChild::audit(&mut self) -> core::option::Option<procage::audit::Audit>
+pub fn procage::AsyncChild::detach(self) -> tokio::process::Child
+pub fn procage::AsyncChild::dropped_env(&self) -> &[alloc::string::String]
+pub fn procage::AsyncChild::id(&self) -> core::option::Option<u32>
+pub async fn procage::AsyncChild::kill(&mut self) -> core::io::error::Result<()>
+pub async fn procage::AsyncChild::output(self) -> core::io::error::Result<procage::Output>
+pub async fn procage::AsyncChild::output_timeout(self, core::time::Duration) -> core::io::error::Result<procage::Output>
+pub fn procage::AsyncChild::receipt(&mut self) -> core::option::Option<procage::receipt::Receipt>
+pub fn procage::AsyncChild::take_pty(&mut self) -> core::option::Option<procage::Pty>
+pub fn procage::AsyncChild::take_stderr(&mut self) -> core::option::Option<tokio::process::ChildStderr>
+pub fn procage::AsyncChild::take_stdin(&mut self) -> core::option::Option<tokio::process::ChildStdin>
+pub fn procage::AsyncChild::take_stdout(&mut self) -> core::option::Option<tokio::process::ChildStdout>
+pub fn procage::AsyncChild::tmpdir(&self) -> core::option::Option<&std::path::Path>
+pub fn procage::AsyncChild::try_wait(&mut self) -> core::io::error::Result<core::option::Option<std::process::ExitStatus>>
+pub fn procage::AsyncChild::violation_receiver(&mut self) -> core::option::Option<std::sync::mpsc::Receiver<procage::violation::Violation>>
+pub fn procage::AsyncChild::violation_stream(&mut self) -> core::option::Option<procage::violation::ViolationStream>
+pub fn procage::AsyncChild::violations(&mut self) -> procage::violation::Violations
+pub async fn procage::AsyncChild::wait(&mut self) -> core::io::error::Result<std::process::ExitStatus>
+pub async fn procage::AsyncChild::wait_timeout(&mut self, core::time::Duration) -> core::io::error::Result<core::option::Option<std::process::ExitStatus>>
+impl core::fmt::Debug for procage::AsyncChild
+pub fn procage::AsyncChild::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::AsyncChild
+impl !core::marker::Freeze for procage::AsyncChild
+impl core::marker::Move for procage::AsyncChild
+impl core::marker::Send for procage::AsyncChild
+impl core::marker::Sync for procage::AsyncChild
+impl core::marker::Unpin for procage::AsyncChild
+impl core::marker::UnsafeUnpin for procage::AsyncChild
+impl core::panic::unwind_safe::RefUnwindSafe for procage::AsyncChild
+impl core::panic::unwind_safe::UnwindSafe for procage::AsyncChild
+#[non_exhaustive] pub struct procage::Audit
+pub procage::Audit::handoff: core::option::Option<alloc::vec::Vec<procage::audit::HandoffFinding>>
+pub procage::Audit::handoff_complete: bool
+pub procage::Audit::handoff_visited: usize
+pub procage::Audit::links: alloc::vec::Vec<procage::audit::LinkFinding>
+pub procage::Audit::links_complete: bool
+pub procage::Audit::links_exempt: alloc::vec::Vec<std::path::PathBuf>
+pub procage::Audit::links_visited: usize
+pub procage::Audit::mode: procage::audit::LinkAudit
+impl core::clone::Clone for procage::audit::Audit
+pub fn procage::audit::Audit::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::Audit
+impl core::cmp::PartialEq for procage::audit::Audit
+pub fn procage::audit::Audit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::audit::Audit
+pub fn procage::audit::Audit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::audit::Audit
+impl core::marker::Forget for procage::audit::Audit
+impl core::marker::Freeze for procage::audit::Audit
+impl core::marker::Move for procage::audit::Audit
+impl core::marker::Send for procage::audit::Audit
+impl core::marker::Sync for procage::audit::Audit
+impl core::marker::Unpin for procage::audit::Audit
+impl core::marker::UnsafeUnpin for procage::audit::Audit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::Audit
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::Audit
+pub struct procage::Cage
+impl procage::Cage
+pub fn procage::Cage::exec(&self, &mut std::process::Command, &procage::SpawnArgs<'_>) -> procage::SpawnError
+pub fn procage::Cage::exec_session(&self, &mut std::process::Command, &procage::SpawnArgs<'_>) -> procage::SpawnError
+pub fn procage::Cage::explain(&self, procage_policy::explain::Op, impl core::convert::AsRef<std::path::Path>) -> core::result::Result<procage_policy::explain::Answer, procage::CageError>
+pub fn procage::Cage::explain_with(&self, procage_policy::explain::Op, impl core::convert::AsRef<std::path::Path>, &procage::SpawnArgs<'_>) -> core::result::Result<procage_policy::explain::Answer, procage::CageError>
+pub fn procage::Cage::fit(&procage_policy::policy::Policy, &procage::CageOptions, &procage_policy::lower::fit::Relax) -> core::result::Result<(procage::Cage, alloc::vec::Vec<procage_policy::lower::fit::Relaxed>), procage::CageError>
+pub fn procage::Cage::new(&procage_policy::policy::Policy) -> core::result::Result<procage::Cage, procage::CageError>
+pub fn procage::Cage::spawn(&self, &mut std::process::Command) -> core::result::Result<procage::Child, procage::SpawnError>
+pub fn procage::Cage::spawn_with(&self, &mut std::process::Command, &procage::SpawnArgs<'_>) -> core::result::Result<procage::Child, procage::SpawnError>
+pub fn procage::Cage::with_options(&procage_policy::policy::Policy, &procage::CageOptions) -> core::result::Result<procage::Cage, procage::CageError>
+impl procage::Cage
+pub fn procage::Cage::output(&self, &mut std::process::Command) -> core::result::Result<procage::Output, procage::SpawnError>
+impl procage::Cage
+pub fn procage::Cage::spawn_async(&self, &mut tokio::process::Command) -> core::result::Result<procage::AsyncChild, procage::SpawnError>
+pub fn procage::Cage::spawn_async_with(&self, &mut tokio::process::Command, &procage::SpawnArgs<'_>) -> core::result::Result<procage::AsyncChild, procage::SpawnError>
+impl core::clone::Clone for procage::Cage
+pub fn procage::Cage::clone(&self) -> Self
+impl core::fmt::Debug for procage::Cage
+pub fn procage::Cage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl procage::linux::CageExt for procage::Cage
+pub fn procage::Cage::landlock_abi(&self) -> u8
+pub fn procage::Cage::plan(&self) -> &procage_policy::linux::LinuxPlan
+pub fn procage::Cage::tier(&self) -> procage_policy::lower::Tier
+impl core::marker::Forget for procage::Cage
+impl core::marker::Freeze for procage::Cage
+impl core::marker::Move for procage::Cage
+impl core::marker::Send for procage::Cage
+impl core::marker::Sync for procage::Cage
+impl core::marker::Unpin for procage::Cage
+impl core::marker::UnsafeUnpin for procage::Cage
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Cage
+impl core::panic::unwind_safe::UnwindSafe for procage::Cage
+pub struct procage::CageOptions
+impl procage::CageOptions
+pub fn procage::CageOptions::lower_options(&self) -> &procage_policy::lower::LowerOptions
+pub fn procage::CageOptions::with_handoff_audit(self) -> Self
+pub fn procage::CageOptions::with_link_audit(self, procage::audit::LinkAudit) -> Self
+pub fn procage::CageOptions::with_link_exemption(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_lower(self, procage_policy::lower::LowerOptions) -> Self
+pub fn procage::CageOptions::with_output_limit(self, usize) -> Self
+pub fn procage::CageOptions::with_policy_in_receipt(self) -> Self
+pub fn procage::CageOptions::with_proxy_limits(self, procage_proxy::Limits) -> Self
+pub fn procage::CageOptions::with_proxy_resolver(self, impl procage_proxy::resolve::Resolve) -> Self
+pub fn procage::CageOptions::with_violations(self) -> Self
+pub fn procage::CageOptions::with_walk_limit(self, usize) -> Self
+impl core::clone::Clone for procage::CageOptions
+pub fn procage::CageOptions::clone(&self) -> Self
+impl core::default::Default for procage::CageOptions
+pub fn procage::CageOptions::default() -> Self
+impl core::fmt::Debug for procage::CageOptions
+pub fn procage::CageOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl procage::linux::CageOptionsExt for procage::CageOptions
+pub fn procage::CageOptions::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_landlock_abi(self, u8) -> Self
+pub fn procage::CageOptions::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_tier(self, procage_policy::lower::Tier) -> Self
+impl core::marker::Forget for procage::CageOptions
+impl core::marker::Freeze for procage::CageOptions
+impl core::marker::Move for procage::CageOptions
+impl core::marker::Send for procage::CageOptions
+impl core::marker::Sync for procage::CageOptions
+impl core::marker::Unpin for procage::CageOptions
+impl core::marker::UnsafeUnpin for procage::CageOptions
+impl core::panic::unwind_safe::RefUnwindSafe for procage::CageOptions
+impl core::panic::unwind_safe::UnwindSafe for procage::CageOptions
+pub struct procage::Child
+impl procage::Child
+pub fn procage::Child::as_std(&self) -> &std::process::Child
+pub fn procage::Child::id(&self) -> u32
+pub fn procage::Child::output(self) -> core::io::error::Result<procage::Output>
+pub fn procage::Child::output_timeout(self, core::time::Duration) -> core::io::error::Result<procage::Output>
+pub fn procage::Child::take_stderr(&mut self) -> core::option::Option<std::process::ChildStderr>
+pub fn procage::Child::take_stdin(&mut self) -> core::option::Option<std::process::ChildStdin>
+pub fn procage::Child::take_stdout(&mut self) -> core::option::Option<std::process::ChildStdout>
+pub fn procage::Child::try_wait(&mut self) -> core::io::error::Result<core::option::Option<std::process::ExitStatus>>
+pub fn procage::Child::wait(&mut self) -> core::io::error::Result<std::process::ExitStatus>
+pub fn procage::Child::wait_timeout(&mut self, core::time::Duration) -> core::io::error::Result<core::option::Option<std::process::ExitStatus>>
+impl procage::Child
+pub fn procage::Child::audit(&mut self) -> core::option::Option<procage::audit::Audit>
+pub fn procage::Child::detach(self) -> std::process::Child
+pub fn procage::Child::dropped_env(&self) -> &[alloc::string::String]
+pub fn procage::Child::kill(&mut self) -> core::io::error::Result<()>
+pub fn procage::Child::receipt(&mut self) -> core::option::Option<procage::receipt::Receipt>
+pub fn procage::Child::take_pty(&mut self) -> core::option::Option<procage::Pty>
+pub fn procage::Child::tmpdir(&self) -> core::option::Option<&std::path::Path>
+pub fn procage::Child::violation_receiver(&mut self) -> core::option::Option<std::sync::mpsc::Receiver<procage::violation::Violation>>
+pub fn procage::Child::violations(&mut self) -> procage::violation::Violations
+impl core::fmt::Debug for procage::Child
+pub fn procage::Child::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for procage::Child
+pub fn procage::Child::drop(&mut self)
+impl core::marker::Forget for procage::Child
+impl !core::marker::Freeze for procage::Child
+impl core::marker::Move for procage::Child
+impl core::marker::Send for procage::Child
+impl core::marker::Sync for procage::Child
+impl core::marker::Unpin for procage::Child
+impl core::marker::UnsafeUnpin for procage::Child
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Child
+impl core::panic::unwind_safe::UnwindSafe for procage::Child
+#[non_exhaustive] pub struct procage::HandoffFinding
+pub procage::HandoffFinding::kind: procage::audit::HandoffKind
+pub procage::HandoffFinding::path: std::path::PathBuf
+impl core::clone::Clone for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::HandoffFinding
+impl core::cmp::Ord for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::HandoffFinding
+pub fn procage::audit::HandoffFinding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::HandoffFinding
+impl core::marker::Forget for procage::audit::HandoffFinding
+impl core::marker::Freeze for procage::audit::HandoffFinding
+impl core::marker::Move for procage::audit::HandoffFinding
+impl core::marker::Send for procage::audit::HandoffFinding
+impl core::marker::Sync for procage::audit::HandoffFinding
+impl core::marker::Unpin for procage::audit::HandoffFinding
+impl core::marker::UnsafeUnpin for procage::audit::HandoffFinding
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::HandoffFinding
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::HandoffFinding
+#[non_exhaustive] pub struct procage::LinkFinding
+pub procage::LinkFinding::links: u64
+pub procage::LinkFinding::path: std::path::PathBuf
+pub procage::LinkFinding::symbolic: bool
+impl core::clone::Clone for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::clone(&self) -> Self
+impl core::cmp::Eq for procage::audit::LinkFinding
+impl core::cmp::Ord for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage::audit::LinkFinding
+pub fn procage::audit::LinkFinding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for procage::audit::LinkFinding
+impl core::marker::Forget for procage::audit::LinkFinding
+impl core::marker::Freeze for procage::audit::LinkFinding
+impl core::marker::Move for procage::audit::LinkFinding
+impl core::marker::Send for procage::audit::LinkFinding
+impl core::marker::Sync for procage::audit::LinkFinding
+impl core::marker::Unpin for procage::audit::LinkFinding
+impl core::marker::UnsafeUnpin for procage::audit::LinkFinding
+impl core::panic::unwind_safe::RefUnwindSafe for procage::audit::LinkFinding
+impl core::panic::unwind_safe::UnwindSafe for procage::audit::LinkFinding
+#[non_exhaustive] pub struct procage::Output
+pub procage::Output::receipt: procage::receipt::Receipt
+pub procage::Output::status: std::process::ExitStatus
+pub procage::Output::stderr: alloc::vec::Vec<u8>
+pub procage::Output::stdout: alloc::vec::Vec<u8>
+pub procage::Output::timed_out: bool
+pub procage::Output::truncated: bool
+pub procage::Output::violations: procage::violation::Violations
+impl procage::Output
+pub fn procage::Output::success(&self) -> bool
+impl core::fmt::Debug for procage::Output
+pub fn procage::Output::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage::Output
+impl core::marker::Freeze for procage::Output
+impl core::marker::Move for procage::Output
+impl core::marker::Send for procage::Output
+impl core::marker::Sync for procage::Output
+impl core::marker::Unpin for procage::Output
+impl core::marker::UnsafeUnpin for procage::Output
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Output
+impl core::panic::unwind_safe::UnwindSafe for procage::Output
+pub struct procage::Pty
+impl procage::Pty
+pub fn procage::Pty::device(&self) -> &std::path::Path
+pub fn procage::Pty::set_size(&self, u16, u16) -> core::io::error::Result<()>
+impl alloc::io::read::Read for &procage::Pty
+pub fn &procage::Pty::read(&mut self, &mut [u8]) -> core::io::error::Result<usize>
+impl alloc::io::read::Read for procage::Pty
+pub fn procage::Pty::read(&mut self, &mut [u8]) -> core::io::error::Result<usize>
+impl core::convert::From<procage::Pty> for std::os::fd::owned::OwnedFd
+pub fn std::os::fd::owned::OwnedFd::from(procage::Pty) -> std::os::fd::owned::OwnedFd
+impl core::fmt::Debug for procage::Pty
+pub fn procage::Pty::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::io::write::Write for &procage::Pty
+pub fn &procage::Pty::flush(&mut self) -> core::io::error::Result<()>
+pub fn &procage::Pty::write(&mut self, &[u8]) -> core::io::error::Result<usize>
+impl core::io::write::Write for procage::Pty
+pub fn procage::Pty::flush(&mut self) -> core::io::error::Result<()>
+pub fn procage::Pty::write(&mut self, &[u8]) -> core::io::error::Result<usize>
+impl std::os::fd::owned::AsFd for procage::Pty
+pub fn procage::Pty::as_fd(&self) -> std::os::fd::owned::BorrowedFd<'_>
+impl std::os::fd::raw::AsRawFd for procage::Pty
+pub fn procage::Pty::as_raw_fd(&self) -> std::os::fd::raw::RawFd
+impl core::marker::Forget for procage::Pty
+impl core::marker::Freeze for procage::Pty
+impl core::marker::Move for procage::Pty
+impl core::marker::Send for procage::Pty
+impl core::marker::Sync for procage::Pty
+impl core::marker::Unpin for procage::Pty
+impl core::marker::UnsafeUnpin for procage::Pty
+impl core::panic::unwind_safe::RefUnwindSafe for procage::Pty
+impl core::panic::unwind_safe::UnwindSafe for procage::Pty
+#[non_exhaustive] pub struct procage::Receipt
+pub procage::Receipt::approximations: alloc::vec::Vec<procage::receipt::ReceiptApproximation>
+pub procage::Receipt::audit: procage::receipt::ReceiptAudit
+pub procage::Receipt::backend: procage::receipt::ReceiptBackend
+pub procage::Receipt::base: procage_policy::policy::Base
+pub procage::Receipt::base_revision: core::option::Option<alloc::string::String>
+pub procage::Receipt::enforced_as_written: bool
+pub procage::Receipt::exit: procage::receipt::ReceiptExit
+pub procage::Receipt::grants: alloc::vec::Vec<alloc::string::String>
+pub procage::Receipt::policy: core::option::Option<procage_policy::policy::Policy>
+pub procage::Receipt::policy_digest: alloc::string::String
+pub procage::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>
+pub procage::Receipt::procage: alloc::string::String
+pub procage::Receipt::relaxations: alloc::vec::Vec<procage::receipt::ReceiptRelaxation>
+pub procage::Receipt::version: u32
+pub procage::Receipt::violations: procage::receipt::ReceiptViolations
+pub procage::Receipt::waivers: alloc::vec::Vec<procage_policy::policy::HardDenyClass>
+impl procage::receipt::Receipt
+pub fn procage::receipt::Receipt::from_json(&str) -> core::result::Result<procage::receipt::Receipt, procage::receipt::ReceiptError>
+pub fn procage::receipt::Receipt::to_json(&self) -> alloc::string::String
+impl core::clone::Clone for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::clone(&self) -> Self
+impl core::cmp::PartialEq for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::Receipt
+impl serde_core::ser::Serialize for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::Receipt
+pub fn procage::receipt::Receipt::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::Receipt
+impl core::marker::Freeze for procage::receipt::Receipt
+impl core::marker::Move for procage::receipt::Receipt
+impl core::marker::Send for procage::receipt::Receipt
+impl core::marker::Sync for procage::receipt::Receipt
+impl core::marker::Unpin for procage::receipt::Receipt
+impl core::marker::UnsafeUnpin for procage::receipt::Receipt
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::Receipt
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::Receipt
+#[non_exhaustive] pub struct procage::ReceiptApproximation
+pub procage::ReceiptApproximation::construct: procage_policy::lower::Construct
+pub procage::ReceiptApproximation::note: alloc::string::String
+impl core::clone::Clone for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptApproximation
+impl core::cmp::PartialEq for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptApproximation
+impl serde_core::ser::Serialize for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptApproximation
+pub fn procage::receipt::ReceiptApproximation::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptApproximation
+impl core::marker::Freeze for procage::receipt::ReceiptApproximation
+impl core::marker::Move for procage::receipt::ReceiptApproximation
+impl core::marker::Send for procage::receipt::ReceiptApproximation
+impl core::marker::Sync for procage::receipt::ReceiptApproximation
+impl core::marker::Unpin for procage::receipt::ReceiptApproximation
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptApproximation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptApproximation
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptApproximation
+#[non_exhaustive] pub struct procage::ReceiptAudit
+pub procage::ReceiptAudit::handoff: core::option::Option<usize>
+pub procage::ReceiptAudit::handoff_complete: bool
+pub procage::ReceiptAudit::links: usize
+pub procage::ReceiptAudit::links_complete: bool
+pub procage::ReceiptAudit::links_mode: alloc::string::String
+pub procage::ReceiptAudit::paths: core::option::Option<alloc::vec::Vec<procage::receipt::ReceiptPath>>
+pub procage::ReceiptAudit::visited: usize
+impl core::clone::Clone for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptAudit
+impl core::cmp::PartialEq for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptAudit
+impl serde_core::ser::Serialize for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptAudit
+pub fn procage::receipt::ReceiptAudit::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptAudit
+impl core::marker::Freeze for procage::receipt::ReceiptAudit
+impl core::marker::Move for procage::receipt::ReceiptAudit
+impl core::marker::Send for procage::receipt::ReceiptAudit
+impl core::marker::Sync for procage::receipt::ReceiptAudit
+impl core::marker::Unpin for procage::receipt::ReceiptAudit
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptAudit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptAudit
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptAudit
+#[non_exhaustive] pub struct procage::ReceiptExit
+pub procage::ReceiptExit::code: core::option::Option<i32>
+pub procage::ReceiptExit::ended_by_caller: bool
+pub procage::ReceiptExit::signal: core::option::Option<i32>
+impl core::clone::Clone for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptExit
+impl core::cmp::PartialEq for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptExit
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptExit
+impl serde_core::ser::Serialize for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptExit
+pub fn procage::receipt::ReceiptExit::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptExit
+impl core::marker::Freeze for procage::receipt::ReceiptExit
+impl core::marker::Move for procage::receipt::ReceiptExit
+impl core::marker::Send for procage::receipt::ReceiptExit
+impl core::marker::Sync for procage::receipt::ReceiptExit
+impl core::marker::Unpin for procage::receipt::ReceiptExit
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptExit
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptExit
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptExit
+#[non_exhaustive] pub struct procage::ReceiptLift
+pub procage::ReceiptLift::landlock_abi: core::option::Option<u8>
+pub procage::ReceiptLift::tier1: bool
+pub procage::ReceiptLift::tier1_with_snapshot: bool
+impl core::clone::Clone for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptLift
+impl core::cmp::PartialEq for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptLift
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptLift
+impl serde_core::ser::Serialize for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptLift
+pub fn procage::receipt::ReceiptLift::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptLift
+impl core::marker::Freeze for procage::receipt::ReceiptLift
+impl core::marker::Move for procage::receipt::ReceiptLift
+impl core::marker::Send for procage::receipt::ReceiptLift
+impl core::marker::Sync for procage::receipt::ReceiptLift
+impl core::marker::Unpin for procage::receipt::ReceiptLift
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptLift
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptLift
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptLift
+#[non_exhaustive] pub struct procage::ReceiptRelaxation
+pub procage::ReceiptRelaxation::construct: procage_policy::lower::Construct
+pub procage::ReceiptRelaxation::lift: procage::receipt::ReceiptLift
+pub procage::ReceiptRelaxation::relaxation: alloc::string::String
+pub procage::ReceiptRelaxation::subject: core::option::Option<alloc::string::String>
+impl core::clone::Clone for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptRelaxation
+impl core::cmp::PartialEq for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptRelaxation
+impl serde_core::ser::Serialize for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptRelaxation
+pub fn procage::receipt::ReceiptRelaxation::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptRelaxation
+impl core::marker::Freeze for procage::receipt::ReceiptRelaxation
+impl core::marker::Move for procage::receipt::ReceiptRelaxation
+impl core::marker::Send for procage::receipt::ReceiptRelaxation
+impl core::marker::Sync for procage::receipt::ReceiptRelaxation
+impl core::marker::Unpin for procage::receipt::ReceiptRelaxation
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRelaxation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRelaxation
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRelaxation
+#[non_exhaustive] pub struct procage::ReceiptViolations
+pub procage::ReceiptViolations::complete: bool
+pub procage::ReceiptViolations::count: core::option::Option<usize>
+pub procage::ReceiptViolations::coverage: procage::receipt::ReceiptCoverage
+pub procage::ReceiptViolations::dropped: u64
+pub procage::ReceiptViolations::reason: core::option::Option<alloc::string::String>
+impl core::clone::Clone for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptViolations
+impl core::cmp::PartialEq for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptViolations
+impl serde_core::ser::Serialize for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptViolations
+pub fn procage::receipt::ReceiptViolations::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptViolations
+impl core::marker::Freeze for procage::receipt::ReceiptViolations
+impl core::marker::Move for procage::receipt::ReceiptViolations
+impl core::marker::Send for procage::receipt::ReceiptViolations
+impl core::marker::Sync for procage::receipt::ReceiptViolations
+impl core::marker::Unpin for procage::receipt::ReceiptViolations
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptViolations
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptViolations
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptViolations
+pub struct procage::SpawnArgs<'fd>
+impl<'fd> procage::SpawnArgs<'fd>
+pub fn procage::SpawnArgs<'fd>::fd(self, std::os::fd::owned::BorrowedFd<'fd>) -> Self
+pub fn procage::SpawnArgs<'fd>::fds(self, impl core::iter::traits::collect::IntoIterator<Item = std::os::fd::owned::BorrowedFd<'fd>>) -> Self
+pub fn procage::SpawnArgs<'fd>::grant(self, &str, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::SpawnArgs<'fd>::new() -> Self
+impl<'fd> core::clone::Clone for procage::SpawnArgs<'fd>
+pub fn procage::SpawnArgs<'fd>::clone(&self) -> Self
+impl<'fd> core::default::Default for procage::SpawnArgs<'fd>
+pub fn procage::SpawnArgs<'fd>::default() -> Self
+impl<'fd> core::fmt::Debug for procage::SpawnArgs<'fd>
+pub fn procage::SpawnArgs<'fd>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'fd> core::marker::Forget for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::Freeze for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::Move for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::Send for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::Sync for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::Unpin for procage::SpawnArgs<'fd>
+impl<'fd> core::marker::UnsafeUnpin for procage::SpawnArgs<'fd>
+impl<'fd> core::panic::unwind_safe::RefUnwindSafe for procage::SpawnArgs<'fd>
+impl<'fd> core::panic::unwind_safe::UnwindSafe for procage::SpawnArgs<'fd>
+#[non_exhaustive] pub struct procage::Violation
+pub procage::Violation::denied_by: procage::violation::DeniedBy
+pub procage::Violation::kind: procage::violation::ViolationKind
+pub procage::Violation::operation: alloc::string::String
+pub procage::Violation::pid: u32
+pub procage::Violation::process: alloc::string::String
+pub procage::Violation::received: std::time::SystemTime
+pub procage::Violation::repeats: u32
+pub procage::Violation::target: core::option::Option<alloc::string::String>
+impl procage::violation::Violation
+pub fn procage::violation::Violation::new(procage::violation::ViolationKind, core::option::Option<alloc::string::String>, procage::violation::DeniedBy) -> procage::violation::Violation
+impl core::clone::Clone for procage::violation::Violation
+pub fn procage::violation::Violation::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Violation
+impl core::cmp::PartialEq for procage::violation::Violation
+pub fn procage::violation::Violation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Violation
+pub fn procage::violation::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage::violation::Violation
+pub fn procage::violation::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage::violation::Violation
+impl core::marker::Forget for procage::violation::Violation
+impl core::marker::Freeze for procage::violation::Violation
+impl core::marker::Move for procage::violation::Violation
+impl core::marker::Send for procage::violation::Violation
+impl core::marker::Sync for procage::violation::Violation
+impl core::marker::Unpin for procage::violation::Violation
+impl core::marker::UnsafeUnpin for procage::violation::Violation
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Violation
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Violation
+pub struct procage::ViolationStream
+impl procage::violation::ViolationStream
+pub async fn procage::violation::ViolationStream::next(&mut self) -> core::option::Option<procage::violation::Violation>
+impl core::fmt::Debug for procage::violation::ViolationStream
+pub fn procage::violation::ViolationStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl futures_core::stream::Stream for procage::violation::ViolationStream
+pub type procage::violation::ViolationStream::Item = procage::violation::Violation
+pub fn procage::violation::ViolationStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<procage::violation::Violation>>
+impl core::marker::Forget for procage::violation::ViolationStream
+impl core::marker::Freeze for procage::violation::ViolationStream
+impl core::marker::Move for procage::violation::ViolationStream
+impl core::marker::Send for procage::violation::ViolationStream
+impl core::marker::Sync for procage::violation::ViolationStream
+impl core::marker::Unpin for procage::violation::ViolationStream
+impl core::marker::UnsafeUnpin for procage::violation::ViolationStream
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::ViolationStream
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::ViolationStream
+pub struct procage::Violations
+impl procage::violation::Violations
+pub fn procage::violation::Violations::complete(&self) -> bool
+pub fn procage::violation::Violations::coverage(&self) -> &procage::violation::Coverage
+pub fn procage::violation::Violations::dropped(&self) -> u64
+pub fn procage::violation::Violations::is_empty(&self) -> bool
+pub fn procage::violation::Violations::iter(&self) -> core::slice::iter::Iter<'_, procage::violation::Violation>
+pub fn procage::violation::Violations::len(&self) -> usize
+impl core::clone::Clone for procage::violation::Violations
+pub fn procage::violation::Violations::clone(&self) -> Self
+impl core::cmp::Eq for procage::violation::Violations
+impl core::cmp::PartialEq for procage::violation::Violations
+pub fn procage::violation::Violations::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::violation::Violations
+pub fn procage::violation::Violations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::iter::traits::collect::IntoIterator for procage::violation::Violations
+pub type procage::violation::Violations::IntoIter = alloc::vec::into_iter::IntoIter<procage::violation::Violation>
+pub type procage::violation::Violations::Item = procage::violation::Violation
+pub fn procage::violation::Violations::into_iter(self) -> Self::IntoIter
+impl core::marker::StructuralPartialEq for procage::violation::Violations
+impl<'a> core::iter::traits::collect::IntoIterator for &'a procage::violation::Violations
+pub type &'a procage::violation::Violations::IntoIter = core::slice::iter::Iter<'a, procage::violation::Violation>
+pub type &'a procage::violation::Violations::Item = &'a procage::violation::Violation
+pub fn &'a procage::violation::Violations::into_iter(self) -> Self::IntoIter
+impl core::marker::Forget for procage::violation::Violations
+impl core::marker::Freeze for procage::violation::Violations
+impl core::marker::Move for procage::violation::Violations
+impl core::marker::Send for procage::violation::Violations
+impl core::marker::Sync for procage::violation::Violations
+impl core::marker::Unpin for procage::violation::Violations
+impl core::marker::UnsafeUnpin for procage::violation::Violations
+impl core::panic::unwind_safe::RefUnwindSafe for procage::violation::Violations
+impl core::panic::unwind_safe::UnwindSafe for procage::violation::Violations
+pub fn procage::base_revision(procage_policy::policy::Base, procage_policy::base::BaseSystem) -> core::option::Option<alloc::string::String>
+pub fn procage::end_session(u32)
+pub fn procage::policy_digest(&procage_policy::policy::Policy) -> alloc::string::String
+pub fn procage::suggest(&procage_policy::policy::Policy, &procage::violation::Violation) -> core::option::Option<procage_policy::suggest::Suggestion>

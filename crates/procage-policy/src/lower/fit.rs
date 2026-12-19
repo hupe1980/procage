@@ -211,6 +211,7 @@ fn relax_one(policy: &mut Policy, gap: &CapabilityGap, r: Relaxation) -> bool {
 /// possibly only with the spawn snapshot accepted, a newer Landlock ABI, or
 /// either. Neither means unknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Lift {
     /// Tier T1 at the same ABI lifts it.
     pub tier1: bool,
@@ -224,6 +225,15 @@ pub struct Lift {
 }
 
 impl Lift {
+    /// A lift, for a backend that knows one lowering does not.
+    pub fn new(tier1: bool, tier1_with_snapshot: bool, landlock_abi: Option<u8>) -> Lift {
+        Lift {
+            tier1,
+            tier1_with_snapshot,
+            landlock_abi,
+        }
+    }
+
     /// Whether anything known lifts the gap.
     pub fn is_known(&self) -> bool {
         self.tier1 || self.landlock_abi.is_some()
@@ -302,6 +312,7 @@ pub fn lift(policy: &Policy, gap: &CapabilityGap, options: &LowerOptions, max_ab
 /// A gap that fitting relaxed: what was refused, what changed, and what
 /// would lift it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Relaxed {
     /// The gap the host reported.
     pub gap: CapabilityGap,
@@ -309,6 +320,17 @@ pub struct Relaxed {
     pub relaxation: Relaxation,
     /// What would make the construct enforceable.
     pub lift: Lift,
+}
+
+impl Relaxed {
+    /// A relaxed gap, for a backend that applies [`Relax`] itself.
+    pub fn new(gap: CapabilityGap, relaxation: Relaxation, lift: Lift) -> Relaxed {
+        Relaxed {
+            gap,
+            relaxation,
+            lift,
+        }
+    }
 }
 
 impl fmt::Display for Relaxed {

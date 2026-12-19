@@ -227,12 +227,9 @@ impl Cage {
                 .apply(&mut fitted, &gaps)
                 .map_err(|rest| CageError::Lower(LowerError::Gaps(rest)))?;
             relaxed.extend(done.into_iter().map(|(gap, relaxation)| {
-                Relaxed {
-                    lift: backend_lift(&gap, &options.lower)
-                        .unwrap_or_else(|| lift(policy, &gap, &options.lower, BACKEND_MAX_ABI)),
-                    gap,
-                    relaxation,
-                }
+                let lift = backend_lift(&gap, &options.lower)
+                    .unwrap_or_else(|| lift(policy, &gap, &options.lower, BACKEND_MAX_ABI));
+                Relaxed::new(gap, relaxation, lift)
             }));
         }
         Cage::with_options(&fitted, options).map(|cage| cage.relaxed(&fitted, options, relaxed))
@@ -358,11 +355,11 @@ impl Cage {
                 )])));
             }
             plan.seccomp.retain(|r| !is_exec_supervision(r));
-            plan.degradations.push(Degradation {
-                construct: Construct::ExecNever,
+            plan.degradations.push(Degradation::new(
+                Construct::ExecNever,
                 target,
-                note: EXEC_NEVER_UNSUPERVISED,
-            });
+                EXEC_NEVER_UNSUPERVISED,
+            ));
             plan.degradations.sort();
         }
         let supervised_exec = supervises_exec(&plan.seccomp);
@@ -396,12 +393,12 @@ impl Cage {
         {
             use procage_policy::linux::{Condition, SeccompRule, Syscall};
             let mut rules = unsupervised_rules.clone();
-            rules.push(SeccompRule {
-                syscall: Syscall::Setpgid,
-                condition: Condition::Always,
-                action: Action::Eperm,
-                reason: Some(procage_policy::DenyReason::Lifetime),
-            });
+            rules.push(SeccompRule::new(
+                Syscall::Setpgid,
+                Condition::Always,
+                Action::Eperm,
+                Some(procage_policy::DenyReason::Lifetime),
+            ));
             Some(Arc::from(
                 seccomp::build(&rules, &seccomp::NATIVE, false)
                     .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
@@ -766,11 +763,11 @@ impl Cage {
             addrs.push(listener.local_addr().map_err(SpawnError::Io)?);
         }
         Ok(supervisor::Net {
-            rule: procage_policy::linux::endpoint::Rule {
-                net: net.supervised.clone(),
-                listeners: addrs,
-                unprivileged_from: net.unprivileged_from,
-            },
+            rule: procage_policy::linux::endpoint::Rule::new(
+                net.supervised.clone(),
+                addrs,
+                net.unprivileged_from,
+            ),
             backstop: net.backstop,
             child_socket: child_end.as_raw_fd(),
             keep: keep.clone(),
@@ -985,16 +982,16 @@ impl Cage {
         // The calling process cannot enter a PID namespace: only its
         // children would.
         if self.plan.namespaces.is_some_and(|ns| ns.pid) {
-            return SpawnError::Gaps(vec![procage_policy::CapabilityGap {
-                construct: Construct::SignalsSelfAndChildren,
-                target: self.target(),
-                kind: procage_policy::GapKind::Unsupported,
-                subject: Some(
+            return SpawnError::Gaps(vec![procage_policy::CapabilityGap::new(
+                Construct::SignalsSelfAndChildren,
+                self.target(),
+                procage_policy::GapKind::Unsupported,
+                Some(
                     "Cage::exec cannot start the run's PID namespace, which keeps signals \
                      within the run below Landlock ABI 6"
                         .into(),
                 ),
-            }]);
+            )]);
         }
         let threads = sys::thread_count();
         if self.plan.namespaces.is_some() && threads > 1 {
@@ -1177,15 +1174,15 @@ impl Cage {
         );
         let mut outcome = services::decide(&self.plan, &found, &self.allowed);
         if outcome.scope && !services::scoped(&self.plan) {
-            outcome.gaps.push(procage_policy::CapabilityGap {
-                construct: Construct::HdServiceHandoff,
-                target: Target::Linux {
+            outcome.gaps.push(procage_policy::CapabilityGap::new(
+                Construct::HdServiceHandoff,
+                Target::Linux {
                     tier: self.plan.tier,
                     landlock_abi: self.plan.landlock_abi,
                 },
-                kind: procage_policy::GapKind::Unsupported,
-                subject: Some("an abstract bus that appeared after the cage was made".into()),
-            });
+                procage_policy::GapKind::Unsupported,
+                Some("an abstract bus that appeared after the cage was made".into()),
+            ));
         }
         if !outcome.gaps.is_empty() {
             outcome.gaps.sort();
@@ -1337,12 +1334,12 @@ fn unsupervisable() -> Option<String> {
 /// The gap of signals kept within the run by its supervisor (tier T2 below
 /// Landlock ABI 6) where this host or entry point cannot run one.
 fn signals_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
-    procage_policy::CapabilityGap {
-        construct: Construct::SignalsSelfAndChildren,
+    procage_policy::CapabilityGap::new(
+        Construct::SignalsSelfAndChildren,
         target,
-        kind: procage_policy::GapKind::Unsupported,
-        subject: Some(why),
-    }
+        procage_policy::GapKind::Unsupported,
+        Some(why),
+    )
 }
 
 /// Whether `rules` hand `execve` to the run's supervisor (`Exec::Never`).
@@ -1390,15 +1387,15 @@ struct CageNet {
 
 /// The gap of a supervised network this host or entry point cannot serve.
 fn net_gap(net: &SupervisedNet, target: Target, why: String) -> procage_policy::CapabilityGap {
-    procage_policy::CapabilityGap {
-        construct: match net {
+    procage_policy::CapabilityGap::new(
+        match net {
             SupervisedNet::Loopback(_) => Construct::NetLoopback,
             _ => Construct::NetProxy,
         },
         target,
-        kind: procage_policy::GapKind::Unsupported,
-        subject: Some(why),
-    }
+        procage_policy::GapKind::Unsupported,
+        Some(why),
+    )
 }
 
 /// Why an unsupervised `Exec::Never` is an approximation, for receipts.
@@ -1408,12 +1405,12 @@ const EXEC_NEVER_UNSUPERVISED: &str = "no seccomp supervisor counts the run's ex
 
 /// The gap of `Exec::Never` where no supervisor can count the run's exec.
 fn exec_never_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
-    procage_policy::CapabilityGap {
-        construct: Construct::ExecNever,
+    procage_policy::CapabilityGap::new(
+        Construct::ExecNever,
         target,
-        kind: procage_policy::GapKind::Approximation,
-        subject: Some(why),
-    }
+        procage_policy::GapKind::Approximation,
+        Some(why),
+    )
 }
 
 /// The gap of a rule or grant whose resolved `path` reaches other processes'
@@ -1421,15 +1418,15 @@ fn exec_never_gap(target: Target, why: String) -> procage_policy::CapabilityGap 
 fn proc_gap(plan: &LinuxPlan, path: &Path) -> Option<procage_policy::CapabilityGap> {
     use std::os::unix::ffi::OsStrExt;
     procage_policy::linux::reaches_other_processes(path.as_os_str().as_bytes()).then(|| {
-        procage_policy::CapabilityGap {
-            construct: Construct::ProcOtherProcesses,
-            target: Target::Linux {
+        procage_policy::CapabilityGap::new(
+            Construct::ProcOtherProcesses,
+            Target::Linux {
                 tier: plan.tier,
                 landlock_abi: plan.landlock_abi,
             },
-            kind: procage_policy::GapKind::Approximation,
-            subject: Some(path.display().to_string()),
-        }
+            procage_policy::GapKind::Approximation,
+            Some(path.display().to_string()),
+        )
     })
 }
 
@@ -1466,11 +1463,11 @@ fn proc_links(
         .iter()
         .any(|d| d.construct == Construct::ProcOtherProcesses)
     {
-        plan.degradations.push(procage_policy::Degradation {
-            construct: Construct::ProcOtherProcesses,
+        plan.degradations.push(procage_policy::Degradation::new(
+            Construct::ProcOtherProcesses,
             target,
-            note: procage_policy::linux::PROC_OTHER_PROCESSES_NOTE,
-        });
+            procage_policy::linux::PROC_OTHER_PROCESSES_NOTE,
+        ));
         plan.degradations.sort();
     }
     Ok(())
@@ -1894,12 +1891,7 @@ pub mod testing {
     /// Returns the listener, which must stay open.
     pub fn install_outer_listener() -> std::io::Result<std::os::fd::OwnedFd> {
         use procage_policy::linux::{Action, Condition, SeccompRule, Syscall};
-        let rule = SeccompRule {
-            syscall: Syscall::Kcmp,
-            condition: Condition::Always,
-            action: Action::Eperm,
-            reason: None,
-        };
+        let rule = SeccompRule::new(Syscall::Kcmp, Condition::Always, Action::Eperm, None);
         let filter = super::seccomp::build(&[rule], &super::seccomp::NATIVE, true)
             .map_err(std::io::Error::other)?;
         sys::install_outer_listener(filter).map_err(std::io::Error::from_raw_os_error)
@@ -1931,11 +1923,11 @@ fn backend_lift(
         } = gap.target
         && landlock_abi < 6
     {
-        return Some(procage_policy::Lift {
-            tier1: true,
-            tier1_with_snapshot: false,
-            landlock_abi: (BACKEND_MAX_ABI >= 6).then_some(6),
-        });
+        return Some(procage_policy::Lift::new(
+            true,
+            false,
+            (BACKEND_MAX_ABI >= 6).then_some(6),
+        ));
     }
     let socket = matches!(
         gap.construct,
@@ -1943,11 +1935,7 @@ fn backend_lift(
     );
     let t2 = matches!(gap.target, Target::Linux { tier: Tier::T2, .. });
     (socket && t2 && !gap.subject.as_deref().unwrap_or("").starts_with('@')).then_some(
-        procage_policy::Lift {
-            tier1: true,
-            tier1_with_snapshot: !options.allow_degrade.contains(&gap.construct),
-            landlock_abi: None,
-        },
+        procage_policy::Lift::new(true, !options.allow_degrade.contains(&gap.construct), None),
     )
 }
 

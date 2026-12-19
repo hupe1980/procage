@@ -249,6 +249,8 @@ mod backend;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod error;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod golden;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod handle;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

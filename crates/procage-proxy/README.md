@@ -37,6 +37,9 @@ The allowlist binds host names, not content: an allowed host that serves
 other sites (shared hosting, domain fronting) is reachable with whatever
 they serve.
 
+MSRV: Rust 1.98 (N-2). What stays stable:
+<https://hupe1980.github.io/procage/docs/stability/>.
+
 Docs: <https://hupe1980.github.io/procage/docs/> ·
 API: <https://docs.rs/procage-proxy>
 

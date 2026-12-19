@@ -31,6 +31,10 @@ Features: `serde` (the versioned JSON policy format), `std` (`AbsPath`
 from `Path`).
 
 To run a child under a policy, use [procage](https://crates.io/crates/procage).
+
+MSRV: Rust 1.98 (N-2). What stays stable:
+<https://hupe1980.github.io/procage/docs/stability/>.
+
 Docs: <https://hupe1980.github.io/procage/docs/> ·
 API: <https://docs.rs/procage-policy>
 

@@ -245,14 +245,8 @@ fn a_fit_relaxation_is_listed_with_its_lift() {
         assert!(!receipt.enforced_as_written);
         let r = &receipt.relaxations[0];
         assert_eq!(r.construct, procage::policy::Construct::FsProtect);
-        assert_eq!(
-            r.lift,
-            procage::ReceiptLift {
-                tier1: true,
-                tier1_with_snapshot: false,
-                landlock_abi: None
-            }
-        );
+        assert!(r.lift.tier1 && !r.lift.tier1_with_snapshot);
+        assert_eq!(r.lift.landlock_abi, None);
         assert_eq!(r.subject.is_some(), include, "{r:?}");
         assert_eq!(receipt.policy.is_some(), include);
     }

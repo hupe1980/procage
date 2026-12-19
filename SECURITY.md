@@ -26,12 +26,22 @@ pointer to the upstream vendor.
 | Earlier | No |
 
 Before 1.0 only the latest minor version gets fixes; there are no backports.
-The supported OS releases are exactly those with a green CI lane, listed
-with their build or kernel and tier in the README's
+From 1.0 the latest minor version of the current major is supported, and
+the previous major gets security fixes for six months after the next one
+ships. The supported OS releases are exactly those with a green CI lane,
+listed with their build or kernel and tier in the README's
 [tested releases](README.md#%EF%B8%8F-platforms).
 
 ## What to expect
 
-You can expect an acknowledgement within a week. A confirmed escape gets an
-entry in the threat model (a new class or an open variant) and a canary in
-the escape suite.
+| Step | Within |
+|---|---|
+| Acknowledgement | 3 working days |
+| Assessment (confirmed or not, and the affected versions) | 10 working days |
+| Fixed release and advisory for a confirmed escape | 90 days |
+
+A confirmed escape gets an entry in the threat model (a new class or an
+open variant), a canary in the escape suite and a GitHub security
+advisory. If a fix needs more than 90 days (an OS or kernel change), the
+advisory is published with the workaround and the class stays open in the
+threat model.

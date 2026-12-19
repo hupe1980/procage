@@ -3,6 +3,8 @@
 //! their escaping (spec 059, SR-001 to SR-008). These fail, never skip,
 //! inside another sandbox.
 
+#[path = "support/stability.rs"]
+mod stability;
 #[path = "cli/support.rs"]
 mod support;
 
@@ -84,7 +86,7 @@ fn the_commands_status_passes_through() {
         );
         assert_eq!(out.status.code(), Some(code), "{}", text(&out.stderr));
         let r = ws.report();
-        assert_eq!(r["version"], 1);
+        assert_eq!(r["version"], stability::version("`procage run --report`"));
         assert_eq!(r["started"], true, "{code}");
         assert_eq!(r["exit"]["code"], code);
         assert!(r["receipt"]["policy_digest"].is_string());

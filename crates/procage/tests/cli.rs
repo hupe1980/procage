@@ -1,6 +1,8 @@
 //! The command's analysis subcommands, help, usage and exit codes (spec
 //! 059). The caged runs are in `run.rs`.
 
+#[path = "support/stability.rs"]
+mod stability;
 #[path = "cli/support.rs"]
 mod support;
 
@@ -23,7 +25,7 @@ fn json_out(out: &std::process::Output) -> Value {
 #[test]
 fn help_texts_match_the_golden_files() {
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/golden");
-    let bless = std::env::var_os("PROCAGE_CLI_BLESS").is_some();
+    let bless = std::env::var_os("PROCAGE_BLESS").is_some();
     for (name, args) in [
         ("procage", vec!["--help"]),
         ("run", vec!["help", "run"]),
@@ -43,7 +45,7 @@ fn help_texts_match_the_golden_files() {
         assert_eq!(
             text(&out.stdout),
             std::fs::read_to_string(&file).unwrap_or_default(),
-            "{name}: help differs from {} (PROCAGE_CLI_BLESS=1 rewrites it)",
+            "{name}: help differs from {} (PROCAGE_BLESS=1 rewrites it)",
             file.display()
         );
         // Every help text fits a terminal of 80 columns.
@@ -532,4 +534,36 @@ fn the_library_never_starts_the_command() {
         }
     }
     assert!(seen > 50, "only {seen} files searched");
+}
+
+/// `check`, `explain` and `diff` print the JSON version the stability page
+/// states.
+#[test]
+fn json_outputs_carry_the_stated_version() {
+    let want = stability::version("`procage check`, `explain`, `diff` `--json`");
+    let s = Scratch::new("versions");
+    let p = s.write("p.json", PROTECTED);
+    let runs: [Vec<&std::ffi::OsStr>; 3] = [
+        vec!["check".as_ref(), p.as_os_str(), "--json".as_ref()],
+        vec![
+            "explain".as_ref(),
+            "-p".as_ref(),
+            p.as_os_str(),
+            "--target".as_ref(),
+            "macos".as_ref(),
+            "read".as_ref(),
+            "/w/a".as_ref(),
+            "--json".as_ref(),
+        ],
+        vec![
+            "diff".as_ref(),
+            p.as_os_str(),
+            p.as_os_str(),
+            "--json".as_ref(),
+        ],
+    ];
+    for args in runs {
+        let doc = json_out(&procage(&args));
+        assert_eq!(doc["version"], want, "{args:?}: {doc}");
+    }
 }

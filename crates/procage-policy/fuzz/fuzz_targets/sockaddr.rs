@@ -19,21 +19,21 @@ fuzz_target!(|input: (u16, u16, &[u8])| {
     };
     let list = Port::new(port.max(1)).map(|p| Ports::List([p].into())).unwrap();
     let rules = [
-        Rule {
-            net: SupervisedNet::Proxy,
-            listeners: vec![SocketAddr::from(([127, 0, 0, 1], port))],
-            unprivileged_from: from,
-        },
-        Rule {
-            net: SupervisedNet::Loopback(Ports::Any),
-            listeners: Vec::new(),
-            unprivileged_from: from,
-        },
-        Rule {
-            net: SupervisedNet::Loopback(list),
-            listeners: Vec::new(),
-            unprivileged_from: from,
-        },
+        Rule::new(
+            SupervisedNet::Proxy,
+            vec![SocketAddr::from(([127, 0, 0, 1], port))],
+            from,
+        ),
+        Rule::new(
+            SupervisedNet::Loopback(Ports::Any),
+            Vec::new(),
+            from,
+        ),
+        Rule::new(
+            SupervisedNet::Loopback(list),
+            Vec::new(),
+            from,
+        ),
     ];
     for rule in &rules {
         for call in [Call::Connect, Call::Bind, Call::Listen] {

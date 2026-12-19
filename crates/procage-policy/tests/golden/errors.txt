@@ -1,0 +1,191 @@
+PolicyError::ExecConflict
+  plain: exec is `never` or `program` (only the spawned program) but a rule or grant allows exec: remove it, or use `granted`
+
+PolicyError::Workdir
+  plain: the workdir /w is not readable under the policy: add a read rule for it, or choose a directory a rule grants
+
+PolicyError::EmptyPorts
+  plain: a port list is empty
+
+PolicyError::GrantAccess
+  plain: grant out must give read, write or exec
+
+PolicyError::DuplicateGrant
+  plain: grant out is defined twice
+
+PolicyError::EmptyOperations
+  plain: raw Seatbelt rule 3 has no operation
+
+PolicyError::LandlockExtraAccess
+  plain: Linux layer rule for /srv must give read, write or exec
+
+PathError::Empty
+  plain: path is empty
+
+PathError::Relative
+  plain: path is not absolute (it must start with '/'; '~' is not expanded)
+
+PathError::Nul
+  plain: path contains a NUL byte at offset 2
+
+PathError::EmptyComponent
+  plain: path contains an empty component ('//') at offset 2
+
+PathError::DotComponent
+  plain: path contains a '.' component at offset 2
+
+PathError::DotDotComponent
+  plain: path contains a '..' component at offset 2
+
+PathError::TrailingSlash
+  plain: path ends with '/'
+
+GlobError::Empty
+  plain: glob is empty
+
+GlobError::Relative
+  plain: glob is not absolute (it must start with '/')
+
+GlobError::ControlCharacter
+  plain: glob contains a control character at offset 4
+
+GlobError::UnsupportedSyntax
+  plain: glob uses unsupported syntax '[' at offset 4 (escape it with '\')
+
+GlobError::MisplacedDoubleStar
+  plain: '**' at offset 4 is not a whole path component
+
+GlobError::TrailingEscape
+  plain: glob ends with a lone '\'
+
+EscapeError::NotUtf8
+  plain: value is not valid UTF-8 at byte offset 5
+
+EscapeError::ControlCharacter
+  plain: value contains control character 0x1b at byte offset 5
+
+ElfError::Truncated
+  plain: unreadable program headers
+
+ElfError::BadProgramHeaders
+  plain: malformed program headers
+
+ElfError::BadInterpreter
+  plain: malformed interpreter path
+
+HostError::Empty
+  plain: empty host
+
+HostError::TooLong
+  plain: host name too long
+
+HostError::Byte
+  plain: invalid byte \u{0} in host
+
+HostError::NonAscii
+  plain: non-ASCII host (use its A-labels)
+
+HostError::Label
+  plain: invalid label in host
+
+HostError::Number
+  plain: numeric host that is no address
+
+AllowlistError::Empty
+  plain: the allowlist is empty
+
+AllowlistError::TooWide
+  plain: allowlist entry *.com would allow too much
+
+AllowlistError::Invalid
+  plain: invalid allowlist entry a..b: invalid label in host
+
+NameError::Grant
+  plain: invalid grant name "Out": expected 1 to 32 of [a-z0-9_-]
+
+NameError::Tag
+  plain: invalid tag "a b": expected 1 to 64 of [A-Za-z0-9._-]
+
+NameError::Name
+  plain: invalid name "": expected 1 to 128 of [A-Za-z0-9._-]
+
+NameError::Operation
+  plain: invalid operation name "default": expected 1 to 64 of [a-z0-9*-], not `default`
+
+NameError::Syscall
+  plain: invalid syscall name "Open": expected 1 to 32 of [a-z0-9_]
+
+NameError::Port
+  plain: invalid port "0": expected a port from 1 to 65535
+
+ExplainError::NotCanonical
+  plain: the path is not canonical; ask about /private/tmp
+
+ExplainError::NotCanonical #2
+  plain: the path is not absolute
+
+TargetError::LandlockTooOld
+  plain: tier T1 needs Landlock ABI 2 or later, the kernel has 1
+
+CapabilityGap::Approximation
+  plain: grant-tmpdir on Linux T1 (Landlock ABI 6): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+
+CapabilityGap::Approximation #2
+  plain: hd-secrets on Linux T1 (Landlock ABI 6): only approximated from the file system as it is at spawn (accept it with LowerOptions::accept_spawn_snapshot, or allow it by name)
+
+CapabilityGap::Approximation #3
+  plain: exec-program on Linux T1 (Landlock ABI 6): only approximated: the program's ELF interpreter stays executable and can start any ELF file the run can read. Accept it with LowerOptions::allow(Construct::ExecProgram) (Python: allow=["exec-program"], Node.js: allow: ["exec-program"])
+
+CapabilityGap::Approximation #4
+  plain: exec-never on Linux T2 (Landlock ABI 6): only approximated: no seccomp supervisor can count the run's exec here (an enclosing filter already has a listener, or Cage::exec), so Landlock alone applies: the program and its ELF interpreter stay executable. Accept it with LowerOptions::allow(Construct::ExecNever) (Python: allow=["exec-never"], Node.js: allow: ["exec-never"])
+
+CapabilityGap::Approximation #5
+  plain: net-proxy on Linux T2 (Landlock ABI 6): only approximated (allow it by name to accept)
+
+CapabilityGap::Unsupported
+  plain: exec-never on macOS: not supported without a base: every macOS program maps the system's code, which only a base allows when no Exec rule may exist; use Base::System
+
+CapabilityGap::Unsupported #2
+  plain: hd-secrets on Linux T2 (Landlock ABI 6): not supported: a write rule reaches the class's names, and tier T2 (Landlock without namespaces) cannot deny inside a writable tree. Run on tier T1 (unprivileged user namespaces) and accept the spawn snapshot, keep the writable trees away from the class's names, or waive the class (Cage::fit with Relax::waive; lifts the protection everywhere)
+
+CapabilityGap::Unsupported #3
+  plain: net-proxy on Linux T2 (Landlock ABI 6): not supported
+
+CapabilityGap::Unsupported #4
+  plain: fs-protect on macOS: not supported (/w/.git/hooks)
+
+CapabilityGap::Unrepresentable
+  plain: fs-protect on macOS: value contains control character 0x0a at byte offset 3
+
+LowerError::Invalid
+  plain: invalid policy: exec is `never` or `program` (only the spawned program) but a rule or grant allows exec: remove it, or use `granted`; a port list is empty
+  alt: invalid policy:
+         - exec is `never` or `program` (only the spawned program) but a rule or grant allows exec: remove it, or use `granted`
+         - a port list is empty
+
+LowerError::Target
+  plain: tier T2 needs Landlock ABI 1 or later, the kernel has 0
+
+LowerError::Gaps
+  plain: capability gaps: grant-tmpdir on Linux T1 (Landlock ABI 6): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"]); hd-secrets on Linux T1 (Landlock ABI 6): only approximated from the file system as it is at spawn (accept it with LowerOptions::accept_spawn_snapshot, or allow it by name)
+  alt: capability gaps:
+         - grant-tmpdir on Linux T1 (Landlock ABI 6): only approximated: the trust-handoff names are not kept out of the run's private temporary directory (created empty for the run, removed when it ends). Accept it in the policy's `accept` (presets do), with LowerOptions::accept_spawn_snapshot, or by name with LowerOptions::allow(Construct::GrantTmpdir) (Python: allow=["grant-tmpdir"], Node.js: allow: ["grant-tmpdir"])
+         - hd-secrets on Linux T1 (Landlock ABI 6): only approximated from the file system as it is at spawn (accept it with LowerOptions::accept_spawn_snapshot, or allow it by name)
+
+LowerError::LimitExceeded
+  plain: profile has 2001 rules, more than the limit of 2000
+
+UnknownConstruct
+  plain: unknown construct "fs-nope"
+
+UnknownClass
+  plain: unknown hard-deny class "nope"
+
+UnknownOperation
+  plain: unknown Seatbelt operation "file-nope"
+
+UnsupportedVersion
+  plain: policy format version 1 is not read: rewrite the document as version 2 (`net.proxy` holds the allowlist; see the policy format reference)
+
+UnsupportedVersion #2
+  plain: unsupported policy format version 3: this reader reads version 2

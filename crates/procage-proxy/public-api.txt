@@ -1,0 +1,164 @@
+pub mod procage_proxy
+pub use procage_proxy::Allowlist
+pub use procage_proxy::AllowlistError
+pub use procage_proxy::Host
+pub use procage_proxy::HostError
+pub use procage_proxy::is_public
+#[non_exhaustive] pub enum procage_proxy::Protocol
+pub procage_proxy::Protocol::Http
+pub procage_proxy::Protocol::Socks5
+pub procage_proxy::Protocol::Transparent
+impl core::clone::Clone for procage_proxy::Protocol
+pub fn procage_proxy::Protocol::clone(&self) -> Self
+impl core::cmp::Eq for procage_proxy::Protocol
+impl core::cmp::PartialEq for procage_proxy::Protocol
+pub fn procage_proxy::Protocol::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage_proxy::Protocol
+pub fn procage_proxy::Protocol::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage_proxy::Protocol
+pub fn procage_proxy::Protocol::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage_proxy::Protocol
+pub fn procage_proxy::Protocol::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage_proxy::Protocol
+impl core::marker::StructuralPartialEq for procage_proxy::Protocol
+impl core::marker::Forget for procage_proxy::Protocol
+impl core::marker::Freeze for procage_proxy::Protocol
+impl core::marker::Move for procage_proxy::Protocol
+impl core::marker::Send for procage_proxy::Protocol
+impl core::marker::Sync for procage_proxy::Protocol
+impl core::marker::Unpin for procage_proxy::Protocol
+impl core::marker::UnsafeUnpin for procage_proxy::Protocol
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Protocol
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Protocol
+#[non_exhaustive] pub enum procage_proxy::Reason
+pub procage_proxy::Reason::Address(core::net::ip_addr::IpAddr)
+pub procage_proxy::Reason::Busy
+pub procage_proxy::Reason::Malformed(alloc::string::String)
+pub procage_proxy::Reason::NotAllowed
+pub procage_proxy::Reason::Unresolved
+impl core::clone::Clone for procage_proxy::Reason
+pub fn procage_proxy::Reason::clone(&self) -> Self
+impl core::cmp::Eq for procage_proxy::Reason
+impl core::cmp::PartialEq for procage_proxy::Reason
+pub fn procage_proxy::Reason::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage_proxy::Reason
+pub fn procage_proxy::Reason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage_proxy::Reason
+pub fn procage_proxy::Reason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage_proxy::Reason
+impl core::marker::Forget for procage_proxy::Reason
+impl core::marker::Freeze for procage_proxy::Reason
+impl core::marker::Move for procage_proxy::Reason
+impl core::marker::Send for procage_proxy::Reason
+impl core::marker::Sync for procage_proxy::Reason
+impl core::marker::Unpin for procage_proxy::Reason
+impl core::marker::UnsafeUnpin for procage_proxy::Reason
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Reason
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Reason
+#[non_exhaustive] pub struct procage_proxy::Limits
+pub procage_proxy::Limits::connections: usize
+pub procage_proxy::Limits::timeout: core::time::Duration
+impl core::clone::Clone for procage_proxy::Limits
+pub fn procage_proxy::Limits::clone(&self) -> Self
+impl core::default::Default for procage_proxy::Limits
+pub fn procage_proxy::Limits::default() -> Self
+impl core::fmt::Debug for procage_proxy::Limits
+pub fn procage_proxy::Limits::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage_proxy::Limits
+impl core::marker::Forget for procage_proxy::Limits
+impl core::marker::Freeze for procage_proxy::Limits
+impl core::marker::Move for procage_proxy::Limits
+impl core::marker::Send for procage_proxy::Limits
+impl core::marker::Sync for procage_proxy::Limits
+impl core::marker::Unpin for procage_proxy::Limits
+impl core::marker::UnsafeUnpin for procage_proxy::Limits
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Limits
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Limits
+pub struct procage_proxy::Proxy
+impl procage_proxy::Proxy
+pub fn procage_proxy::Proxy::allowlist(&self) -> &procage_policy::net::Allowlist
+pub fn procage_proxy::Proxy::new(procage_policy::net::Allowlist) -> procage_proxy::Proxy
+pub fn procage_proxy::Proxy::serve(&self, alloc::vec::Vec<(procage_proxy::Protocol, std::net::tcp::TcpListener)>, impl core::ops::function::Fn(procage_proxy::Refusal) + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::UnwindSafe + 'static) -> core::io::error::Result<procage_proxy::Run>
+pub fn procage_proxy::Proxy::with_limits(self, procage_proxy::Limits) -> procage_proxy::Proxy
+pub fn procage_proxy::Proxy::with_resolver(self, impl procage_proxy::Resolve) -> procage_proxy::Proxy
+impl core::clone::Clone for procage_proxy::Proxy
+pub fn procage_proxy::Proxy::clone(&self) -> Self
+impl core::fmt::Debug for procage_proxy::Proxy
+pub fn procage_proxy::Proxy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for procage_proxy::Proxy
+impl core::marker::Freeze for procage_proxy::Proxy
+impl core::marker::Move for procage_proxy::Proxy
+impl core::marker::Send for procage_proxy::Proxy
+impl core::marker::Sync for procage_proxy::Proxy
+impl core::marker::Unpin for procage_proxy::Proxy
+impl core::marker::UnsafeUnpin for procage_proxy::Proxy
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Proxy
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Proxy
+#[non_exhaustive] pub struct procage_proxy::Refusal
+pub procage_proxy::Refusal::host: alloc::string::String
+pub procage_proxy::Refusal::port: u16
+pub procage_proxy::Refusal::protocol: procage_proxy::Protocol
+pub procage_proxy::Refusal::reason: procage_proxy::Reason
+impl core::clone::Clone for procage_proxy::Refusal
+pub fn procage_proxy::Refusal::clone(&self) -> Self
+impl core::cmp::Eq for procage_proxy::Refusal
+impl core::cmp::PartialEq for procage_proxy::Refusal
+pub fn procage_proxy::Refusal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage_proxy::Refusal
+pub fn procage_proxy::Refusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for procage_proxy::Refusal
+pub fn procage_proxy::Refusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for procage_proxy::Refusal
+impl core::marker::Forget for procage_proxy::Refusal
+impl core::marker::Freeze for procage_proxy::Refusal
+impl core::marker::Move for procage_proxy::Refusal
+impl core::marker::Send for procage_proxy::Refusal
+impl core::marker::Sync for procage_proxy::Refusal
+impl core::marker::Unpin for procage_proxy::Refusal
+impl core::marker::UnsafeUnpin for procage_proxy::Refusal
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Refusal
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Refusal
+pub struct procage_proxy::Run
+impl procage_proxy::Run
+pub fn procage_proxy::Run::addr(&self, procage_proxy::Protocol) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn procage_proxy::Run::addrs(&self) -> &[(procage_proxy::Protocol, core::net::socket_addr::SocketAddr)]
+pub fn procage_proxy::Run::close(self) -> bool
+pub fn procage_proxy::Run::connections(&self) -> usize
+impl core::fmt::Debug for procage_proxy::Run
+pub fn procage_proxy::Run::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for procage_proxy::Run
+pub fn procage_proxy::Run::drop(&mut self)
+impl core::marker::Forget for procage_proxy::Run
+impl core::marker::Freeze for procage_proxy::Run
+impl core::marker::Move for procage_proxy::Run
+impl core::marker::Send for procage_proxy::Run
+impl core::marker::Sync for procage_proxy::Run
+impl core::marker::Unpin for procage_proxy::Run
+impl core::marker::UnsafeUnpin for procage_proxy::Run
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::Run
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::Run
+pub struct procage_proxy::SystemResolver
+impl core::clone::Clone for procage_proxy::SystemResolver
+pub fn procage_proxy::SystemResolver::clone(&self) -> Self
+impl core::default::Default for procage_proxy::SystemResolver
+pub fn procage_proxy::SystemResolver::default() -> Self
+impl core::fmt::Debug for procage_proxy::SystemResolver
+pub fn procage_proxy::SystemResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage_proxy::SystemResolver
+impl procage_proxy::Resolve for procage_proxy::SystemResolver
+pub fn procage_proxy::SystemResolver::resolve(&self, &str) -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>
+impl core::marker::Forget for procage_proxy::SystemResolver
+impl core::marker::Freeze for procage_proxy::SystemResolver
+impl core::marker::Move for procage_proxy::SystemResolver
+impl core::marker::Send for procage_proxy::SystemResolver
+impl core::marker::Sync for procage_proxy::SystemResolver
+impl core::marker::Unpin for procage_proxy::SystemResolver
+impl core::marker::UnsafeUnpin for procage_proxy::SystemResolver
+impl core::panic::unwind_safe::RefUnwindSafe for procage_proxy::SystemResolver
+impl core::panic::unwind_safe::UnwindSafe for procage_proxy::SystemResolver
+pub trait procage_proxy::Resolve: core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::UnwindSafe + 'static
+pub fn procage_proxy::Resolve::resolve(&self, &str) -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>
+impl procage_proxy::Resolve for procage_proxy::SystemResolver
+pub fn procage_proxy::SystemResolver::resolve(&self, &str) -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>
+impl<R: procage_proxy::Resolve + ?core::marker::Sized> procage_proxy::Resolve for alloc::rcs::arc::Arc<R>
+pub fn alloc::rcs::arc::Arc<R>::resolve(&self, &str) -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>

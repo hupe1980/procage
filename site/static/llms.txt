@@ -33,6 +33,7 @@ Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm 
 - [Node.js package](https://hupe1980.github.io/procage/docs/nodejs/): Sandbox child processes from Node.js with npm install procage: presets, promise and stream APIs, AbortSignal, violations, an egress proxy and receipts.
 - [Command line](https://hupe1980.github.io/procage/docs/cli/): The procage command: run a command in a sandbox and see what was denied, check a policy against a host, explain a path, diff policies, print the JSON Schema.
 - [Lifetime and hygiene](https://hupe1980.github.io/procage/docs/lifetime-and-hygiene/): How procage ends a sandboxed run, double-forked daemons included, and keeps descriptors, secret environment variables and the terminal from leaking into it.
+- [Stability and versions](https://hupe1980.github.io/procage/docs/stability/): What procage keeps stable: the versioned policy, receipt and CLI JSON formats, what a reader must accept, the Rust API rules and the MSRV policy.
 
 ## Security
 

@@ -216,19 +216,17 @@ pub fn reference_policy(construct: Construct) -> Policy {
         Construct::PosixShm => p.ipc.posix_shm = true,
         Construct::SysvIpc => p.ipc.sysv = true,
         Construct::SeatbeltLayer => {
-            p.seatbelt = Some(seatbelt::Layer {
-                rules: vec![seatbelt::Rule {
-                    effect: Effect::Allow,
-                    ops: vec![Operation::SysctlRead],
-                    filters: vec![],
-                }],
-            })
+            p.seatbelt = Some(seatbelt::Layer::new(vec![seatbelt::Rule::new(
+                Effect::Allow,
+                vec![Operation::SysctlRead],
+                vec![],
+            )]))
         }
         Construct::LinuxLayer => {
-            p.linux = Some(linux::Layer {
-                syscalls_deny: vec![linux::Syscall::from_name("acct").unwrap()],
-                landlock_extra: vec![],
-            })
+            p.linux = Some(linux::Layer::new(
+                vec![linux::Syscall::from_name("acct").unwrap()],
+                vec![],
+            ))
         }
         Construct::Hygiene => {
             p.env = EnvPolicy::Allowlist(vec!["PATH".into(), "HOME".into()]);

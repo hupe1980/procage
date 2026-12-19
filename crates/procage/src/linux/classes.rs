@@ -127,24 +127,21 @@ pub(crate) fn home_gaps(
             && options.allow_degrade.contains(&construct)
         {
             if !plan.degradations.iter().any(|d| d.construct == construct) {
-                plan.degradations.push(Degradation {
-                    construct,
-                    target,
-                    note,
-                });
+                plan.degradations
+                    .push(Degradation::new(construct, target, note));
             }
             continue;
         }
-        gaps.push(CapabilityGap {
+        gaps.push(CapabilityGap::new(
             construct,
             target,
-            kind: if note.is_some() {
+            if note.is_some() {
                 GapKind::Approximation
             } else {
                 GapKind::Unsupported
             },
-            subject: Some(class.class.to_string()),
-        });
+            Some(class.class.to_string()),
+        ));
     }
     plan.degradations.sort();
     if gaps.is_empty() {

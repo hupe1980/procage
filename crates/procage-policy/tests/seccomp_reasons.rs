@@ -35,10 +35,10 @@ fn each_origin_names_its_reason() {
     policy.net = Network::None;
     policy.process.fork = true;
     policy.process.lifetime = Lifetime::Run;
-    policy.linux = Some(linux::Layer {
-        syscalls_deny: vec![Syscall::from_name("acct").unwrap()],
-        landlock_extra: vec![],
-    });
+    policy.linux = Some(linux::Layer::new(
+        vec![Syscall::from_name("acct").unwrap()],
+        vec![],
+    ));
     let r = rules(&policy, 2);
     assert_eq!(
         reason(&r, "ptrace"),
@@ -67,10 +67,10 @@ fn each_origin_names_its_reason() {
 #[test]
 fn a_layer_repeating_a_class_keeps_the_class() {
     let mut policy = Policy::default();
-    policy.linux = Some(linux::Layer {
-        syscalls_deny: vec![Syscall::from_name("ptrace").unwrap()],
-        landlock_extra: vec![],
-    });
+    policy.linux = Some(linux::Layer::new(
+        vec![Syscall::from_name("ptrace").unwrap()],
+        vec![],
+    ));
     let r = rules(&policy, 8);
     let ptrace: Vec<_> = r
         .iter()

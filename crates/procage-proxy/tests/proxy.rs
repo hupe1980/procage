@@ -319,10 +319,10 @@ fn plain_http_is_forwarded_only_for_the_host_it_names() {
 fn a_run_is_bounded_and_ends_its_connections() {
     let port = echo();
     let script = Script::default().with("allowed.test", &["127.0.0.1"]);
-    let proxy = allowed(&script).with_limits(Limits {
-        connections: 2,
-        timeout: Duration::from_millis(300),
-    });
+    let mut limits = Limits::default();
+    limits.connections = 2;
+    limits.timeout = Duration::from_millis(300);
+    let proxy = allowed(&script).with_limits(limits);
     let served = serve(&proxy);
     let mut open = served.http();
     assert_eq!(

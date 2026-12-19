@@ -17,6 +17,14 @@ All notable changes to procage are listed here. The format follows
   fails denies. Python: `Cage(..., decide=, decide_timeout=)`; Node.js:
   `new Cage(policy, { decide, decideTimeoutMs })`. Receipts gain
   `egress_decider`.
+- The public API of `procage`, `procage-policy` and `procage-proxy` is
+  pinned per target (macOS, Linux) and checked by `just api` in CI.
+- The text of every public error and hint is pinned in golden files;
+  `just bless` rewrites them, the API snapshots and the help texts.
+- [Stability and versions](https://hupe1980.github.io/procage/docs/stability/):
+  the policy, receipt and CLI JSON format versions, what a reader must
+  accept, and the MSRV policy (N-2).
+- SECURITY.md states response times and the supported versions from 1.0.
 
 ### Changed
 
@@ -26,6 +34,19 @@ All notable changes to procage are listed here. The format follows
   allowlisted ranges, as `Reason::Address` ("… is not public") before any
   other check; `Protocol::Dns` names the transparent DNS answerer, and
   `Reason::Denied` and `Reason::Undecided` the decider's answers.
+- MSRV 1.98 (N-2), built in CI on macOS and Linux.
+- `#[non_exhaustive]` on the public structs and enums that will grow:
+  plan types (`SeatbeltPlan`, `LinuxPlan` and their rules and layers),
+  `CapabilityGap`, `Degradation`, `Hygiene`, `Lift`, `Relaxed`, the
+  explain and diff types, `Ipc`, `Process`, `Rlimits`, `PresetTag`,
+  `NameError`, `procage_proxy::Limits` and `Refusal`, the receipt's
+  parts, `LinkFinding`, `HandoffFinding`, `EnvDecision` and
+  `macos::PathRewrite`. Migration: build them with their new `new`
+  constructors (`CapabilityGap::new`, `Relaxed::new`, `Lift::new`,
+  `PresetTag::new`, `seatbelt::Rule::new`, …) or `Default` with field
+  assignment, and match with `..`.
+- Threat model: trust handoff (R-07) and helper replacement (R-26) are
+  `won't fix`, with their reasons.
 
 ## [0.9.0] - 2026-12-19
 

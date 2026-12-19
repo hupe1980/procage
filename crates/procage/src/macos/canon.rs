@@ -367,11 +367,11 @@ pub(crate) fn resolve_policy(policy: &Policy) -> Result<(Policy, Vec<PathRewrite
         }
     }
     r.links.sort();
-    let rule = Rule {
-        effect: Effect::Allow,
-        ops: vec![Operation::FileReadMetadata],
-        filters: r.links.into_iter().map(Filter::Literal).collect(),
-    };
+    let rule = Rule::new(
+        Effect::Allow,
+        vec![Operation::FileReadMetadata],
+        r.links.into_iter().map(Filter::Literal).collect(),
+    );
     if !rule.filters.is_empty() {
         out.seatbelt
             .get_or_insert_with(Layer::default)

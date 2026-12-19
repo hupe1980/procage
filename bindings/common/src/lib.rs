@@ -658,14 +658,16 @@ mod tests {
 
     #[test]
     fn gaps_name_their_accepting_options_in_each_spelling() {
-        let gap = |construct, kind| CapabilityGap {
-            construct,
-            target: Target::Linux {
-                tier: Tier::T1,
-                landlock_abi: 8,
-            },
-            kind,
-            subject: None,
+        let gap = |construct, kind| {
+            CapabilityGap::new(
+                construct,
+                Target::Linux {
+                    tier: Tier::T1,
+                    landlock_abi: 8,
+                },
+                kind,
+                None,
+            )
         };
         let exec = gap(Construct::ExecProgram, GapKind::Approximation);
         assert_eq!(

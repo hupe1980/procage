@@ -55,6 +55,7 @@ impl fmt::Display for NameKind {
 
 /// An identifier that does not match its rule.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct NameError {
     /// What the value was meant to be.
     pub kind: NameKind,

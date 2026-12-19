@@ -168,20 +168,14 @@ fn protect_inside_a_writable_root_comes_after_the_allow() {
 fn a_raw_allow_cannot_override_protect_or_the_tier() {
     use procage_policy::seatbelt::{Effect, Filter, Layer, Operation, Rule};
     let mut p = reference_policy(Construct::FsProtect);
-    p.seatbelt = Some(Layer {
-        rules: vec![
-            Rule {
-                effect: Effect::Allow,
-                ops: vec![Operation::FileWriteAll],
-                filters: vec![Filter::Subpath(path("/work/.git"))],
-            },
-            Rule {
-                effect: Effect::Allow,
-                ops: vec![Operation::Lsopen],
-                filters: vec![],
-            },
-        ],
-    });
+    p.seatbelt = Some(Layer::new(vec![
+        Rule::new(
+            Effect::Allow,
+            vec![Operation::FileWriteAll],
+            vec![Filter::Subpath(path("/work/.git"))],
+        ),
+        Rule::new(Effect::Allow, vec![Operation::Lsopen], vec![]),
+    ]));
     let plan = seatbelt_plan(&p, &LowerOptions::default());
     let lines = rules(&plan.profile);
     let raw = lines

@@ -492,6 +492,7 @@ pub enum Action {
 
 /// One seccomp deny.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct SeccompRule {
     /// The syscall.
     pub syscall: Syscall,
@@ -501,6 +502,23 @@ pub struct SeccompRule {
     pub action: Action,
     /// Why the call is refused; `None`: the policy does not grant it.
     pub reason: Option<DenyReason>,
+}
+
+impl SeccompRule {
+    /// A deny of `syscall` when `condition` holds, returning `action`.
+    pub fn new(
+        syscall: Syscall,
+        condition: Condition,
+        action: Action,
+        reason: Option<DenyReason>,
+    ) -> SeccompRule {
+        SeccompRule {
+            syscall,
+            condition,
+            action,
+            reason,
+        }
+    }
 }
 
 /// A mount the T1 backend sets up in the child's mount namespace.
@@ -520,6 +538,7 @@ pub enum Mount {
 /// The Linux paths of a data-driven hard-deny class, matched at spawn on
 /// tier T1 and checked against grants on tier T2.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct ClassPaths {
     /// The class.
     pub class: HardDenyClass,
@@ -580,6 +599,7 @@ pub const PROC_OTHER_PROCESSES_NOTE: &str =
 /// cage creation and at each spawn: tier T1 covers what it finds, tier T2
 /// reports a gap.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct SocketPaths {
     /// The class.
     pub class: HardDenyClass,
@@ -621,6 +641,7 @@ pub fn may_overlap(pattern: &str, path: &[u8]) -> bool {
 
 /// The namespaces of a T1 child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Namespaces {
     /// User namespace.
     pub user: bool,
@@ -664,6 +685,7 @@ pub enum RuleTarget {
 
 /// A Landlock path-beneath rule.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct LandlockRule {
     /// What it applies to.
     pub target: RuleTarget,
@@ -673,6 +695,7 @@ pub struct LandlockRule {
 
 /// A Landlock network port rule.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct NetRule {
     /// The port.
     pub port: Port,
@@ -682,6 +705,7 @@ pub struct NetRule {
 
 /// The Landlock part of a plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Landlock {
     /// Filesystem rights that are denied unless a rule grants them.
     pub handled_fs: AccessFs,
@@ -732,6 +756,7 @@ pub enum SupervisedNet {
 
 /// The plan for a Linux child.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LinuxPlan {
     /// The tier the plan is for.
     pub tier: Tier,
@@ -779,11 +804,22 @@ pub struct LinuxPlan {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+#[non_exhaustive]
 pub struct Layer {
     /// Syscalls denied with `EPERM`.
     pub syscalls_deny: Vec<Syscall>,
     /// Extra Landlock path rules (read, write or exec).
     pub landlock_extra: Vec<(AbsPath, Access)>,
+}
+
+impl Layer {
+    /// A layer that denies `syscalls_deny` and adds `landlock_extra`.
+    pub fn new(syscalls_deny: Vec<Syscall>, landlock_extra: Vec<(AbsPath, Access)>) -> Layer {
+        Layer {
+            syscalls_deny,
+            landlock_extra,
+        }
+    }
 }
 
 #[cfg(test)]
