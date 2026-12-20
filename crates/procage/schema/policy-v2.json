@@ -48,9 +48,10 @@
     "base": {
       "enum": [
         "none",
-        "system"
+        "system",
+        "runtime"
       ],
-      "description": "The base: what system programs and developer tools need to start."
+      "description": "The base: \"system\" lets system programs and developer tools start; \"runtime\" lets one known dynamically linked program load and start, with nothing to look around with."
     },
     "preset": {
       "oneOf": [
@@ -448,6 +449,7 @@
         "linux-layer",
         "hygiene",
         "base-system",
+        "base-runtime",
         "tty-new-pty",
         "proc-other-processes",
         "hd-fcntl-modify",

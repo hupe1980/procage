@@ -22,6 +22,8 @@ pub(super) enum Matcher {
     Literal(Vec<u8>),
     Subpath(Vec<u8>),
     Regex(Regex),
+    /// A regex that matches regular files only (`vnode-type REGULAR-FILE`).
+    FileRegex(Regex),
     /// `path-ancestors`: the value and every directory above it.
     Ancestors(Vec<u8>),
     /// A grant's extension.
@@ -44,6 +46,7 @@ impl Matcher {
             Filter::Literal(v) => Matcher::Literal(v.clone()),
             Filter::Subpath(v) => Matcher::Subpath(v.clone()),
             Filter::Regex(r) => Regex::new(r).map_or(Matcher::Unknown, Matcher::Regex),
+            Filter::FileRegex(r) => Regex::new(r).map_or(Matcher::Unknown, Matcher::FileRegex),
             Filter::PathAncestors(v) => Matcher::Ancestors(v.clone()),
             Filter::Extension(class) => class
                 .strip_prefix("procage.")
@@ -59,6 +62,13 @@ impl Matcher {
             Matcher::Literal(v) => path == v.as_slice(),
             Matcher::Subpath(v) => subpath(path, v),
             Matcher::Regex(r) => r.is_match(path),
+            // The type is in the mode's `S_IFMT` bits; without them the
+            // question cannot be judged.
+            Matcher::FileRegex(r) => match mode & 0o170_000 {
+                _ if !r.is_match(path) => false,
+                0 => return None,
+                kind => kind == 0o100_000,
+            },
             Matcher::Ancestors(v) => subpath(v, path),
             Matcher::Grant(name) => context
                 .grant(name)

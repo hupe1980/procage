@@ -604,6 +604,11 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
                 crate::base::macos_ancestors(paths).into_iter().collect(),
             ));
         }
+        Base::Runtime => {
+            ledger.outcome(Construct::BaseRuntime, Outcome::Exact, None, "");
+            quiet.extend(base(crate::base::macos_runtime_quiet()));
+            allow.extend(base(crate::base::macos_runtime(policy.tty)));
+        }
     }
     // A new terminal: the run's own device (an extension each spawn issues),
     // `/dev/tty`, which names the controlling terminal, and the listing of

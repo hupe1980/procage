@@ -657,3 +657,53 @@ fn explain_is_fast_on_long_paths() {
         }
     }
 }
+
+/// The runtime base's library rule allows regular files only: a library
+/// under the Cellar is readable, the Cellar itself is not listed, and a
+/// question without the file's type cannot be judged.
+#[test]
+fn runtime_base_reads_library_files_only() {
+    let mut p = Policy::default();
+    p.base = Base::Runtime;
+    let ex = explainer(&p, Target::MacOs);
+    let ctx = Context::default();
+    let lib = "/opt/homebrew/Cellar/jq/1.8.1/lib/libjq.1.dylib";
+    let q = |path: &str, mode: u32| {
+        let q = Question::new(Op::Read, path);
+        ex.explain(&if mode == 0 { q } else { q.with_mode(mode) }, &ctx)
+            .unwrap()
+    };
+    let a = q(lib, 0o100_644);
+    assert_eq!(
+        (a.decision, a.by),
+        (Decision::Allowed, Decider::Base(Base::Runtime))
+    );
+    assert_eq!(
+        q("/opt/homebrew/Cellar", 0o040_755).decision,
+        Decision::Denied
+    );
+    assert_eq!(q(lib, 0).decision, Decision::NotModelled);
+    assert_eq!(
+        q("/private/etc/passwd", 0o100_644).decision,
+        Decision::Denied
+    );
+    for t in [T1, T2] {
+        let ex = explainer(&p, t);
+        let a = ask(&ex, Op::Read, "/usr/lib/x86_64-linux-gnu/libc.so.6", &ctx);
+        assert_eq!(
+            (a.decision, a.by),
+            (Decision::Allowed, Decider::Base(Base::Runtime)),
+            "{t}"
+        );
+        assert_eq!(
+            ask(&ex, Op::Read, "/etc/passwd", &ctx).decision,
+            Decision::Denied,
+            "{t}"
+        );
+        assert_eq!(
+            ask(&ex, Op::Exec, "/bin/sh", &ctx).decision,
+            Decision::Denied,
+            "{t}"
+        );
+    }
+}

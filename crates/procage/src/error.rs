@@ -583,6 +583,15 @@ pub enum SpawnError {
         /// The script.
         program: PathBuf,
     },
+    /// Under `Exec::Never` or `Exec::Program` on macOS, the exec was refused
+    /// because the path the command names passes a symbolic link the run
+    /// cannot look up: the program's allowance covers its real path only.
+    ProgramLink {
+        /// The path the command names.
+        link: PathBuf,
+        /// The program's real path, which the run may execute.
+        program: PathBuf,
+    },
     /// Under `Exec::Never` or `Exec::Program`, the ELF interpreter the
     /// program names cannot be used (Linux).
     Interpreter {
@@ -654,6 +663,13 @@ impl fmt::Display for SpawnError {
             SpawnError::Script { program } => write!(
                 f,
                 "{} is a script: exec `never` and `program` run binaries only",
+                program.display()
+            ),
+            SpawnError::ProgramLink { link, program } => write!(
+                f,
+                "the program {} passes a symbolic link the run cannot look up; its real path \
+                 is {}",
+                link.display(),
                 program.display()
             ),
             SpawnError::Interpreter { program, reason } => write!(
@@ -743,6 +759,10 @@ impl SpawnError {
             SpawnError::Io(_) => return None,
             SpawnError::Script { program } => format!(
                 "start its interpreter as the program (for example `python3 {}`)",
+                program.display()
+            ),
+            SpawnError::ProgramLink { program, .. } => format!(
+                "spawn {} instead, or let the policy read the link's metadata",
                 program.display()
             ),
             SpawnError::Interpreter { .. } => {

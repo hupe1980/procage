@@ -31,6 +31,8 @@ pub const procage_policy::base::LINUX_CODE: &[&str]
 pub const procage_policy::base::LINUX_DATA: &[&str]
 pub const procage_policy::base::LINUX_DEVICES_R: &[&str]
 pub const procage_policy::base::LINUX_DEVICES_RW: &[&str]
+pub const procage_policy::base::LINUX_RUNTIME_FILES: &[&str]
+pub const procage_policy::base::LINUX_RUNTIME_LIBS: &[&str]
 pub const procage_policy::base::LINUX_TTY: &[&str]
 pub const procage_policy::base::MACOS_CODE: &[&str]
 pub const procage_policy::base::MACOS_DATA: &[&str]
@@ -48,13 +50,21 @@ pub const procage_policy::base::MACOS_OPENSSL: &str
 pub const procage_policy::base::MACOS_QUIET_BUNDLES: &[&str]
 pub const procage_policy::base::MACOS_QUIET_INFO_TYPES: &[&str]
 pub const procage_policy::base::MACOS_QUIET_SERVICES: &[&str]
+pub const procage_policy::base::MACOS_RUNTIME_FILES: &[&str]
+pub const procage_policy::base::MACOS_RUNTIME_LIBS: &str
+pub const procage_policy::base::MACOS_RUNTIME_QUIET_PATHS: &[&str]
+pub const procage_policy::base::MACOS_RUNTIME_SYSCTLS: &[&str]
 pub const procage_policy::base::MACOS_SERVICES: &[&str]
 pub const procage_policy::base::MACOS_SHM: &[&str]
+pub const procage_policy::base::MACOS_SYSLOG: &str
 pub const procage_policy::base::MACOS_XCODE: &str
 pub fn procage_policy::base::linux_allow(procage_policy::policy::Tty, procage_policy::linux::AccessFs) -> alloc::vec::Vec<procage_policy::linux::LandlockRule>
+pub fn procage_policy::base::linux_runtime(procage_policy::policy::Tty, procage_policy::linux::AccessFs) -> alloc::vec::Vec<procage_policy::linux::LandlockRule>
 pub fn procage_policy::base::macos_allow(procage_policy::policy::Tty) -> alloc::vec::Vec<procage_policy::sbpl::Rule>
 pub fn procage_policy::base::macos_ancestors<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a procage_policy::path::AbsPath>) -> core::option::Option<procage_policy::sbpl::Rule>
 pub fn procage_policy::base::macos_quiet() -> alloc::vec::Vec<procage_policy::sbpl::Rule>
+pub fn procage_policy::base::macos_runtime(procage_policy::policy::Tty) -> alloc::vec::Vec<procage_policy::sbpl::Rule>
+pub fn procage_policy::base::macos_runtime_quiet() -> alloc::vec::Vec<procage_policy::sbpl::Rule>
 pub fn procage_policy::base::rules_text(procage_policy::policy::Base, procage_policy::base::BaseSystem) -> alloc::string::String
 pub mod procage_policy::explain
 #[non_exhaustive] pub enum procage_policy::explain::Change
@@ -1302,6 +1312,7 @@ pub fn procage_policy::linux::rights(procage_policy::policy::Access, procage_pol
 pub fn procage_policy::linux::scopes(u8) -> procage_policy::linux::Scopes
 pub mod procage_policy::lower
 #[non_exhaustive] pub enum procage_policy::lower::Construct
+pub procage_policy::lower::Construct::BaseRuntime
 pub procage_policy::lower::Construct::BaseSystem
 pub procage_policy::lower::Construct::ExecAny
 pub procage_policy::lower::Construct::ExecNever
@@ -2491,6 +2502,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::policy::Access
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::policy::Access
 #[non_exhaustive] pub enum procage_policy::policy::Base
 pub procage_policy::policy::Base::None
+pub procage_policy::policy::Base::Runtime
 pub procage_policy::policy::Base::System
 impl core::clone::Clone for procage_policy::policy::Base
 pub fn procage_policy::policy::Base::clone(&self) -> Self
@@ -3213,6 +3225,7 @@ impl core::panic::unwind_safe::UnwindSafe for procage_policy::sbpl::EscapeError
 pub procage_policy::sbpl::Filter::Extension(alloc::string::String)
 pub procage_policy::sbpl::Filter::FcntlCommand(alloc::vec::Vec<u32>)
 pub procage_policy::sbpl::Filter::FileMode(u32)
+pub procage_policy::sbpl::Filter::FileRegex(alloc::string::String)
 pub procage_policy::sbpl::Filter::GlobalName(alloc::string::String)
 pub procage_policy::sbpl::Filter::GlobalNameParam(&'static str)
 pub procage_policy::sbpl::Filter::GlobalNamePrefix(alloc::string::String)
@@ -3745,6 +3758,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::net::AllowlistE
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::net::AllowlistError
 #[non_exhaustive] pub enum procage_policy::Base
 pub procage_policy::Base::None
+pub procage_policy::Base::Runtime
 pub procage_policy::Base::System
 impl core::clone::Clone for procage_policy::policy::Base
 pub fn procage_policy::policy::Base::clone(&self) -> Self
@@ -3777,6 +3791,7 @@ impl core::marker::UnsafeUnpin for procage_policy::policy::Base
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::policy::Base
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::policy::Base
 #[non_exhaustive] pub enum procage_policy::Construct
+pub procage_policy::Construct::BaseRuntime
 pub procage_policy::Construct::BaseSystem
 pub procage_policy::Construct::ExecAny
 pub procage_policy::Construct::ExecNever

@@ -289,6 +289,10 @@ fn spawns() -> Vec<(&'static str, SpawnError)> {
         Apply => [SpawnError::Apply { step: Step::Landlock, errno: libc::EPERM }],
         Io => [SpawnError::Io(io())],
         Script => [SpawnError::Script { program: "/w/run.sh".into() }],
+        ProgramLink => [SpawnError::ProgramLink {
+            link: "/opt/homebrew/bin/jq".into(),
+            program: "/opt/homebrew/Cellar/jq/1.8.1/bin/jq".into(),
+        }],
         Interpreter => [SpawnError::Interpreter {
             program: "/w/a.out".into(),
             reason: "not absolute".into(),

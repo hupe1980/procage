@@ -53,7 +53,7 @@ impl PathSet {
         match filter {
             Filter::Literal(v) => PathSet::Literal(v.clone()),
             Filter::Subpath(v) => PathSet::Subpath(v.clone()),
-            Filter::Regex(r) => PathSet::Regex(r.clone()),
+            Filter::Regex(r) | Filter::FileRegex(r) => PathSet::Regex(r.clone()),
             Filter::PathAncestors(v) => PathSet::Ancestors(v.clone()),
             Filter::Extension(class) => match class
                 .strip_prefix("procage.")

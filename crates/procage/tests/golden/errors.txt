@@ -248,6 +248,10 @@ SpawnError::Script
   plain: /w/run.sh is a script: exec `never` and `program` run binaries only
   hint: start its interpreter as the program (for example `python3 /w/run.sh`)
 
+SpawnError::ProgramLink
+  plain: the program /opt/homebrew/bin/jq passes a symbolic link the run cannot look up; its real path is /opt/homebrew/Cellar/jq/1.8.1/bin/jq
+  hint: spawn /opt/homebrew/Cellar/jq/1.8.1/bin/jq instead, or let the policy read the link's metadata
+
 SpawnError::Interpreter
   plain: /w/a.out: its ELF interpreter cannot be allowed (not absolute)
   hint: use a program whose ELF interpreter is an absolute path to a regular file, or use Exec::Granted

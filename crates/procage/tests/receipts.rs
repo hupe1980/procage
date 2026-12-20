@@ -526,3 +526,34 @@ fn relaxations_are_read_strictly() {
         assert!(Receipt::from_json(&with(bad)).is_err(), "{bad}");
     }
 }
+
+/// A run under the runtime base names it and the runtime base's own
+/// revision.
+#[test]
+fn a_receipt_names_the_runtime_base() {
+    let mut policy = Policy::default();
+    policy.base = procage::policy::Base::Runtime;
+    policy.process.exec = procage::policy::Exec::Never;
+    let mut echo = Command::new("/bin/echo");
+    echo.stdout(Stdio::null()).stderr(Stdio::null());
+    let receipt = run(
+        &policy,
+        &CageOptions::default(),
+        &mut echo,
+        &SpawnArgs::new(),
+    );
+    assert_eq!(receipt.exit.code, Some(0));
+    assert_eq!(receipt.base, procage::policy::Base::Runtime);
+    let system = if cfg!(target_os = "macos") {
+        procage::policy::base::BaseSystem::MacOs
+    } else {
+        procage::policy::base::BaseSystem::Linux
+    };
+    let revision = procage::base_revision(procage::policy::Base::Runtime, system);
+    assert_eq!(receipt.base_revision, revision);
+    assert_ne!(
+        revision,
+        procage::base_revision(procage::policy::Base::System, system)
+    );
+    assert!(receipt.to_json().contains("\"base\":\"runtime\""));
+}

@@ -387,6 +387,12 @@ pub enum Base {
     /// System code, data, devices and services, and developer tools (Xcode,
     /// the Command Line Tools, Homebrew); benign probes denied quietly.
     System,
+    /// What a dynamically linked program needs to load and start, and
+    /// nothing to look around with: the dynamic loader and the system's
+    /// shared libraries (read and map, never list), the standard devices.
+    /// No system data (`/etc`), no system programs, no developer tools.
+    /// For a program the caller knows, such as a renderer.
+    Runtime,
 }
 
 /// A member of the hard-deny tier, emitted last in every plan.

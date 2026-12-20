@@ -190,6 +190,14 @@ class Policies(unittest.TestCase):
         self.assertTrue(hinted, caught.exception.gaps)
         self.assertIn("accepts it", str(caught.exception))
 
+    def test_the_runtime_base_starts_one_program(self) -> None:
+        doc = {"version": 2, "base": "runtime", "process": {"exec": "never"}}
+        policy = procage.Policy.from_json(json.dumps(doc))
+        c = procage.Cage(policy) if MACOS else procage.Cage(policy, accept_spawn_snapshot=True)
+        done = procage.run(c, ["/bin/echo", "started"], timeout=60)
+        self.assertEqual(done.stdout, b"started\n")
+        self.assertEqual(done.receipt["base"], "runtime")
+
     def test_exec_program_runs_the_program_only(self) -> None:
         # The program only, by the policy JSON; on Linux an approximation
         # accepted by name, which the gap spells out.

@@ -1020,6 +1020,9 @@ pub procage::SpawnError::NoRuntime
 pub procage::SpawnError::Path
 pub procage::SpawnError::Path::error: core::io::error::Error
 pub procage::SpawnError::Path::path: std::path::PathBuf
+pub procage::SpawnError::ProgramLink
+pub procage::SpawnError::ProgramLink::link: std::path::PathBuf
+pub procage::SpawnError::ProgramLink::program: std::path::PathBuf
 pub procage::SpawnError::Script
 pub procage::SpawnError::Script::program: std::path::PathBuf
 pub procage::SpawnError::Tmpdir(core::io::error::Error)

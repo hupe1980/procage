@@ -140,7 +140,7 @@ CapabilityGap::Approximation #5
   plain: net-proxy on Linux T2 (Landlock ABI 6): only approximated (allow it by name to accept)
 
 CapabilityGap::Unsupported
-  plain: exec-never on macOS: not supported without a base: every macOS program maps the system's code, which only a base allows when no Exec rule may exist; use Base::System
+  plain: exec-never on macOS: not supported without a base: every macOS program maps the system's code, which only a base allows when no Exec rule may exist; use Base::Runtime or Base::System
 
 CapabilityGap::Unsupported #2
   plain: hd-secrets on Linux T2 (Landlock ABI 6): not supported: a write rule reaches the class's names, and tier T2 (Landlock without namespaces) cannot deny inside a writable tree. Run on tier T1 (unprivileged user namespaces) and accept the spawn snapshot, keep the writable trees away from the class's names, or waive the class (Cage::fit with Relax::waive; lifts the protection everywhere)

@@ -154,6 +154,11 @@ const PROGRAM_HEAD: u64 = 64 * 1024;
 pub(crate) struct Allowance {
     /// The program, canonical.
     pub(crate) program: PathBuf,
+    /// The path the command names, when a symbolic link is on its way to
+    /// the program (macOS: the exec needs the link's metadata, which the
+    /// program's allowance does not cover).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) link: Option<PathBuf>,
     /// Its ELF interpreter, canonical (Linux; `None` for a static program).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) interpreter: Option<PathBuf>,
@@ -175,8 +180,13 @@ pub(crate) enum AllowanceError {
 /// final: the search uses the command's `PATH`, as [`find_program`] does.
 pub(crate) fn program_allowance(command: &Command) -> Result<Allowance, AllowanceError> {
     use std::io::Read;
-    let program = std::fs::canonicalize(find_program(command).map_err(AllowanceError::Io)?)
+    let found = std::path::absolute(find_program(command).map_err(AllowanceError::Io)?)
         .map_err(AllowanceError::Io)?;
+    let program = std::fs::canonicalize(&found).map_err(AllowanceError::Io)?;
+    let link = found
+        .ancestors()
+        .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()))
+        .then_some(found);
     let mut head = Vec::new();
     std::fs::File::open(&program)
         .and_then(|f| f.take(PROGRAM_HEAD).read_to_end(&mut head))
@@ -190,6 +200,7 @@ pub(crate) fn program_allowance(command: &Command) -> Result<Allowance, Allowanc
     let interpreter = None;
     Ok(Allowance {
         program,
+        link,
         interpreter,
     })
 }

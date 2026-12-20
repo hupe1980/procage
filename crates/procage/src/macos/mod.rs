@@ -791,8 +791,8 @@ impl Cage {
             // On success `exec` does not return; the run marker (forking
             // policies) is never searched: there is no handle. A failed
             // exec retires the slot (the lease is dropped).
-            Ok(_prepared) => match self.audit.before_spawn() {
-                Ok(_) => spawn::decode(command.exec()),
+            Ok(prepared) => match self.audit.before_spawn() {
+                Ok(_) => prepared.failed(command.exec()),
                 Err(found) => {
                     lease.end(true, true);
                     SpawnError::HardLinks(found)
@@ -850,10 +850,12 @@ impl Cage {
         };
         let dropped = crate::unix::environment(command, &self.plan.hygiene.env)
             .map_err(|_| SpawnError::Unsupported(Unsupported::EnvClear))?;
+        let mut link = None;
         if self.plan.hygiene.exec.program_only() {
             // The one program the run may execute, for this spawn only.
             let allowance = crate::unix::program_allowance(command)?;
             tokens.push(spawn::program_token(lib, &allowance.program)?);
+            link = allowance.link.map(|l| (l, allowance.program));
         } else if matches!(session, sys::Session::Keep | sys::Session::Lead) {
             crate::unix::find_program(command).map_err(SpawnError::Io)?;
         }
@@ -872,6 +874,7 @@ impl Cage {
             dropped,
             tmpdir: removal,
             pty,
+            link,
             _installed: installed,
         })
     }
@@ -962,7 +965,24 @@ impl Launch {
         if let Some(run) = self.lease.run() {
             violations::unregister(run.marker());
         }
-        spawn::decode(e)
+        self.prepared.failed(e)
+    }
+}
+
+impl Prepared {
+    /// The error of a failed spawn or exec. Under program-only exec the
+    /// allowance covers the real path only: refused through a link, the
+    /// exec fails with `EPERM`, which names the link instead.
+    fn failed(&self, e: std::io::Error) -> SpawnError {
+        match &self.link {
+            Some((link, program)) if e.raw_os_error() == Some(libc::EPERM) => {
+                SpawnError::ProgramLink {
+                    link: link.clone(),
+                    program: program.clone(),
+                }
+            }
+            _ => spawn::decode(e),
+        }
     }
 }
 
@@ -972,6 +992,9 @@ struct Prepared {
     tmpdir: TmpdirGuard,
     /// The controller of the run's new terminal (`Tty::NewPty`).
     pty: Option<crate::Pty>,
+    /// The path the command names and the program's real path, when a
+    /// symbolic link is on the way (program-only exec).
+    link: Option<(PathBuf, PathBuf)>,
     /// Held until the spawn (or exec) returned.
     _installed: crate::unix::Installed,
 }

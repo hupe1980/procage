@@ -374,7 +374,7 @@ fn rules_text_covers_every_rule() {
 #[test]
 fn program_only_settings_take_exec_from_the_base() {
     for exec in [Exec::Never, Exec::Program] {
-        for b in [Base::System] {
+        for b in [Base::System, Base::Runtime] {
             let mut p = Policy::default();
             p.base = b;
             p.process.exec = exec;
@@ -478,7 +478,9 @@ fn program_only_settings_need_a_base_on_macos() {
         };
         assert_eq!(gaps[0].kind, GapKind::Unsupported);
         assert!(
-            gaps[0].to_string().contains("use Base::System"),
+            gaps[0]
+                .to_string()
+                .contains("use Base::Runtime or Base::System"),
             "{}",
             gaps[0]
         );
@@ -508,5 +510,280 @@ fn exec_gaps_name_the_call_that_accepts_them() {
         "allow: [\"exec-program\"]",
     ] {
         assert!(message.contains(part), "{message}");
+    }
+}
+
+const RUNTIME_LIBS: &str =
+    r#"(regex "^/(usr/lib|(opt/homebrew|usr/local)/(Cellar|opt|lib|Frameworks))/")"#;
+
+fn runtime(tty: Tty) -> Policy {
+    let mut p = Policy::default();
+    p.base = Base::Runtime;
+    p.tty = tty;
+    p
+}
+
+/// The runtime base's allows and quiet denies, pinned: a new line is a
+/// Security change.
+#[test]
+fn runtime_macos_content_is_pinned() {
+    let want = [
+        r#"(allow file-read* (literal "/"))"#.to_string(),
+        r#"(allow file-read* (require-any (literal "/dev/random") (literal "/dev/urandom")))"#.into(),
+        r#"(allow file-read* (require-any (regex "^/(opt/homebrew|usr/local)/etc/(openssl@[0-9.]+/(openssl\\.cnf|cert\\.pem|certs(/.*)?)|ca-certificates/cert\\.pem)$") (literal "/System/Library/CoreServices/SystemVersion.plist")))"#.into(),
+        format!("(allow file-read* file-map-executable (require-all {RUNTIME_LIBS} (vnode-type REGULAR-FILE)))"),
+        r#"(allow file-read* file-write-data (require-any (literal "/dev/null") (literal "/dev/zero")))"#.into(),
+        r#"(allow file-read* file-write-data (subpath "/dev/fd"))"#.into(),
+        format!("(allow file-read-metadata {RUNTIME_LIBS})"),
+        // From the process-access class, on every base.
+        r#"(allow process-info-pidinfo (target same-sandbox))"#.into(),
+        r#"(allow sysctl-read (require-any (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.iossupportversion") (sysctl-name-prefix "kern.os") (sysctl-name-prefix "kern.version") (sysctl-name-prefix "machdep.cpu.") (sysctl-name-prefix "security.mac.lockdown_mode_state") (sysctl-name-prefix "sysctl.proc_")))"#.into(),
+    ];
+    assert_eq!(allows(&runtime(Tty::None)), want);
+    let mut with_tty = want.to_vec();
+    with_tty.insert(6, MACOS_TTY.into());
+    assert_eq!(allows(&runtime(Tty::Inherit)), with_tty);
+    let profile = macos_profile(&runtime(Tty::None));
+    let mut quiet = quiet_lines(&profile);
+    quiet.retain(|l| !l.starts_with("(deny process-info-pidinfo"));
+    assert_eq!(
+        quiet,
+        [
+            r#"(deny file-read* file-write* file-ioctl (require-any (subpath "/System/Cryptexes") (subpath "/System/Volumes/Preboot/Cryptexes") (subpath "/dev/dtracehelper")) (with no-report))"#,
+            r#"(deny network-outbound (remote unix-socket (path-literal "/private/var/run/syslog")) (with no-report))"#,
+            r#"(deny sysctl-read (sysctl-name "kern.bootargs") (with no-report))"#,
+        ]
+    );
+}
+
+#[test]
+fn runtime_linux_content_is_pinned() {
+    let target = Target::Linux {
+        tier: Tier::T2,
+        landlock_abi: 6,
+    };
+    let Ok(Plan::Linux(plan)) = lower(&runtime(Tty::None), target, &LowerOptions::default()) else {
+        panic!("no Linux plan");
+    };
+    let got: Vec<(&str, String, u64)> = plan
+        .landlock
+        .rules
+        .iter()
+        .map(|r| match &r.target {
+            RuleTarget::Path(p) => ("path", p.to_string(), r.access.0),
+            RuleTarget::PathIfExists(p) => ("if-exists", p.to_string(), r.access.0),
+            other => panic!("unexpected base target {other:?}"),
+        })
+        .collect();
+    let mut want: Vec<(&str, String, u64)> = LINUX_ABI6[..4]
+        .iter()
+        .map(|(k, p, a)| (*k, p.to_string(), *a))
+        .collect();
+    for p in base::LINUX_RUNTIME_FILES
+        .iter()
+        .chain(base::LINUX_RUNTIME_LIBS)
+    {
+        want.push(("if-exists", p.to_string(), linux::AccessFs::READ_FILE.0));
+    }
+    assert_eq!(got, want);
+}
+
+/// Everything the runtime base allows, the system base allows too: the
+/// runtime base is the smaller grant on both systems.
+#[test]
+fn runtime_is_within_system() {
+    let system = allows(&base(Tty::Inherit));
+    let system = system.join("\n");
+    for dir in [
+        "/usr/lib",
+        "/opt/homebrew/Cellar",
+        "/opt/homebrew/opt",
+        "/opt/homebrew/lib",
+        "/opt/homebrew/Frameworks",
+        "/usr/local/Cellar",
+        "/usr/local/opt",
+        "/usr/local/lib",
+        "/usr/local/Frameworks",
+        // `SystemVersion.plist`.
+        "/System",
+    ] {
+        assert!(system.contains(&format!("(subpath \"{dir}\")")), "{dir}");
+    }
+    assert!(system.contains(base::MACOS_OPENSSL.replace('\\', "\\\\").as_str()));
+    assert!(system.contains("(allow sysctl-read)"));
+    for dev in [
+        "/dev/null",
+        "/dev/zero",
+        "/dev/random",
+        "/dev/urandom",
+        "/dev/fd",
+    ] {
+        assert!(system.contains(&format!("\"{dev}\"")), "{dev}");
+    }
+
+    let target = Target::Linux {
+        tier: Tier::T1,
+        landlock_abi: 8,
+    };
+    let rules = |p: &Policy| match lower(p, target, &LowerOptions::default()) {
+        Ok(Plan::Linux(plan)) => plan.landlock.rules,
+        other => panic!("{other:?}"),
+    };
+    let system = rules(&base(Tty::Inherit));
+    for rule in rules(&runtime(Tty::Inherit)) {
+        let (RuleTarget::Path(p) | RuleTarget::PathIfExists(p)) = &rule.target else {
+            panic!("{rule:?}");
+        };
+        let covered = system.iter().any(|s| {
+            let (RuleTarget::Path(q) | RuleTarget::PathIfExists(q)) = &s.target else {
+                return false;
+            };
+            p.starts_with_path(q) && s.access.contains(rule.access)
+        });
+        assert!(covered, "{rule:?}");
+    }
+}
+
+/// The runtime base grants no exec, no write beyond the devices, no
+/// service and no network (`Exec::Any` is the policy's own exec grant).
+#[test]
+fn runtime_executes_writes_and_reaches_nothing() {
+    for exec in [Exec::Granted, Exec::Never, Exec::Program] {
+        let mut p = runtime(Tty::None);
+        p.process.exec = exec;
+        for line in allows(&p) {
+            assert!(
+                !line.contains("process-exec") || line.contains(PROGRAM_EXTENSION_CLASS),
+                "{exec:?}: {line}"
+            );
+            for op in [
+                "mach-lookup",
+                "network",
+                "ipc-posix",
+                "file-write-create",
+                "file-write*",
+            ] {
+                assert!(!line.contains(op), "{exec:?}: {line}");
+            }
+            if line.contains("file-write-data") {
+                assert!(line.contains("/dev/"), "{exec:?}: {line}");
+            }
+        }
+    }
+    let target = Target::Linux {
+        tier: Tier::T1,
+        landlock_abi: 8,
+    };
+    let Ok(Plan::Linux(plan)) = lower(&runtime(Tty::None), target, &LowerOptions::default()) else {
+        panic!("no Linux plan");
+    };
+    for rule in &plan.landlock.rules {
+        let (RuleTarget::Path(p) | RuleTarget::PathIfExists(p)) = &rule.target else {
+            panic!("{rule:?}");
+        };
+        assert!(!rule.access.contains(linux::AccessFs::EXECUTE), "{rule:?}");
+        assert!(!rule.access.contains(linux::AccessFs::READ_DIR), "{rule:?}");
+        if !p.as_bytes().starts_with(b"/dev/") {
+            assert_eq!(rule.access, linux::AccessFs::READ_FILE, "{rule:?}");
+        }
+    }
+}
+
+/// The runtime base's quiet targets are no hard-deny target, nothing
+/// personal and nothing temporary.
+#[test]
+fn runtime_quiet_targets_are_benign() {
+    let hard: Vec<String> = macos_profile(&hard_deny_base())
+        .lines()
+        .filter(|l| l.starts_with("(deny") && !l.starts_with("(deny default"))
+        .map(String::from)
+        .collect();
+    for path in base::MACOS_RUNTIME_QUIET_PATHS
+        .iter()
+        .chain([&base::MACOS_SYSLOG])
+    {
+        assert!(
+            hard.iter().all(|l| !l.contains(&format!("\"{path}\""))),
+            "{path}"
+        );
+        for root in [
+            "/Users",
+            "/Volumes",
+            "/private/tmp",
+            "/tmp",
+            "/private/var/folders",
+            "/var/folders",
+        ] {
+            assert!(!path.starts_with(root), "{path}");
+        }
+    }
+}
+
+/// The docs table names every runtime constant entry.
+#[test]
+fn runtime_docs_name_every_entry() {
+    let docs = include_str!("../src/base.rs");
+    let docs: String = docs
+        .lines()
+        .filter_map(|l| l.strip_prefix("//!"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let section = docs.split_once("## The runtime base").unwrap().1;
+    for entry in base::MACOS_RUNTIME_SYSCTLS
+        .iter()
+        .chain(base::LINUX_RUNTIME_LIBS)
+        .chain(
+            [
+                "/dev/null",
+                "/dev/zero",
+                "/dev/fd",
+                "/dev/random",
+                "/dev/urandom",
+                "kern.bootargs",
+            ]
+            .iter(),
+        )
+    {
+        assert!(section.contains(&format!("`{entry}`")), "{entry}");
+    }
+    for dir in ["Cellar", "opt", "lib", "Frameworks", "/usr/lib"] {
+        assert!(
+            base::MACOS_RUNTIME_LIBS.contains(dir.trim_start_matches('/')),
+            "{dir}"
+        );
+        assert!(section.contains(&format!("`{dir}`")), "{dir}");
+    }
+}
+
+#[test]
+fn runtime_rules_text_is_its_own() {
+    for system in [base::BaseSystem::MacOs, base::BaseSystem::Linux] {
+        let runtime = base::rules_text(Base::Runtime, system);
+        assert!(!runtime.is_empty());
+        assert_ne!(runtime, base::rules_text(Base::System, system));
+    }
+    let mac = base::rules_text(Base::Runtime, base::BaseSystem::MacOs);
+    for needle in ["kern.bootargs", "hw.", "machdep.cpu.", "Cellar"] {
+        assert!(mac.contains(needle), "{needle}");
+    }
+    assert!(base::rules_text(Base::Runtime, base::BaseSystem::Linux).contains("ld.so.cache"));
+}
+
+/// No sysctl prefix of the runtime base reaches the host name, the host
+/// UUID or the boot arguments (the caged test reads the host name).
+#[test]
+fn runtime_sysctls_name_no_host() {
+    for name in [
+        "kern.hostname",
+        "kern.uuid",
+        "kern.bootargs",
+        "kern.bootuuid",
+    ] {
+        assert!(
+            base::MACOS_RUNTIME_SYSCTLS
+                .iter()
+                .all(|p| !name.starts_with(p)),
+            "{name}"
+        );
     }
 }

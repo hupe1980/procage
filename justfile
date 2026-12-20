@@ -366,7 +366,7 @@ site:
 # with violation reporting (run outside any other sandbox).
 escape:
     @echo "==> gate: escape (macOS)"
-    cargo test --locked -p procage --test escape_macos --test spelling_macos
+    cargo test --locked -p procage --test escape_macos --test spelling_macos --test runtime_base
     PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_macos
     PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_macos --test tokio --test proxy
 
@@ -417,7 +417,7 @@ linux tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=0 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'
 
 # The supervised network (loopback, and proxy-only on T2) in a container under Docker's
 # default seccomp profile with CAP_SYS_PTRACE, which lets that profile allow pidfd_getfd.
@@ -427,7 +427,7 @@ linux-egress tier="T2":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=1 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test receipts && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test proxy'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test escape_linux --test receipts && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test proxy'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid, as in 0.8.0.
@@ -438,7 +438,7 @@ linux-no-pidfd:
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_PIDFD_ERRNO=1 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test escape_linux'
 
 # The Python wheel, built as the release builds it, and its tests (macOS host).
 python:
@@ -492,4 +492,4 @@ linux-t1 tier="T1":
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
-        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'
+        sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test escape_linux --test unsafe_confined --test portable --test output --test exec --test receipts --test audit --test oracle --test pty && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy && cargo test --locked -p procage --features cli --bin procage --test cli --test cli_run --test cli_schema && {{quickstart_linux}}'

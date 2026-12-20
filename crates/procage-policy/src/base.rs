@@ -1,7 +1,14 @@
-//! The base profile: what ordinary programs and developer tools need to
-//! start, and nothing the user cares about.
+//! The bases: what programs need to start, and nothing the user cares
+//! about.
 //!
-//! A policy opts in with [`Base::System`].
+//! A policy opts in with one of two bases:
+//!
+//! - [`Base::System`]: ordinary programs and developer tools (`git`, `cc`,
+//!   `python3`, `cargo`): system code and data, Xcode, the Command Line
+//!   Tools, Homebrew, listings included. Its rules follow.
+//! - [`Base::Runtime`]: one known program (a renderer, a converter): the
+//!   dynamic loader's grants and nothing to look around with. See
+//!   [the runtime base](#the-runtime-base) below.
 //!
 //! **Compatibility.** Quiet denies (rules that keep benign probes out of the
 //! violation record) are not a security contract: any release may change
@@ -70,6 +77,41 @@
 //! - accept the Xcode license once outside the cage (`xcodebuild -license`);
 //! - Unix socket addresses hold at most 104 bytes, so keep socket paths
 //!   short.
+//!
+//! ## The runtime base
+//!
+//! [`Base::Runtime`] lets a dynamically linked program load and start
+//! (measured on macOS 27.2 and Linux 7.0 with glibc; every CI lane runs the
+//! caged acceptance test, `tests/runtime_base.rs`). It reads
+//! library files but lists no directory but `/`, executes nothing (the
+//! policy's `Exec` setting decides the one program), writes nothing but the
+//! devices, looks up no service and reaches no network. The program's own
+//! data (locale, time zone, fonts, ICU) is the policy's to grant.
+//!
+//! **macOS allows**:
+//!
+//! | Entry | Why |
+//! |---|---|
+//! | read `/` (the directory itself) | dyld aborts without it |
+//! | read and map regular files matching [`MACOS_RUNTIME_LIBS`]: under `/usr/lib`, and `Cellar`, `opt`, `lib`, `Frameworks` under `/opt/homebrew` and `/usr/local` | libraries outside the shared cache (the kernel maps the cache at exec); never a directory, so never a listing |
+//! | metadata of every name matching [`MACOS_RUNTIME_LIBS`] | dyld follows Homebrew's `opt/<formula>` links and versioned library links |
+//! | read OpenSSL's `openssl.cnf`, `cert.pem`, `certs` and `ca-certificates/cert.pem` under `/opt/homebrew/etc` and `/usr/local/etc` | a program linked against Homebrew's OpenSSL (Node.js) refuses to start without them; they are public |
+//! | read [`MACOS_RUNTIME_FILES`] (`SystemVersion.plist`) | availability checks read the OS version |
+//! | read sysctls with a prefix of [`MACOS_RUNTIME_SYSCTLS`]: `hw.`, `machdep.cpu.`, `kern.os`, `kern.version`, `kern.iossupportversion`, `sysctl.proc_`, `security.mac.lockdown_mode_state` | page size and CPUs (Rust's runtime aborts without the page size), the OS version, Rosetta, Lockdown Mode (V8 reads it to turn off its JIT); not the host name, the host UUID or the boot arguments |
+//! | read/write `/dev/null`, `/dev/zero`, `/dev/fd`; read `/dev/random`, `/dev/urandom`; with `Tty::Inherit` the caller's terminal | standard devices |
+//!
+//! **macOS quiet denies** ([`macos_runtime_quiet`], before every allow):
+//! the `kern.bootargs` sysctl, [`MACOS_RUNTIME_QUIET_PATHS`] (the cryptexes
+//! where dyld looks for a shared cache on disk, `/dev/dtracehelper`) and
+//! the syslog socket [`MACOS_SYSLOG`]. Every program probes them and none
+//! needs them.
+//!
+//! **Linux allows**: read files (no directory listing, no exec) under
+//! [`LINUX_RUNTIME_LIBS`] (`/lib`, `/lib32`, `/lib64`, `/usr/lib`,
+//! `/usr/lib32`, `/usr/lib64`); read [`LINUX_RUNTIME_FILES`] (the glibc
+//! loader's cache and musl's search-path files); the devices of the system
+//! base. Paths a host lacks are skipped. Landlock does not check path walks,
+//! so a library opens without any right on its directories.
 
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -241,15 +283,6 @@ pub fn macos_allow(tty: Tty) -> Vec<Rule> {
         ),
         allow(&["file-read*"], data),
         allow(&["file-read-metadata"], metadata),
-        allow(
-            &["file-read*", "file-write-data"],
-            bytes(MACOS_DEVICES_RW, Filter::Literal),
-        ),
-        allow(&["file-read*"], bytes(MACOS_DEVICES_R, Filter::Literal)),
-        allow(
-            &["file-read*", "file-write-data"],
-            vec![Filter::Subpath(b"/dev/fd".to_vec())],
-        ),
         allow(&["sysctl-read"], vec![]),
         allow(
             &["mach-lookup"],
@@ -260,15 +293,7 @@ pub fn macos_allow(tty: Tty) -> Vec<Rule> {
             strings(MACOS_SHM, Filter::IpcPosixName),
         ),
     ];
-    if tty == Tty::Inherit {
-        rules.push(allow(
-            &["file-read*", "file-write-data", "file-ioctl"],
-            vec![
-                Filter::Literal(b"/dev/tty".to_vec()),
-                Filter::Regex("^/dev/ttys[0-9]+$".into()),
-            ],
-        ));
-    }
+    rules.extend(macos_devices(tty, MACOS_DEVICES_RW));
     rules
 }
 
@@ -354,8 +379,6 @@ fn path(p: &str) -> AbsPath {
 /// The Landlock rules of [`Base::System`] for a child
 /// with terminal mode `tty`, limited to the rights `handled` covers.
 pub fn linux_allow(tty: Tty, handled: AccessFs) -> Vec<LandlockRule> {
-    let file = |access: AccessFs| access.intersect(AccessFs::FILE_RIGHTS).intersect(handled);
-    let rw = file(AccessFs::READ_FILE.union(AccessFs::WRITE_FILE));
     let mut rules: Vec<LandlockRule> = LINUX_CODE
         .iter()
         .map(|p| LandlockRule {
@@ -367,10 +390,164 @@ pub fn linux_allow(tty: Tty, handled: AccessFs) -> Vec<LandlockRule> {
         target: RuleTarget::Path(path(p)),
         access: rights(Access::Read, handled),
     }));
-    rules.extend(LINUX_DEVICES_RW.iter().map(|p| LandlockRule {
-        target: RuleTarget::Path(path(p)),
-        access: rw,
-    }));
+    rules.extend(linux_devices(tty, handled));
+    rules
+}
+
+/// macOS, [`Base::Runtime`]: the library files dyld loads and maps,
+/// regular files only, so no directory under these roots can be listed:
+/// the system's libraries not in the shared cache, and Homebrew's.
+pub const MACOS_RUNTIME_LIBS: &str =
+    "^/(usr/lib|(opt/homebrew|usr/local)/(Cellar|opt|lib|Frameworks))/";
+/// macOS, [`Base::Runtime`]: the system version file, which availability
+/// checks read.
+pub const MACOS_RUNTIME_FILES: &[&str] = &["/System/Library/CoreServices/SystemVersion.plist"];
+/// macOS, [`Base::Runtime`]: the sysctls read, by prefix: hardware (page
+/// size, CPUs, caches, CPU features), the OS version, Rosetta and Lockdown
+/// Mode. Not the host's name, its UUID or the boot arguments.
+pub const MACOS_RUNTIME_SYSCTLS: &[&str] = &[
+    "hw.",
+    "kern.iossupportversion",
+    "kern.os",
+    "kern.version",
+    "machdep.cpu.",
+    "security.mac.lockdown_mode_state",
+    "sysctl.proc_",
+];
+/// macOS, [`Base::Runtime`]: what every program probes at start and does
+/// not need, denied quietly: the boot arguments, dyld's look for a shared
+/// cache on disk (the kernel maps it), the DTrace helper and the syslog
+/// socket.
+pub const MACOS_RUNTIME_QUIET_PATHS: &[&str] = &[
+    "/System/Cryptexes",
+    "/System/Volumes/Preboot/Cryptexes",
+    "/dev/dtracehelper",
+];
+/// macOS, [`Base::Runtime`]: the syslog socket, denied quietly.
+pub const MACOS_SYSLOG: &str = "/private/var/run/syslog";
+
+/// The quiet denies of [`Base::Runtime`], emitted before every allow.
+pub fn macos_runtime_quiet() -> Vec<Rule> {
+    let deny = |ops: &[&str], filters: Vec<Filter>| Rule::new(Effect::Deny, ops, filters).quietly();
+    vec![
+        deny(
+            &["sysctl-read"],
+            vec![Filter::SysctlName("kern.bootargs".into())],
+        ),
+        deny(
+            &["file-read*", "file-write*", "file-ioctl"],
+            bytes(MACOS_RUNTIME_QUIET_PATHS, Filter::Subpath),
+        ),
+        deny(
+            &["network-outbound"],
+            vec![Filter::RemoteUnixSocket(MACOS_SYSLOG.as_bytes().to_vec())],
+        ),
+    ]
+}
+
+/// The SBPL allow rules of [`Base::Runtime`] for a child with terminal mode
+/// `tty`.
+pub fn macos_runtime(tty: Tty) -> Vec<Rule> {
+    let allow = |ops: &[&str], filters: Vec<Filter>| Rule::new(Effect::Allow, ops, filters);
+    let mut rules = vec![
+        // dyld aborts (`SIGABRT`) with only the metadata of `/`.
+        allow(&["file-read*"], vec![Filter::Literal(b"/".to_vec())]),
+        allow(
+            &["file-read*", "file-map-executable"],
+            vec![Filter::FileRegex(MACOS_RUNTIME_LIBS.into())],
+        ),
+        // Names under the library roots resolve (Homebrew's `opt` links,
+        // versioned library links); listing stays denied.
+        allow(
+            &["file-read-metadata"],
+            vec![Filter::Regex(MACOS_RUNTIME_LIBS.into())],
+        ),
+        allow(
+            &["file-read*"],
+            vec![
+                Filter::Regex(MACOS_OPENSSL.into()),
+                Filter::Literal(MACOS_RUNTIME_FILES[0].as_bytes().to_vec()),
+            ],
+        ),
+        allow(
+            &["sysctl-read"],
+            strings(MACOS_RUNTIME_SYSCTLS, Filter::SysctlNamePrefix),
+        ),
+    ];
+    rules.extend(macos_devices(tty, &["/dev/null", "/dev/zero"]));
+    rules
+}
+
+/// The devices of a macOS base: `rw` read and written, the random devices
+/// and `/dev/fd`, and with `Tty::Inherit` the caller's terminal.
+fn macos_devices(tty: Tty, rw: &[&str]) -> Vec<Rule> {
+    let allow = |ops: &[&str], filters: Vec<Filter>| Rule::new(Effect::Allow, ops, filters);
+    let mut rules = vec![
+        allow(
+            &["file-read*", "file-write-data"],
+            bytes(rw, Filter::Literal),
+        ),
+        allow(&["file-read*"], bytes(MACOS_DEVICES_R, Filter::Literal)),
+        allow(
+            &["file-read*", "file-write-data"],
+            vec![Filter::Subpath(b"/dev/fd".to_vec())],
+        ),
+    ];
+    if tty == Tty::Inherit {
+        rules.push(allow(
+            &["file-read*", "file-write-data", "file-ioctl"],
+            vec![
+                Filter::Literal(b"/dev/tty".to_vec()),
+                Filter::Regex("^/dev/ttys[0-9]+$".into()),
+            ],
+        ));
+    }
+    rules
+}
+
+/// Linux: the shared-library directories of [`Base::Runtime`] (files read,
+/// never listed); a host's missing ones are skipped.
+pub const LINUX_RUNTIME_LIBS: &[&str] = &[
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/usr/lib",
+    "/usr/lib32",
+    "/usr/lib64",
+];
+/// Linux: the files the dynamic loader reads by name.
+pub const LINUX_RUNTIME_FILES: &[&str] = &[
+    "/etc/ld-musl-aarch64.path",
+    "/etc/ld-musl-x86_64.path",
+    "/etc/ld.so.cache",
+];
+
+/// The Landlock rules of [`Base::Runtime`] (prototype).
+pub fn linux_runtime(tty: Tty, handled: AccessFs) -> Vec<LandlockRule> {
+    let file = |access: AccessFs| access.intersect(AccessFs::FILE_RIGHTS).intersect(handled);
+    let mut rules: Vec<LandlockRule> = LINUX_RUNTIME_LIBS
+        .iter()
+        .chain(LINUX_RUNTIME_FILES)
+        .map(|p| LandlockRule {
+            target: RuleTarget::PathIfExists(path(p)),
+            access: file(AccessFs::READ_FILE),
+        })
+        .collect();
+    rules.extend(linux_devices(tty, handled));
+    rules
+}
+
+/// The standard devices both Linux bases give, and the caller's terminal
+/// with `Tty::Inherit`.
+fn linux_devices(tty: Tty, handled: AccessFs) -> Vec<LandlockRule> {
+    let file = |access: AccessFs| access.intersect(AccessFs::FILE_RIGHTS).intersect(handled);
+    let mut rules: Vec<LandlockRule> = LINUX_DEVICES_RW
+        .iter()
+        .map(|p| LandlockRule {
+            target: RuleTarget::Path(path(p)),
+            access: file(AccessFs::READ_FILE.union(AccessFs::WRITE_FILE)),
+        })
+        .collect();
     rules.extend(LINUX_DEVICES_R.iter().map(|p| LandlockRule {
         target: RuleTarget::Path(path(p)),
         access: file(AccessFs::READ_FILE),
@@ -406,18 +583,29 @@ pub enum BaseSystem {
 pub fn rules_text(base: Base, system: BaseSystem) -> String {
     use core::fmt::Write;
     let mut out = String::new();
-    if base == Base::None {
-        return out;
-    }
-    match system {
-        BaseSystem::MacOs => {
+    let all = crate::linux::handled_fs(crate::linux::NEWEST_KNOWN_ABI);
+    match (base, system) {
+        (Base::None, _) => {}
+        (Base::System, BaseSystem::MacOs) => {
             for rule in macos_quiet().iter().chain(&macos_allow(Tty::Inherit)) {
                 let _ = writeln!(out, "{rule:?}");
             }
         }
-        BaseSystem::Linux => {
-            let all = crate::linux::handled_fs(crate::linux::NEWEST_KNOWN_ABI);
+        (Base::System, BaseSystem::Linux) => {
             for rule in linux_allow(Tty::Inherit, all) {
+                let _ = writeln!(out, "{rule:?}");
+            }
+        }
+        (Base::Runtime, BaseSystem::MacOs) => {
+            for rule in macos_runtime_quiet()
+                .iter()
+                .chain(&macos_runtime(Tty::Inherit))
+            {
+                let _ = writeln!(out, "{rule:?}");
+            }
+        }
+        (Base::Runtime, BaseSystem::Linux) => {
+            for rule in linux_runtime(Tty::Inherit, all) {
                 let _ = writeln!(out, "{rule:?}");
             }
         }

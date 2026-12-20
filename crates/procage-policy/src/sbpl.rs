@@ -96,6 +96,9 @@ pub enum Filter {
     Subpath(Vec<u8>),
     /// `(regex "…")`; the value is regex text.
     Regex(String),
+    /// `(require-all (regex "…") (vnode-type REGULAR-FILE))`: regular files
+    /// the regex matches, never a directory (so never a listing) or a link.
+    FileRegex(String),
     /// `(path-ancestors "…")`.
     PathAncestors(Vec<u8>),
     /// `(extension "…")`; the value is the extension class.
@@ -253,6 +256,7 @@ impl Rule {
             | Filter::PathAncestors(v)
             | Filter::RemoteUnixSocket(v) => Some(v.as_slice()),
             Filter::Regex(s)
+            | Filter::FileRegex(s)
             | Filter::Extension(s)
             | Filter::GlobalName(s)
             | Filter::GlobalNamePrefix(s)
@@ -366,6 +370,10 @@ fn render_filter(filter: &Filter, params: &mut Params) -> Result<String, EscapeE
         Filter::Literal(v) => format!("(literal {})", string_value(v, params)?),
         Filter::Subpath(v) => format!("(subpath {})", string_value(v, params)?),
         Filter::Regex(s) => format!("(regex {})", string_value(s.as_bytes(), params)?),
+        Filter::FileRegex(s) => format!(
+            "(require-all (regex {}) (vnode-type REGULAR-FILE))",
+            string_value(s.as_bytes(), params)?
+        ),
         Filter::PathAncestors(v) => format!("(path-ancestors {})", string_value(v, params)?),
         Filter::Extension(s) => format!("(extension {})", string_value(s.as_bytes(), params)?),
         Filter::GlobalName(s) => format!("(global-name {})", string_value(s.as_bytes(), params)?),

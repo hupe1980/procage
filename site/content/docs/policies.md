@@ -21,7 +21,7 @@ A `Policy` (`procage::policy`) says what a child may do, once for every OS. Ever
 | `env` | `EnvPolicy` | empty allowlist | The child's environment |
 | `limits` | `Rlimits` | core dumps off | Resource limits |
 | `tty` | `Tty` | `None` | The controlling terminal |
-| `base` | `Base` | `None` | `System`: what programs and developer tools need to start |
+| `base` | `Base` | `None` | `System`: what programs and developer tools need to start; `Runtime`: what one known program needs to load and start |
 | `grants` | `Vec<Grant>` | empty | Paths bound per spawn |
 | `waive` | `BTreeSet<HardDenyClass>` | empty | [Hard-deny classes](@/docs/hard-deny.md) removed by name |
 | `preset` | `Option<PresetTag>` | `None` | The preset it was built from (informational) |
@@ -124,6 +124,23 @@ Under a pure deny-everything policy most programs cannot start. `Base::System` (
 Quiet denies are not a security contract: any release may change them. Allows are: a new allow is a Security entry in the [changelog](https://github.com/hupe1980/procage/blob/main/CHANGELOG.md). Each [receipt](@/docs/receipts.md) records the base's revision (`base_revision`, a digest of its rules), and the policy digest covers the base's rules. To see everything the base allows, diff a policy against itself without a base (`procage diff`, `explain::diff`).
 
 Quiet denies never cover a [hard-deny](@/docs/hard-deny.md) target, and a policy that grants a quiet target still gets it. Homebrew's `git` also reads `/opt/homebrew/etc/gitconfig`: grant it if it exists.
+
+### The runtime base
+
+`Base::Runtime` (`"base": "runtime"`) is for one program you know, such as a renderer or a converter, started with `Exec::Never`. It lets a dynamically linked program load and start, and gives it nothing to look around with: no shell, no `/etc`, no directory listings, no services, no writes beyond the standard devices.
+
+| | macOS | Linux |
+|---|---|---|
+| Allows | `/` itself (dyld aborts without it); library files (regular files only, never a listing) under `/usr/lib` and Homebrew's `Cellar`, `opt`, `lib` and `Frameworks`, and the metadata dyld needs to follow their links; OpenSSL's configuration; `SystemVersion.plist`; the `hw.`, `machdep.cpu.` and OS version sysctls (not the host name, the host UUID or the boot arguments); `/dev/null`, `/dev/zero`, `/dev/fd`, `/dev/random`, `/dev/urandom` | Library files (no listing, no exec) under `/lib`, `/lib32`, `/lib64`, `/usr/lib`, `/usr/lib32`, `/usr/lib64`; the loader cache `/etc/ld.so.cache` and musl's search-path files; the standard devices |
+| Denies quietly | `kern.bootargs`, the cryptexes and `/dev/dtracehelper` (where dyld and libSystem look), the system log socket | — |
+
+`/bin/echo`, a C program, a Rust program and Homebrew's `jq`, `rg` and `node` start under it, and `/bin/echo` leaves an empty [violation record](@/docs/violations.md). The program's own data (fonts, locale, ICU, time zone) is yours to grant. On macOS the system libraries live in the dyld shared cache, which the kernel maps at exec, so none of them needs a rule.
+
+```json
+{ "version": 2, "base": "runtime", "process": { "exec": "never" } }
+```
+
+Name the program by its real path. On macOS the program's allowance covers that path only, so a program named through a symbolic link the run cannot look up (`/opt/homebrew/bin/jq`, or a path under `/tmp` or `/var`) fails with `SpawnError::ProgramLink`, which names the link and the real path.
 
 ## Grants
 

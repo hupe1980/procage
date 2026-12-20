@@ -212,6 +212,14 @@ describe("policies", () => {
     );
   });
 
+  it("the runtime base starts one program", async () => {
+    const policy = Policy.fromJSON({ version: 2, base: "runtime", process: { exec: "never" } });
+    const c = MACOS ? new Cage(policy) : new Cage(policy, { acceptSpawnSnapshot: true });
+    const done = await run(c, ["/bin/echo", "started"]);
+    assert.equal(done.stdout, "started\n");
+    assert.equal(done.receipt.base, "runtime");
+  });
+
   it("exec program runs the program only", async () => {
     // By the policy JSON; on Linux an approximation accepted by name,
     // which the gap spells out.

@@ -2506,7 +2506,11 @@ fn program_only_settings_need_a_base() {
     let mut p = Policy::default();
     p.process.exec = Exec::Never;
     let err = Cage::new(&p).map(|_| ()).unwrap_err();
-    assert!(err.to_string().contains("use Base::System"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("use Base::Runtime or Base::System"),
+        "{err}"
+    );
 }
 
 /// A script would make its interpreter executable: refused before forking,

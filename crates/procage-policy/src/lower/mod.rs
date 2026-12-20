@@ -135,6 +135,7 @@ constructs! {
     LinuxLayer => "linux-layer",
     Hygiene => "hygiene",
     BaseSystem => "base-system",
+    BaseRuntime => "base-runtime",
     TtyNewPty => "tty-new-pty",
     ProcOtherProcesses => "proc-other-processes",
     HdFcntlModify => "hd-fcntl-modify",
@@ -343,7 +344,7 @@ impl fmt::Display for CapabilityGap {
                 f.write_str(
                     "not supported without a base: every macOS program maps the system's \
                      code, which only a base allows when no Exec rule may exist; use \
-                     Base::System",
+                     Base::Runtime or Base::System",
                 )?
             }
             GapKind::Unsupported

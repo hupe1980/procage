@@ -44,6 +44,8 @@ and only then executes the target. If any step fails, the target never runs and 
 
 Before the first spawn, procage checks that the in-child apply method works on this macOS release (`procage::macos::probe()`); before the first forking spawn, it checks the query that finds a run's processes. Either failing is an `Unsupported` error, never a fallback to running unsandboxed.
 
+Under `Exec::Never` and `Exec::Program` the run may execute the program's real path only (a sandbox extension issued for this spawn). A program named through a symbolic link the run cannot look up fails with `SpawnError::ProgramLink`, naming the link and the real path: spawn the real path, or let the policy read the link's metadata.
+
 A denied file access fails with "Operation not permitted". Under `Base::System` alone, common tools (`sh`, `bash`, `zsh`, `cat`, `sed`, `awk`, `perl`, `tar`) run, while the home directory, temporary files and the network stay refused. The [threat model](@/docs/threat-model.md) lists the escape canaries.
 
 ## Finding a run's processes

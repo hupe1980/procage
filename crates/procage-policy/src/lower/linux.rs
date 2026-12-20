@@ -788,6 +788,12 @@ pub(super) fn lower(
                 .rules
                 .extend(crate::base::linux_allow(policy.tty, handled));
         }
+        Base::Runtime => {
+            ledger.outcome(Construct::BaseRuntime, Outcome::Exact, None, "");
+            landlock
+                .rules
+                .extend(crate::base::linux_runtime(policy.tty, handled));
+        }
     }
     // Under `Never` and `Program` the base keeps reading its code but
     // executes nothing: only the spawn's program runs.

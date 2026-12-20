@@ -119,9 +119,11 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
   completion with its violations and receipt. Errors say what to do
   (`{e:#}`, `hint()`). With the `tokio` feature, `Cage::spawn_async`
   returns an awaitable child, and violations arrive as a stream.
-- 📦 **Presets and a base** that let ordinary programs and developer
-  tools start (receipts record the base's revision), and `Cage::exec` and `Cage::exec_session` for
-  helpers that become the caged command.
+- 📦 **Presets and two bases**: `Base::System` lets ordinary programs and
+  developer tools start, `Base::Runtime` lets one known program (a
+  renderer, a converter) load and start with nothing to look around with.
+  Receipts record the base's revision. `Cage::exec` and
+  `Cage::exec_session` serve helpers that become the caged command.
 - 🚫 **Exec control.** `Exec::Never` runs the program and nothing after it
   (on Linux a seccomp supervisor counts the one exec); `Exec::Program`
   lets it start copies of itself and nothing else.

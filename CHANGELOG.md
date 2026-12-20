@@ -6,6 +6,29 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Base::Runtime` (`"base": "runtime"`, the construct `base-runtime`): what
+  one known, dynamically linked program needs to load and start, and
+  nothing to look around with. macOS: `/` itself, library files (regular
+  files only) under `/usr/lib` and Homebrew's `Cellar`, `opt`, `lib` and
+  `Frameworks` with the metadata dyld follows, OpenSSL's configuration,
+  `SystemVersion.plist`, the hardware and OS version sysctls and the
+  standard devices. Linux: library files without listings or exec, the
+  loader cache, musl's search-path files and the standard devices. No
+  shell, no `/etc`, no listings, no services, no network. A C program, a
+  Rust program, `/bin/echo` and Homebrew's `jq`, `rg` and `node` start
+  under it with `Exec::Never` on every lane.
+- `SpawnError::ProgramLink { link, program }` (macOS): under `Exec::Never`
+  or `Exec::Program` a program named through a symbolic link the run
+  cannot look up failed with a bare "Operation not permitted"; the error
+  now names the link and the real path to spawn instead.
+
+### Security
+
+- New allows, in the new runtime base only (see Added): no existing base
+  or policy allows more.
+
 ## [0.10.0] - 2026-12-19
 
 Per-flow egress decisions made by your code, and the groundwork for

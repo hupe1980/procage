@@ -234,6 +234,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
             p.tty = Tty::None;
         }
         Construct::BaseSystem => p.base = Base::System,
+        Construct::BaseRuntime => p.base = Base::Runtime,
         Construct::ProcOtherProcesses => p.fs.push(subpath(Access::Read, "/proc")),
         _ => p = hard_deny_base(),
     }
