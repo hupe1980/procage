@@ -35,8 +35,26 @@ All notable changes to procage are listed here. The format follows
 - A syscall table of every x86_64 and aarch64 call up to Linux 6.17:
   `syscalls_deny` accepts any of them (`acct` used to fail the cage),
   `Syscall::number(arch)`, `syscall_name`, `syscall_names`.
+- Linux tier T1: every spawn runs in a PID namespace of the run's own,
+  under an init of procage's that reaps orphans and watches the caller.
+  Ending the run, or the caller's death, ends every process in it,
+  daemons and new sessions included. `Signals::SameUser` and `Cage::exec`
+  start none. Receipts say so (`backend.pid_namespace`).
+- `Rlimits::data_bytes`: each process's private memory (`RLIMIT_DATA`),
+  so a large allocation fails instead of exhausting the host. macOS does
+  not enforce it: the gap `limit-data`, dropped by
+  `Relax::no_data_limit()` (`no-data-limit`).
+- Receipts state the run's resource limits (`limits`).
+- `Relaxation::all()`, `name()` and `from_name()`: the names the CLI and
+  bindings accept, in one place.
 
 ### Changed
+
+- Linux tier T1: `Lifetime::Run` no longer refuses `setsid` and
+  `setpgid`, since the PID namespace already holds every process; git's
+  `gc --auto` and daemonizing programs work there. Tier T2 is unchanged.
+- The run outlives its program on every tier until the handle is dropped
+  or killed (it already did on T2 and macOS).
 
 - A syscall name procage does not know is a policy error.
 - Every field of a Linux layer is optional in JSON.

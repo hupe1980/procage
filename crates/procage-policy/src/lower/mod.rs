@@ -134,6 +134,7 @@ constructs! {
     SeatbeltLayer => "seatbelt-layer",
     LinuxLayer => "linux-layer",
     Hygiene => "hygiene",
+    LimitData => "limit-data",
     BaseSystem => "base-system",
     BaseRuntime => "base-runtime",
     TtyNewPty => "tty-new-pty",
@@ -362,6 +363,11 @@ impl fmt::Display for CapabilityGap {
                      (Cage::fit with Relax::waive; lifts the protection everywhere)",
                 )?
             }
+            GapKind::Unsupported if self.construct == Construct::LimitData => f.write_str(
+                "not supported: macOS does not enforce RLIMIT_DATA, so no allocation would \
+                 fail. Leave limits.data_bytes unset on macOS (Cage::fit drops it with \
+                 Relax::no_data_limit)",
+            )?,
             GapKind::Unsupported => f.write_str("not supported")?,
             GapKind::Unrepresentable(e) => write!(f, "{e}")?,
         }

@@ -18,7 +18,8 @@ Additions (each listed after the run and in the report):
 Consent (nothing is weakened unless named):
   --relax NAME           Accept a relaxation where the host cannot enforce:
                          leave-out-protect, leave-out-hide, no-unix-sockets,
-                         signals-same-user, no-loopback, waive:CLASS
+                         signals-same-user, no-loopback, no-data-limit,
+                         waive:CLASS
   --accept CONSTRUCT     Accept an approximation by construct name, or
                          spawn-snapshot for every spawn-snapshot construct
 

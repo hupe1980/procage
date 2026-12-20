@@ -1252,16 +1252,28 @@ fn raw_fork() -> Result<libc::pid_t, i32> {
     Ok(libc::pid_t::try_from(check(rc)?).unwrap_or(0))
 }
 
-/// Closes every descriptor but `keep`.
-fn close_all_but(keep: c_int) {
-    let keep = u32::try_from(keep).unwrap_or(0);
-    let done =
-        (keep == 0 || close_range(0, keep - 1, 0) == 0) && close_range(keep + 1, u32::MAX, 0) == 0;
+/// Closes every descriptor but those in `keep` (negative: none).
+fn close_all_but(keep: [c_int; 3]) {
+    let mut sorted = keep;
+    sorted.sort_unstable();
+    let kept = |fd: c_int| keep.contains(&fd);
+    // The ranges between the kept descriptors.
+    let mut done = true;
+    let mut from = 0u32;
+    for fd in sorted {
+        if let Ok(fd) = u32::try_from(fd) {
+            if fd > from {
+                done &= close_range(from, fd - 1, 0) == 0;
+            }
+            from = from.max(fd + 1);
+        }
+    }
+    done &= close_range(from, u32::MAX, 0) == 0;
     if !done {
         let max =
             getrlimit(libc::RLIMIT_NOFILE as c_int).map_or(1024, |(soft, _)| soft.min(1 << 20));
         for fd in 0..c_int::try_from(max).unwrap_or(c_int::MAX) {
-            if u32::try_from(fd).ok() != Some(keep) {
+            if !kept(fd) {
                 // SAFETY: close on an integer descriptor.
                 unsafe { libc::close(fd) };
             }
@@ -1299,28 +1311,48 @@ fn proc_self_pid() -> Result<libc::pid_t, i32> {
     Ok(pid)
 }
 
-/// Tier T1 with a PID namespace (`Signals::SelfAndChildren` below Landlock
-/// ABI 6), right after `unshare`: the calling process (the spawned child)
+/// Tier T1, right after `unshare`: the calling process (the spawned child)
 /// stays outside the namespace and waits; its child is the namespace's
-/// init, which waits for the program; the init's child returns here and
-/// runs the rest of the sequence and the program. When the program exits,
-/// the init reports its wait status through a pipe and exits, which kills
-/// every process left in the namespace, and the waiter exits as the
-/// program did. Neither the waiter nor the init ever returns; a failure
-/// before the program's process exists is returned by the init (std reports
-/// it to the parent), and the waiter, finding no status, kills itself.
-/// System calls only.
-fn enter_pid_namespace() -> Result<(), i32> {
+/// init, which reaps; the init's child returns here and runs the rest of
+/// the sequence and the program. When the program exits, the init reports
+/// its wait status through a pipe, and the waiter exits as the program
+/// did. The init stays while any process of the run is left, until the
+/// caller ends the run (it kills the session, the init with it) or exits
+/// (the init watches it through a process file descriptor): its exit
+/// kills every process left in the namespace. Where the caller cannot be
+/// watched, the init dies with the waiter, ending the run with the
+/// program. Neither the waiter nor the init ever returns; a failure before
+/// the program's process exists is returned by the init (std reports it to
+/// the parent), and the waiter, finding no status, kills itself. System
+/// calls only.
+fn enter_pid_namespace(caller: libc::pid_t, forward: bool) -> Result<(), i32> {
+    // SAFETY: pidfd_open with integers; -1 where it is refused.
+    let watch = unsafe { libc::syscall(libc::SYS_pidfd_open, c_long::from(caller), 0) } as c_int;
+    // Still the caller's child: the descriptor is the caller's, not a
+    // process that took its pid.
+    // SAFETY: getppid takes nothing.
+    if watch >= 0 && unsafe { libc::getppid() } != caller {
+        return Err(libc::ESRCH);
+    }
     let mut ends = [-1 as c_int; 2];
     // SAFETY: pipe2 fills two descriptors on this frame.
     check_int(unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) })?;
     let [read, write] = ends;
-    if raw_fork()? > 0 {
-        waiter(read)
+    // Signals the waiter passes on, from the waiter to the init.
+    let mut passed = [-1 as c_int; 2];
+    if forward {
+        // SAFETY: pipe2 fills two descriptors on this frame.
+        check_int(unsafe { libc::pipe2(passed.as_mut_ptr(), libc::O_CLOEXEC) })?;
     }
-    // The init: killed with the waiter; a waiter already gone (its end of
-    // the pipe closed) fails the spawn.
-    prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as c_ulong)?;
+    let [forwarded, forward] = passed;
+    if raw_fork()? > 0 {
+        waiter(read, forward)
+    }
+    // The init: without a watch on the caller, killed with the waiter; a
+    // waiter already gone (its end of the pipe closed) fails the spawn.
+    if watch < 0 {
+        prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as c_ulong)?;
+    }
     let mut alive = libc::pollfd {
         fd: write,
         events: 0,
@@ -1330,40 +1362,148 @@ fn enter_pid_namespace() -> Result<(), i32> {
     if unsafe { libc::poll(&raw mut alive, 1, 0) } != 0 {
         return Err(libc::ESRCH);
     }
-    // SAFETY: closing a descriptor this sequence created.
-    unsafe { libc::close(read) };
+    // SAFETY: closing descriptors this sequence created.
+    unsafe {
+        libc::close(read);
+        if forward >= 0 {
+            libc::close(forward);
+        }
+    }
     let program = raw_fork()?;
     if program > 0 {
-        init(write, program)
+        init(write, program, watch, forwarded)
     }
-    // SAFETY: closing a descriptor this sequence created.
-    unsafe { libc::close(write) };
+    // SAFETY: closing descriptors this sequence created.
+    unsafe {
+        libc::close(write);
+        for fd in [watch, forwarded] {
+            if fd >= 0 {
+                libc::close(fd);
+            }
+        }
+    }
     Ok(())
 }
 
-/// The namespace's init: reaps every process the namespace hands it and,
-/// once `program` exited, writes its wait status to `report` and exits.
-fn init(report: c_int, program: libc::pid_t) -> ! {
-    close_all_but(report);
-    let mut status: c_int = libc::SIGKILL;
-    loop {
-        let mut got: c_int = 0;
-        // SAFETY: wait4 writes one int on this frame.
-        let pid = unsafe { libc::wait4(-1, &raw mut got, 0, std::ptr::null_mut()) };
-        if pid == program {
-            status = got;
-            break;
-        }
-        if pid < 0 && errno() != libc::EINTR {
-            break;
-        }
+/// Makes the terminal on standard input the session's controlling one.
+fn controlling_terminal() -> Result<(), i32> {
+    // The request type is `c_ulong` on glibc and `c_int` on musl.
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    // SAFETY: TIOCSCTTY takes an integer argument.
+    let rc = unsafe { libc::ioctl(0, libc::TIOCSCTTY as _, 0) };
+    check_int(rc)
+}
+
+/// The waiter's end of the pipe to the init (negative: signals are not
+/// passed on).
+static PASS_ON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The waiter's handler: hands the signal to the init, which sends it to
+/// the program's group. Only `write`, which is async-signal-safe.
+extern "C" fn pass_on(sig: c_int) {
+    let fd = PASS_ON.load(std::sync::atomic::Ordering::Relaxed);
+    let byte = u8::try_from(sig).unwrap_or(0);
+    if fd >= 0 && byte > 0 {
+        // SAFETY: write one byte from this frame.
+        unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
     }
-    let bytes = status.to_ne_bytes();
-    // SAFETY: write four bytes from this frame, then leave without running
-    // any destructor.
+}
+
+/// Does nothing: `SIGCHLD` only has to interrupt the init's `ppoll`.
+extern "C" fn on_child(_: c_int) {}
+
+/// The namespace's init: reaps every process the namespace hands it, and
+/// once `program` exited writes its wait status to `report`. It exits when
+/// no process is left, when the caller (`watch`, a process file
+/// descriptor) exits, or, without `watch`, right after the report.
+fn init(report: c_int, program: libc::pid_t, watch: c_int, mut forwarded: c_int) -> ! {
+    close_all_but([report, watch, forwarded]);
+    // `SIGCHLD` is blocked except inside `ppoll`, so an exit between the
+    // reaping and the wait is never missed.
+    // SAFETY: an all-zero sigaction is a valid value to fill in.
+    let mut wake: libc::sigaction = unsafe { std::mem::zeroed() };
+    wake.sa_sigaction = on_child as extern "C" fn(c_int) as usize;
+    let chld: u64 = 1 << (libc::SIGCHLD - 1);
+    let none: u64 = 0;
+    // SAFETY: sigaction and rt_sigprocmask read values on this frame.
     unsafe {
-        libc::write(report, bytes.as_ptr().cast(), bytes.len());
-        libc::_exit(0)
+        libc::sigaction(libc::SIGCHLD, &raw const wake, std::ptr::null_mut());
+        libc::syscall(
+            libc::SYS_rt_sigprocmask,
+            libc::SIG_BLOCK,
+            &raw const chld,
+            std::ptr::null_mut::<u64>(),
+            8usize,
+        );
+    }
+    let mut reported = false;
+    loop {
+        loop {
+            let mut got: c_int = 0;
+            // SAFETY: wait4 writes one int on this frame.
+            let pid = unsafe { libc::wait4(-1, &raw mut got, libc::WNOHANG, std::ptr::null_mut()) };
+            if pid == program && !reported {
+                let bytes = got.to_ne_bytes();
+                // SAFETY: write four bytes from this frame.
+                unsafe { libc::write(report, bytes.as_ptr().cast(), bytes.len()) };
+                reported = true;
+            } else if pid == 0 {
+                break;
+            } else if pid < 0 && errno() != libc::EINTR {
+                // No process left (`ECHILD`).
+                // SAFETY: leave without running any destructor.
+                unsafe { libc::_exit(0) }
+            }
+        }
+        if reported && watch < 0 {
+            // SAFETY: leave without running any destructor.
+            unsafe { libc::_exit(0) }
+        }
+        let mut fds = [watch, forwarded].map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        // SAFETY: ppoll reads two structs (ignored for a negative
+        // descriptor) and a signal mask on this frame; no timeout.
+        let n = unsafe {
+            libc::syscall(
+                libc::SYS_ppoll,
+                fds.as_mut_ptr(),
+                2 as c_ulong,
+                std::ptr::null::<libc::timespec>(),
+                &raw const none,
+                8usize,
+            )
+        };
+        if n > 0 && fds[0].revents != 0 {
+            // The caller is gone: so is the run.
+            // SAFETY: leave without running any destructor.
+            unsafe { libc::_exit(0) }
+        }
+        if n > 0 && fds[1].revents != 0 {
+            let mut sigs = [0u8; 64];
+            // SAFETY: read into a buffer on this frame.
+            let got = unsafe { libc::read(forwarded, sigs.as_mut_ptr().cast(), sigs.len()) };
+            match usize::try_from(got) {
+                Ok(0) => forwarded = -1,
+                Ok(got) => {
+                    for &sig in &sigs[..got] {
+                        let sig = c_int::from(sig);
+                        // The program's group, as a signal to the waiter's
+                        // group would have reached it without the
+                        // namespace; the program alone once it left that.
+                        // SAFETY: kill takes integers.
+                        unsafe {
+                            if libc::kill(-program, sig) != 0 {
+                                libc::kill(program, sig);
+                            }
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
     }
 }
 
@@ -1372,9 +1512,13 @@ fn init(report: c_int, program: libc::pid_t) -> ! {
 /// with the same code); without a report, by `SIGKILL`. Signals to the
 /// process group (the terminal's, `killpg`) reach the program itself, so
 /// the waiter ignores every signal it can; `SIGKILL` ends it, and the run
-/// with it.
-fn waiter(report: c_int) -> ! {
-    close_all_but(report);
+/// with it. When the program leads a group of its own (`forward` is
+/// open), the waiter passes every signal it can catch on to the init
+/// instead, which sends it to the program's group: `kill(child.id(), sig)`
+/// reaches the program as without a namespace.
+fn waiter(report: c_int, forward: c_int) -> ! {
+    close_all_but([report, forward, -1]);
+    PASS_ON.store(forward, std::sync::atomic::Ordering::Relaxed);
     for sig in 1..SIGNALS {
         if matches!(
             sig,
@@ -1382,11 +1526,28 @@ fn waiter(report: c_int) -> ! {
         ) {
             continue;
         }
+        // Faults the waiter itself would raise, and `SIGPIPE`, which a
+        // write to a gone init raises, are not passed on.
+        let own = matches!(
+            sig,
+            libc::SIGSEGV
+                | libc::SIGBUS
+                | libc::SIGFPE
+                | libc::SIGILL
+                | libc::SIGTRAP
+                | libc::SIGSYS
+                | libc::SIGPIPE
+        );
         // SAFETY: an all-zero sigaction is a valid value to fill in.
-        let mut ignore: libc::sigaction = unsafe { std::mem::zeroed() };
-        ignore.sa_sigaction = libc::SIG_IGN;
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = if forward >= 0 && !own {
+            action.sa_flags = libc::SA_RESTART;
+            pass_on as extern "C" fn(c_int) as usize
+        } else {
+            libc::SIG_IGN
+        };
         // SAFETY: sigaction reads a struct on this frame.
-        unsafe { libc::sigaction(sig, &raw const ignore, std::ptr::null_mut()) };
+        unsafe { libc::sigaction(sig, &raw const action, std::ptr::null_mut()) };
     }
     let mut bytes = [0u8; 4];
     let mut got = 0;
@@ -1457,12 +1618,16 @@ impl ChildPlan {
             }
         };
         check_int(rc).map_err(|e| fail(steps::SESSION, e))?;
-        if self.session == Session::Terminal {
-            // The request type is `c_ulong` on glibc and `c_int` on musl.
-            #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
-            // SAFETY: TIOCSCTTY takes an integer argument.
-            let rc = unsafe { libc::ioctl(0, libc::TIOCSCTTY as _, 0) };
-            check_int(rc).map_err(|e| fail(steps::SESSION, e))?;
+        // In a PID namespace this process waits outside it, in the session
+        // or group it just started (where the run's end finds the
+        // namespace's init); the program starts its own inside, below, and
+        // takes the terminal there.
+        let pid_namespace = self
+            .isolate
+            .as_ref()
+            .is_some_and(|iso| iso.flags & libc::CLONE_NEWPID != 0);
+        if self.session == Session::Terminal && !pid_namespace {
+            controlling_terminal().map_err(|e| fail(steps::SESSION, e))?;
         }
         // In a PID namespace the program's parent is the namespace's init.
         let mut parent = self.parent;
@@ -1488,10 +1653,31 @@ impl ChildPlan {
                 .and_then(|()| write_file(c"/proc/self/uid_map", &iso.uid_map))
                 .and_then(|()| write_file(c"/proc/self/gid_map", &iso.gid_map))
                 .map_err(|e| fail(steps::ID_MAP, e))?;
-            if iso.flags & libc::CLONE_NEWPID != 0 {
-                enter_pid_namespace().map_err(|e| fail(steps::NAMESPACES, e))?;
+            if pid_namespace {
+                // The program leaves the waiter's group (below) unless it
+                // keeps the caller's or leads the session already: then a
+                // signal to the waiter is passed on to it.
+                let forward = matches!(
+                    self.session,
+                    Session::New | Session::Group | Session::Terminal
+                );
+                enter_pid_namespace(parent, forward).map_err(|e| fail(steps::NAMESPACES, e))?;
                 own_pid = Some(proc_self_pid().map_err(|e| fail(steps::NAMESPACES, e))?);
                 parent = 1;
+                // The program leads its session and group, as without one.
+                // SAFETY: setsid and setpgid are system calls without
+                // pointers.
+                let rc = unsafe {
+                    match self.session {
+                        Session::Group => libc::setpgid(0, 0),
+                        Session::Keep | Session::Lead => 0,
+                        Session::New | Session::Terminal => libc::setsid(),
+                    }
+                };
+                check_int(rc).map_err(|e| fail(steps::SESSION, e))?;
+                if self.session == Session::Terminal {
+                    controlling_terminal().map_err(|e| fail(steps::SESSION, e))?;
+                }
             }
             mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
                 .map_err(|e| fail(steps::MOUNTS, e))?;

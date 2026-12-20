@@ -233,6 +233,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
             p.limits.nofile = Some(1024);
             p.tty = Tty::None;
         }
+        Construct::LimitData => p.limits.data_bytes = Some(1 << 30),
         Construct::BaseSystem => p.base = Base::System,
         Construct::BaseRuntime => p.base = Base::Runtime,
         Construct::ProcOtherProcesses => p.fs.push(subpath(Access::Read, "/proc")),
@@ -310,6 +311,15 @@ pub fn reference_policies() -> Vec<(String, Policy)> {
     ));
     out.push(("preset-build".into(), presets::build(&w)));
     out
+}
+
+/// The reference policies macOS can lower: all but `limit-data`, which
+/// XNU does not enforce (a gap by design).
+pub fn macos_reference_policies() -> Vec<(String, Policy)> {
+    reference_policies()
+        .into_iter()
+        .filter(|(name, _)| name != Construct::LimitData.as_str())
+        .collect()
 }
 
 /// Every target the tests lower for.

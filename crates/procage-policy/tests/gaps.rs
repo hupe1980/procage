@@ -266,6 +266,84 @@ fn the_linux_lifetime_lock_follows_the_setting() {
     assert_eq!(locked(&p), (false, false));
 }
 
+/// Every T1 plan runs in a PID namespace, which keeps the run's processes
+/// together whatever session they start: nothing is refused. Not where the
+/// policy lets signals reach the user's other processes.
+#[test]
+fn tier_1_keeps_the_run_in_a_pid_namespace() {
+    let t1 = |p: &Policy| -> linux::LinuxPlan {
+        let target = Target::Linux {
+            tier: Tier::T1,
+            landlock_abi: 6,
+        };
+        let Ok(Plan::Linux(plan)) = lower(p, target, &LowerOptions::default()) else {
+            panic!("no Linux plan");
+        };
+        plan
+    };
+    let lifetime = |plan: &linux::LinuxPlan| {
+        plan.seccomp
+            .iter()
+            .any(|r| r.reason == Some(procage_policy::DenyReason::Lifetime))
+    };
+    let mut p = Policy::default();
+    p.process.fork = true;
+    p.tty = procage_policy::Tty::Inherit;
+    let plan = t1(&p);
+    assert!(plan.namespaces.is_some_and(|ns| ns.pid));
+    assert!(!lifetime(&plan));
+    p.process.signals = Signals::SameUser;
+    let plan = t1(&p);
+    assert!(plan.namespaces.is_some_and(|ns| !ns.pid));
+    assert!(lifetime(&plan));
+}
+
+/// `limits.data_bytes` is exact on Linux; macOS does not enforce
+/// `RLIMIT_DATA`, so there it is the gap `limit-data`, which only
+/// `no-data-limit` answers, by dropping the limit.
+#[test]
+fn the_data_limit_is_a_gap_on_macos_only() {
+    let mut p = Policy::default();
+    p.limits.data_bytes = Some(1 << 30);
+    for tier in [Tier::T1, Tier::T2] {
+        let target = Target::Linux {
+            tier,
+            landlock_abi: 6,
+        };
+        assert!(
+            lower(&p, target, &LowerOptions::default()).is_ok(),
+            "{tier}"
+        );
+    }
+    let Err(LowerError::Gaps(gaps)) = lower(&p, Target::MacOs, &LowerOptions::default()) else {
+        panic!("expected the limit-data gap");
+    };
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(
+        (gaps[0].construct, gaps[0].kind.clone()),
+        (Construct::LimitData, GapKind::Unsupported)
+    );
+    assert_eq!(gaps[0].construct.to_string(), "limit-data");
+    for r in Relaxation::all().filter(|r| *r != Relaxation::NoDataLimit) {
+        assert!(
+            Relax::new().accept(r).apply(&mut p.clone(), &gaps).is_err(),
+            "{r:?}"
+        );
+    }
+    let mut relaxed = p.clone();
+    let applied = Relax::new()
+        .no_data_limit()
+        .apply(&mut relaxed, &gaps)
+        .unwrap();
+    assert_eq!(applied[0].1, Relaxation::NoDataLimit);
+    assert_eq!(relaxed.limits.data_bytes, None);
+    assert!(lower(&relaxed, Target::MacOs, &LowerOptions::default()).is_ok());
+    assert_eq!(
+        Relaxation::from_name("no-data-limit"),
+        Some(Relaxation::NoDataLimit)
+    );
+}
+
 #[test]
 fn reading_everything_needs_exactly_the_spawn_snapshot() {
     let mut p = Policy::default();
@@ -557,7 +635,8 @@ fn signals_stay_within_the_run_below_abi_6_on_both_tiers() {
         }
         let at6 = linux_plan(&p, target(6)).unwrap();
         assert!(at6.landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0);
-        assert!(at6.namespaces.is_none_or(|ns| !ns.pid));
+        // Every T1 spawn runs in a PID namespace of its own anyway.
+        assert_eq!(at6.namespaces.is_some_and(|ns| ns.pid), tier == Tier::T1);
         // Landlock does it: nothing is trapped.
         assert!(signal_rules(&at6).is_empty(), "{tier}");
         let mut q = p.clone();

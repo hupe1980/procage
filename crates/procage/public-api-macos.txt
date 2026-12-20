@@ -238,6 +238,7 @@ pub procage::receipt::ReceiptBackend::Linux::errata: u32
 pub procage::receipt::ReceiptBackend::Linux::kernel: alloc::string::String
 pub procage::receipt::ReceiptBackend::Linux::landlock_abi: u8
 pub procage::receipt::ReceiptBackend::Linux::network: alloc::string::String
+pub procage::receipt::ReceiptBackend::Linux::pid_namespace: bool
 pub procage::receipt::ReceiptBackend::Linux::tier: alloc::string::String
 pub procage::receipt::ReceiptBackend::MacOs
 pub procage::receipt::ReceiptBackend::MacOs::apply: alloc::string::String
@@ -345,6 +346,7 @@ pub procage::receipt::Receipt::egress_decider: bool
 pub procage::receipt::Receipt::enforced_as_written: bool
 pub procage::receipt::Receipt::exit: procage::receipt::ReceiptExit
 pub procage::receipt::Receipt::grants: alloc::vec::Vec<alloc::string::String>
+pub procage::receipt::Receipt::limits: procage_policy::policy::Rlimits
 pub procage::receipt::Receipt::policy: core::option::Option<procage_policy::policy::Policy>
 pub procage::receipt::Receipt::policy_digest: alloc::string::String
 pub procage::receipt::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>
@@ -912,6 +914,7 @@ pub procage::ReceiptBackend::Linux::errata: u32
 pub procage::ReceiptBackend::Linux::kernel: alloc::string::String
 pub procage::ReceiptBackend::Linux::landlock_abi: u8
 pub procage::ReceiptBackend::Linux::network: alloc::string::String
+pub procage::ReceiptBackend::Linux::pid_namespace: bool
 pub procage::ReceiptBackend::Linux::tier: alloc::string::String
 pub procage::ReceiptBackend::MacOs
 pub procage::ReceiptBackend::MacOs::apply: alloc::string::String
@@ -1462,6 +1465,7 @@ pub procage::Receipt::egress_decider: bool
 pub procage::Receipt::enforced_as_written: bool
 pub procage::Receipt::exit: procage::receipt::ReceiptExit
 pub procage::Receipt::grants: alloc::vec::Vec<alloc::string::String>
+pub procage::Receipt::limits: procage_policy::policy::Rlimits
 pub procage::Receipt::policy: core::option::Option<procage_policy::policy::Policy>
 pub procage::Receipt::policy_digest: alloc::string::String
 pub procage::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>

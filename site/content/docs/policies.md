@@ -109,7 +109,7 @@ Accept a gap with `LowerOptions::allow(Construct::ExecProgram)` (Python `allow=[
 ## Environment, limits, terminal
 
 - `EnvPolicy::Allowlist(names)` (default, empty) passes only the named variables of the caller; `EnvPolicy::Passthrough { deny }` passes everything except `deny` and a built-in denylist of secret-looking names. See [Environment](@/docs/lifetime-and-hygiene.md#environment).
-- `Rlimits` sets `nproc`, `cpu_seconds`, `fsize_bytes`, `nofile` and `core_bytes` (0 by default: no core dumps).
+- `Rlimits` sets `nproc`, `cpu_seconds`, `fsize_bytes`, `nofile`, `data_bytes` and `core_bytes` (0 by default: no core dumps). `data_bytes` limits each process's private memory (`RLIMIT_DATA`: heap and private mappings), so an allocation past it fails instead of the host running out of memory; it holds per process, not per run. macOS does not enforce `RLIMIT_DATA`, so there it is the gap `limit-data` (`Relax::no_data_limit()` drops it). Every receipt states the limits the run had.
 - `Tty::None` (default), `Tty::Inherit` or `Tty::NewPty` (a new pseudo-terminal). See [The terminal](@/docs/lifetime-and-hygiene.md#the-terminal).
 
 ## The base

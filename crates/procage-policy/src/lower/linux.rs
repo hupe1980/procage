@@ -364,8 +364,11 @@ pub(super) fn lower(
         user: true,
         mount: true,
         net: true,
-        // Only for `Signals::SelfAndChildren` below Landlock ABI 6 (below).
-        pid: false,
+        // Every spawn runs in a PID namespace of the run's own, under an
+        // init of procage's: no process outside the run can be named, and
+        // ending the run ends every process in it. Not where the policy
+        // lets the program signal the user's other processes.
+        pid: policy.process.signals != Signals::SameUser,
         ipc: true,
         uts: true,
     });
@@ -664,11 +667,16 @@ pub(super) fn lower(
             // before the filter and which ends with the run; a new process
             // group stays in it. With the caller's terminal the child
             // shares the caller's session, so its group is the boundary.
+            // In a PID namespace every process of the run ends with its
+            // init, whatever session it starts: nothing to refuse
+            // (`Cage::exec`, which has no namespace, refuses them itself).
             Lifetime::Run => {
                 ledger.outcome(Construct::LifetimeRun, Outcome::Exact, None, "");
-                seccomp.push(because(deny(Syscall::Setsid), DenyReason::Lifetime));
-                if policy.tty == Tty::Inherit {
-                    seccomp.push(because(deny(Syscall::Setpgid), DenyReason::Lifetime));
+                if !namespaces.is_some_and(|ns| ns.pid) {
+                    seccomp.push(because(deny(Syscall::Setsid), DenyReason::Lifetime));
+                    if policy.tty == Tty::Inherit {
+                        seccomp.push(because(deny(Syscall::Setpgid), DenyReason::Lifetime));
+                    }
                 }
             }
             Lifetime::Tree => {
@@ -688,8 +696,8 @@ pub(super) fn lower(
             if ledger.outcome(Construct::SignalsSelfAndChildren, Outcome::Exact, None, "") {
                 if abi >= 6 {
                     landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
-                } else if let Some(ns) = namespaces.as_mut() {
-                    ns.pid = true;
+                } else if namespaces.is_some_and(|ns| ns.pid) {
+                    // The run's PID namespace keeps signals within it.
                 } else {
                     seccomp.extend(supervised_signals());
                 }
@@ -779,6 +787,9 @@ pub(super) fn lower(
         }
     }
     ledger.outcome(Construct::Hygiene, Outcome::Exact, None, "");
+    if policy.limits.data_bytes.is_some() {
+        ledger.outcome(Construct::LimitData, Outcome::Exact, None, "");
+    }
     let base_from = landlock.rules.len();
     match policy.base {
         Base::None => {}
@@ -838,8 +849,9 @@ pub(super) fn lower(
         }
     }
 
-    // Without a PID namespace, `/proc` shows every process of the user: a
-    // rule that reaches other processes' entries is an approximation.
+    // The cage mounts no `/proc` of its own (T1's PID namespace leaves the
+    // host's in place), so `/proc` shows every process of the user: a rule
+    // that reaches other processes' entries is an approximation.
     for subject in proc_reach(policy) {
         ledger.outcome(
             Construct::ProcOtherProcesses,

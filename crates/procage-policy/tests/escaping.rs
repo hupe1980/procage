@@ -96,7 +96,7 @@ fn a_hostile_directory_name_stays_one_subpath() {
 
 #[test]
 fn every_quoted_string_in_every_reference_profile_is_well_formed() {
-    for (name, policy) in reference_policies() {
+    for (name, policy) in macos_reference_policies() {
         let Ok(Plan::Seatbelt(plan)) = lower(&policy, Target::MacOs, &allow_all()) else {
             panic!("{name}");
         };

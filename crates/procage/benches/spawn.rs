@@ -188,6 +188,17 @@ fn main() {
             format!("procage, cached cage, exec never{label}"),
             measure(n, || spawn_in(&never)),
         ));
+        // `Signals::SameUser` (Linux T1): no PID namespace, one fork less.
+        #[cfg(target_os = "linux")]
+        if tier == procage::policy::Tier::T1 {
+            let mut same = policy.clone();
+            same.process.signals = procage::policy::Signals::SameUser;
+            let same = Cage::with_options(&same, &options).expect("cage, same user");
+            rows.push((
+                format!("procage, cached cage, no PID namespace{label}"),
+                measure(n, || spawn_in(&same)),
+            ));
+        }
         // A syscall allowlist (Linux): a larger filter per spawn.
         #[cfg(target_os = "linux")]
         {

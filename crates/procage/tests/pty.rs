@@ -6,6 +6,9 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "support/pids.rs"]
+mod pids;
+
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
@@ -243,6 +246,8 @@ fn the_run_end_closes_the_terminal_and_kills_its_jobs() {
         let start = text.rfind("JOB-").unwrap() + 4;
         let end = text[start..].find("-42").unwrap() + start;
         let pid: i32 = text[start..end].parse().unwrap();
+        // In a PID namespace (Linux T1) the shell names it by its pid there.
+        let pid = host_pid(child.id(), pid);
         assert!(alive(pid), "{name}: job {pid}");
         drop(child);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -252,6 +257,16 @@ fn the_run_end_closes_the_terminal_and_kills_its_jobs() {
         }
         term.wait_ended(&name);
     }
+}
+
+/// The host's pid of `pid`, a pid the run named (itself outside a PID
+/// namespace).
+fn host_pid(child: u32, pid: i32) -> i32 {
+    let Ok(p) = u32::try_from(pid) else {
+        return pid;
+    };
+    let host = pids::namespace_init(child).and_then(|init| pids::host_pid(init, p));
+    host.map_or(pid, |h| i32::try_from(h).unwrap())
 }
 
 fn alive(pid: i32) -> bool {

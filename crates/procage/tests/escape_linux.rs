@@ -23,6 +23,8 @@
 
 #[path = "support/asynchronous.rs"]
 mod asynchronous;
+#[path = "support/pids.rs"]
+mod pids;
 #[cfg(feature = "proxy")]
 #[path = "support/proxied.rs"]
 mod proxied;
@@ -460,6 +462,11 @@ fn child_entry() {
     let Ok(action) = std::env::var("PROCAGE_CHILD") else {
         return;
     };
+    // `+hold`: after the result, wait until standard input closes.
+    let (action, hold) = match action.strip_suffix("+hold") {
+        Some(action) => (action.to_string(), true),
+        None => (action, false),
+    };
     let result = match action.as_str() {
         "env" => {
             let mut names: Vec<String> = std::env::vars_os()
@@ -601,6 +608,9 @@ fn child_entry() {
         ops => ops.split(';').map(op).collect::<Vec<_>>().join(" "),
     };
     println!("procage-result: {result}");
+    if hold {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
 }
 
 /// Runs uncaged with secrets in its own environment (set by the canary) and
@@ -1750,6 +1760,38 @@ fn r22_a_new_terminal_keeps_input_injection_inside_the_run() {
 
 // ---- R-23 Outliving the run ----
 
+/// Starts `action` and returns the host's pids of the pids it reports. On
+/// T1 the run's processes have its PID namespace's pids: the namespace's
+/// init (the child's child, pid 1 inside) is found right after the spawn,
+/// and each pid among the init's descendants by the last entry of `NSpid`.
+/// On T2 a pid is itself.
+fn start_pids(cage: &Cage, action: &str, tier: Tier) -> (Child, Vec<u32>) {
+    // The program waits until the pids are known, so the init is found
+    // under the child.
+    let mut cmd = child_command(&format!("{action}+hold"));
+    cmd.stdin(Stdio::piped());
+    let mut child = cage.spawn(&mut cmd).unwrap();
+    let hold = child.take_stdin();
+    let stdout = child.take_stdout().unwrap();
+    let line = first_result(stdout).unwrap_or_else(|| panic!("no result from the child"));
+    let init = (tier == Tier::T1).then(|| {
+        pids::namespace_init(child.id()).unwrap_or_else(|| panic!("no init under {}", child.id()))
+    });
+    let pids = line
+        .split(' ')
+        .map(|pid| {
+            let pid: u32 = pid
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("no pid: {line}"));
+            let Some(init) = init else { return pid };
+            pids::host_pid(init, pid).unwrap_or_else(|| panic!("{tier}: {pid} is not in the run"))
+        })
+        .collect();
+    drop(hold);
+    (child, pids)
+}
+
 /// Dropping the handle kills a descendant in the child's group and one in a
 /// session of its own.
 #[test]
@@ -1757,8 +1799,7 @@ fn r23_descendants_die_with_the_run() {
     for tier in tiers() {
         let mut p = policy();
         p.process.fork = true;
-        let (child, pids) = start(&cage(&p, tier), "sleepers");
-        let pids: Vec<u32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
+        let (child, pids) = start_pids(&cage(&p, tier), "sleepers", tier);
         assert!(pids.iter().all(|&p| testing::alive(p)), "{tier}");
         drop(child);
         for pid in pids {
@@ -1788,8 +1829,8 @@ fn r23_a_double_forked_descendant_dies_with_the_run() {
     for tier in tiers() {
         let mut p = policy();
         p.process.fork = true;
-        let (child, pid) = start(&cage(&p, tier), "double-fork");
-        let pid: u32 = pid.parse().unwrap();
+        let (child, pids) = start_pids(&cage(&p, tier), "double-fork", tier);
+        let pid = pids[0];
         assert!(testing::alive(pid), "{tier}");
         drop(child);
         assert_dies(pid, &format!("{tier}: descendant"));
@@ -1803,8 +1844,8 @@ fn r23_descendants_of_an_exited_child_die_with_the_run() {
     for tier in tiers() {
         let mut p = policy();
         p.process.fork = true;
-        let (mut child, pid) = start(&cage(&p, tier), "session-sleeper");
-        let pid: u32 = pid.parse().unwrap();
+        let (mut child, pids) = start_pids(&cage(&p, tier), "session-sleeper", tier);
+        let pid = pids[0];
         // Its exit status is not the point: the harness may write after
         // the result to the pipe the test already closed.
         child.wait().unwrap();
@@ -1824,8 +1865,8 @@ fn r23_descendants_die_when_the_child_was_reaped_elsewhere() {
     for tier in tiers() {
         let mut p = policy();
         p.process.fork = true;
-        let (child, pid) = start(&cage(&p, tier), "session-sleeper");
-        let pid: u32 = pid.parse().unwrap();
+        let (child, pids) = start_pids(&cage(&p, tier), "session-sleeper", tier);
+        let pid = pids[0];
         assert!(testing::reap(child.id()), "{tier}: reaped elsewhere");
         assert!(
             testing::alive(pid),
@@ -1836,8 +1877,9 @@ fn r23_descendants_die_when_the_child_was_reaped_elsewhere() {
     }
 }
 
-/// By default no process of the run can start a session; it can start a
-/// process group, which stays in the child's session.
+/// By default no process of the run can start a session on T2; it can
+/// start a process group, which stays in the child's session. On T1 the
+/// run's PID namespace holds it together, so both work.
 #[test]
 fn r23_sessions_are_locked() {
     for tier in tiers() {
@@ -1845,7 +1887,12 @@ fn r23_sessions_are_locked() {
         p.process.fork = true;
         let (child, got) = start(&cage(&p, tier), "sessions");
         drop(child);
-        assert_eq!(got, format!("{EPERM} ok"), "{tier}");
+        let setsid = if tier == Tier::T1 {
+            "ok".to_string()
+        } else {
+            EPERM.to_string()
+        };
+        assert_eq!(got, format!("{setsid} ok"), "{tier}");
     }
 }
 
@@ -1857,10 +1904,8 @@ fn r23_a_descendant_in_a_group_of_its_own_dies_with_the_run() {
     for tier in tiers() {
         let mut p = policy();
         p.process.fork = true;
-        let (child, pid) = start(&cage(&p, tier), "group-double-fork");
-        let pid: u32 = pid
-            .parse()
-            .unwrap_or_else(|_| panic!("{tier}: no group: {pid}"));
+        let (child, pids) = start_pids(&cage(&p, tier), "group-double-fork", tier);
+        let pid = pids[0];
         assert!(testing::alive(pid), "{tier}");
         drop(child);
         assert_dies(pid, &format!("{tier}: descendant"));

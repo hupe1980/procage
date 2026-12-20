@@ -394,6 +394,10 @@
         "nofile": {
           "$ref": "#/$defs/limit"
         },
+        "data_bytes": {
+          "description": "Private writable memory per process in bytes (RLIMIT_DATA); Linux only, a gap on macOS",
+          "$ref": "#/$defs/limit"
+        },
         "core_bytes": {
           "type": "integer",
           "minimum": 0
@@ -448,6 +452,7 @@
         "seatbelt-layer",
         "linux-layer",
         "hygiene",
+        "limit-data",
         "base-system",
         "base-runtime",
         "tty-new-pty",

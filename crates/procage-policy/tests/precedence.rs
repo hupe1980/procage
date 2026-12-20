@@ -74,7 +74,7 @@ fn blocks_are_in_fixed_order_and_the_tier_is_last() {
         .flat_map(|&c| class_lines(c, &hard_deny_base()))
         .filter(|l| l.starts_with("(deny") && !l.ends_with(" (with no-report))"))
         .collect();
-    for (name, policy) in reference_policies() {
+    for (name, policy) in macos_reference_policies() {
         let Ok(Plan::Seatbelt(plan)) = lower(&policy, Target::MacOs, &allow_all()) else {
             panic!("{name}: no Seatbelt plan");
         };

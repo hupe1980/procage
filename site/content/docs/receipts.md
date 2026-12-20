@@ -26,7 +26,8 @@ std::fs::write("/var/log/my-harness/run-42.receipt.json", out.receipt.to_json())
 |---|---|
 | `policy_digest` | `sha256:…` of the policy's canonical serialised form and its base's rules: equal policies have equal digests on every system |
 | `preset`, `base`, `base_revision` | The preset tag, the base, and the base's revision on this system (`sha256:…` of its rules; absent without a base) |
-| `backend` | macOS: apply method, OS release and build. Linux: tier, Landlock ABI and errata, kernel release, and `network`: `namespace` (a network namespace of the run's own), `transparent` (that namespace, and the run's supervisor routing programs that ignore the proxy variables to the run's proxy: `Network::Proxy` on tier T1), `supervisor` (the run's seccomp supervisor decides each `connect`, `bind` and `listen`) or `filter` (seccomp and Landlock alone) |
+| `backend` | macOS: apply method, OS release and build. Linux: tier, Landlock ABI and errata, kernel release, and `network`: `namespace` (a network namespace of the run's own), `transparent` (that namespace, and the run's supervisor routing programs that ignore the proxy variables to the run's proxy: `Network::Proxy` on tier T1), `supervisor` (the run's seccomp supervisor decides each `connect`, `bind` and `listen`) or `filter` (seccomp and Landlock alone); `pid_namespace`: the run had a [PID namespace](@/docs/linux.md#pid-namespace) of its own |
+| `limits` | The resource limits every process of the run had (the policy's `limits`) |
 | `approximations`, `relaxations`, `waivers` | Everything the cage accepted short of the policy, whether the caller's options or the policy's own `accept` named it (presets: `grant-tmpdir` on Linux); a relaxation says what would lift it |
 | `enforced_as_written` | `true` only when all three lists are empty |
 | `egress_decider` | `true` when the run's proxy asked the caller's [decider](@/docs/proxy.md#deciding-each-flow) about flows its allowlist does not allow |

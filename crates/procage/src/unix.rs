@@ -259,6 +259,7 @@ pub(crate) fn limits(limits: &Rlimits) -> Vec<(libc::c_int, u64, u64)> {
         (libc::RLIMIT_CPU, limits.cpu_seconds),
         (libc::RLIMIT_FSIZE, limits.fsize_bytes),
         (libc::RLIMIT_NOFILE, limits.nofile),
+        (libc::RLIMIT_DATA, limits.data_bytes),
         (libc::RLIMIT_CORE, Some(limits.core_bytes)),
     ] {
         if let Some(value) = value {

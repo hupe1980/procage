@@ -143,6 +143,9 @@ class Receipt(TypedDict, total=False):
     base: str
     grants: list[str]
     backend: dict[str, Any]
+    """On Linux `pid_namespace` says whether the run had a PID namespace."""
+    limits: dict[str, Any]
+    """The resource limits every process of the run had."""
     approximations: list[dict[str, Any]]
     relaxations: list[dict[str, Any]]
     waivers: list[str]
@@ -221,8 +224,8 @@ class Cage:
     `violations=True` records what the sandbox denied (`Run.violations`,
     `Run.violation_stream`). `relax` names relaxations to fit a host that
     cannot enforce everything: `leave-out-protect`, `leave-out-hide`,
-    `no-unix-sockets`, `signals-same-user`, `no-loopback` or
-    `waive:<class>`; the ones applied are in `relaxed`.
+    `no-unix-sockets`, `signals-same-user`, `no-loopback`,
+    `no-data-limit` or `waive:<class>`; the ones applied are in `relaxed`.
     `accept_spawn_snapshot=True` accepts the Linux approximations taken
     from the file system at spawn; `allow` accepts approximations by
     construct name (`exec-program`). `policy_in_receipt=True` puts the

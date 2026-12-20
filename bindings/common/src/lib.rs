@@ -40,22 +40,10 @@ pub fn gap_accepts(gap: &CapabilityGap, spelling: Spelling) -> Vec<String> {
             "acceptSpawnSnapshot: true".to_string()
         });
     }
-    let named = [
-        (Relaxation::LeaveOutProtect, "leave-out-protect".to_string()),
-        (Relaxation::LeaveOutHide, "leave-out-hide".to_string()),
-        (Relaxation::NoUnixSockets, "no-unix-sockets".to_string()),
-        (Relaxation::SignalsSameUser, "signals-same-user".to_string()),
-        (Relaxation::NoLoopback, "no-loopback".to_string()),
-    ]
-    .into_iter()
-    .chain(
-        HardDenyClass::ALL
-            .iter()
-            .filter(|c| **c != HardDenyClass::Secrets)
-            .map(|c| (Relaxation::Waive(*c), format!("waive:{c}"))),
-    );
-    for (relaxation, name) in named {
+    let named = Relaxation::all().filter(|r| *r != Relaxation::Waive(HardDenyClass::Secrets));
+    for relaxation in named {
         if relaxation.answers(construct) {
+            let name = relaxation.name();
             out.push(if py {
                 format!("relax=[\"{name}\"]")
             } else {
@@ -93,27 +81,20 @@ pub fn gaps(found: &[CapabilityGap], spelling: Spelling) -> Value {
     )
 }
 
-/// The named relaxations `Cage::fit` accepts: `leave-out-protect`,
-/// `leave-out-hide`, `no-unix-sockets`, `signals-same-user`,
-/// `no-loopback`, `waive:<class>`.
+/// The named relaxations `Cage::fit` accepts ([`Relaxation::name`]):
+/// `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`,
+/// `signals-same-user`, `no-loopback`, `no-data-limit`, `waive:<class>`.
 pub fn relax(names: &[String]) -> Result<Relax, String> {
     let mut out = Relax::new();
     for name in names {
-        out = match name.as_str() {
-            "leave-out-protect" => out.leave_out_protect(),
-            "leave-out-hide" => out.leave_out_hide(),
-            "no-unix-sockets" => out.no_unix_sockets(),
-            "signals-same-user" => out.signals_same_user(),
-            "no-loopback" => out.no_loopback(),
-            other => match other.strip_prefix("waive:") {
-                Some(class) => out.waive(
-                    class
-                        .parse::<HardDenyClass>()
-                        .map_err(|_| format!("no hard-deny class {class}"))?,
-                ),
-                None => return Err(format!("no relaxation {other}")),
+        let relaxation = match Relaxation::from_name(name) {
+            Some(r) => r,
+            None => match name.strip_prefix("waive:") {
+                Some(class) => return Err(format!("no hard-deny class {class}")),
+                None => return Err(format!("no relaxation {name}")),
             },
         };
+        out = out.accept(relaxation);
     }
     Ok(out)
 }

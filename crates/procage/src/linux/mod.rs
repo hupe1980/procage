@@ -166,6 +166,12 @@ pub struct Cage {
     /// keeps the caller's session, so `setpgid` is refused too. Never with
     /// supervised exec: no supervisor runs for an exec.
     exec_filter: Option<Arc<[seccomp::Insn]>>,
+    /// The filter for [`Cage::exec_session`] under `Lifetime::Run`, which
+    /// refuses `setsid`: an exec starts no PID namespace.
+    exec_lead: Option<Arc<[seccomp::Insn]>>,
+    /// `Signals::SelfAndChildren` held only by the run's PID namespace (T1
+    /// below Landlock ABI 6): an exec, which starts none, is a gap.
+    exec_signals_gap: bool,
     /// `Exec::Never` with a supervisor: every spawn installs the filter with
     /// a listener and the exec sentinel.
     supervised_exec: bool,
@@ -399,25 +405,44 @@ impl Cage {
         } else {
             None
         };
-        let exec_filter = if policy.process.fork
-            && policy.process.lifetime == procage_policy::Lifetime::Run
-            && policy.tty != Tty::Inherit
-        {
-            use procage_policy::linux::{Condition, SeccompRule, Syscall};
-            let mut rules = unsupervised_rules.clone();
-            rules.push(SeccompRule::new(
-                Syscall::Setpgid,
-                Condition::Always,
-                Action::Eperm,
-                Some(procage_policy::DenyReason::Lifetime),
-            ));
-            Some(Arc::from(
-                seccomp::build(&rules, allowed, &seccomp::NATIVE, false)
-                    .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
-            ))
-        } else {
-            None
-        };
+        // `Cage::exec` and `Cage::exec_session` start no PID namespace, so
+        // under `Lifetime::Run` they refuse `setsid` themselves (and
+        // `Cage::exec`, which keeps the caller's session, `setpgid`).
+        let (exec_lead, exec_filter) =
+            if policy.process.fork && policy.process.lifetime == procage_policy::Lifetime::Run {
+                use procage_policy::linux::{Condition, SeccompRule, Syscall};
+                let lifetime = Some(procage_policy::DenyReason::Lifetime);
+                let add = |rules: &mut Vec<SeccompRule>, syscall: Syscall| {
+                    if !rules
+                        .iter()
+                        .any(|r| r.syscall == syscall && r.reason == lifetime)
+                    {
+                        rules.push(SeccompRule::new(
+                            syscall,
+                            Condition::Always,
+                            Action::Eperm,
+                            lifetime,
+                        ));
+                    }
+                };
+                let exec_build = |rules: &[SeccompRule]| {
+                    seccomp::build(rules, allowed, &seccomp::NATIVE, false)
+                        .map(Arc::<[seccomp::Insn]>::from)
+                        .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))
+                };
+                let mut rules = unsupervised_rules.clone();
+                add(&mut rules, Syscall::Setsid);
+                let lead = exec_build(&rules)?;
+                add(&mut rules, Syscall::Setpgid);
+                (Some(lead), Some(exec_build(&rules)?))
+            } else {
+                (None, None)
+            };
+        // Below Landlock ABI 6 on T1, only the run's PID namespace keeps its
+        // signals within it, and an exec cannot start one.
+        let exec_signals_gap = plan.tier == Tier::T1
+            && plan.landlock_abi < 6
+            && policy.process.signals == procage_policy::Signals::SelfAndChildren;
         let homes = classes::homes(&options.homes);
         let rules = spawn::rule_paths(&plan);
         classes::home_gaps(&mut plan, &rules, &homes, &options.lower, target)?;
@@ -459,6 +484,8 @@ impl Cage {
             walk_limit: options.walk_limit,
             notifying,
             exec_filter,
+            exec_lead,
+            exec_signals_gap,
             supervised_exec,
             allowlist,
             net,
@@ -1001,7 +1028,7 @@ impl Cage {
         }
         // The calling process cannot enter a PID namespace: only its
         // children would.
-        if self.plan.namespaces.is_some_and(|ns| ns.pid) {
+        if self.exec_signals_gap {
             return SpawnError::Gaps(vec![procage_policy::CapabilityGap::new(
                 Construct::SignalsSelfAndChildren,
                 self.target(),
@@ -1118,7 +1145,12 @@ impl Cage {
                 covers.dedup();
                 let (uid, gid) = sys::ids();
                 let net = if ns.net { libc::CLONE_NEWNET } else { 0 };
-                let pid = if ns.pid { libc::CLONE_NEWPID } else { 0 };
+                // An exec cannot enter the namespace: only its children would.
+                let pid = if ns.pid && !exec_session {
+                    libc::CLONE_NEWPID
+                } else {
+                    0
+                };
                 Some(sys::Isolate {
                     flags: probe::T1_NAMESPACES | net | pid,
                     uid_map: spawn::id_map(uid),
@@ -1143,10 +1175,11 @@ impl Cage {
             limits: crate::unix::limits(&self.plan.hygiene.limits),
             keep,
             ruleset,
-            filter: match (&self.exec_filter, &self.unsupervised, session) {
-                (Some(exec), _, sys::Session::Keep) => exec.to_vec(),
+            filter: match session {
+                sys::Session::Keep if let Some(exec) = &self.exec_filter => exec.to_vec(),
+                sys::Session::Lead if let Some(exec) = &self.exec_lead => exec.to_vec(),
                 // An exec has no supervisor (the approximation was accepted).
-                (_, Some(plain), _) if exec_session => plain.to_vec(),
+                _ if exec_session && let Some(plain) = &self.unsupervised => plain.to_vec(),
                 _ => self.filter.to_vec(),
             },
             notify,
@@ -2021,6 +2054,7 @@ fn facts(
                 _ => "filter",
             }
             .into(),
+            pid_namespace: plan.namespaces.is_some_and(|ns| ns.pid),
         },
         crate::receipt::approximations(&plan.degradations),
         relaxed,

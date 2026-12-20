@@ -118,13 +118,14 @@ export interface Answer {
   } | null;
 }
 
-/** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback` or `waive:<class>`. */
+/** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit` or `waive:<class>`. */
 export type Relaxation =
   | "leave-out-protect"
   | "leave-out-hide"
   | "no-unix-sockets"
   | "signals-same-user"
   | "no-loopback"
+  | "no-data-limit"
   | `waive:${string}`;
 
 /**
@@ -279,7 +280,10 @@ export interface Receipt {
   preset?: Record<string, unknown>;
   base?: string;
   grants?: string[];
+  /** Linux: `pid_namespace` says whether the run had a PID namespace of its own. */
   backend?: Record<string, unknown>;
+  /** The resource limits every process of the run had. */
+  limits?: { nproc?: number | null; cpu_seconds?: number | null; fsize_bytes?: number | null; nofile?: number | null; data_bytes?: number | null; core_bytes?: number };
   approximations?: Record<string, unknown>[];
   relaxations?: Record<string, unknown>[];
   waivers?: string[];

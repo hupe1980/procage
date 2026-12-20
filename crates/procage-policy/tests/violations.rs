@@ -52,7 +52,7 @@ fn reporting_adds_only_messages() {
     let off = common::allow_all();
     let on = common::allow_all().with_violations();
     let mut reported = 0;
-    for (name, policy) in common::reference_policies() {
+    for (name, policy) in common::macos_reference_policies() {
         let without = profile(&policy, &off);
         let with = profile(&policy, &on);
         assert!(!without.contains("with message"), "{name}");

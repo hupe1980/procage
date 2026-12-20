@@ -35,6 +35,9 @@ fn each_origin_names_its_reason() {
     policy.net = Network::None;
     policy.process.fork = true;
     policy.process.lifetime = Lifetime::Run;
+    // Without a PID namespace (T1 has none for `SameUser`), `setsid` keeps
+    // the run together.
+    policy.process.signals = procage_policy::Signals::SameUser;
     policy.linux = Some(linux::Layer::new(
         vec![Syscall::from_name("acct").unwrap()],
         vec![],

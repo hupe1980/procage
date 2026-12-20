@@ -12,6 +12,8 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/pids.rs"]
+mod pids;
 #[path = "support/scratch.rs"]
 mod scratch_support;
 use scratch_support::Scratch;
@@ -328,6 +330,13 @@ fn child_entry() {
             let (nofile, core) = testing::nofile_and_core().unwrap();
             format!("nofile={nofile} core={core}")
         }
+        // 512 MiB of heap, and 1 MiB.
+        "alloc" => {
+            let big = Vec::<u8>::new().try_reserve(512 << 20).is_ok();
+            let small = Vec::<u8>::new().try_reserve(1 << 20).is_ok();
+            format!("big={big} small={small}")
+        }
+        "pid" => std::process::id().to_string(),
         "env" => {
             let mut names: Vec<String> = std::env::vars_os()
                 .map(|(k, _)| k.to_string_lossy().into_owned())
@@ -375,17 +384,33 @@ fn child_entry() {
                 Ok("T1") => Tier::T1,
                 _ => Tier::T2,
             };
-            let cage = Cage::with_options(&base(), &options(tier)).unwrap();
+            let mut p = base();
+            p.process.fork = true;
+            let cage = Cage::with_options(&p, &options(tier)).unwrap();
             let child = std::thread::spawn(move || {
-                let mut cmd = Command::new("/bin/sleep");
-                cmd.arg("30");
+                // On T1 one sleeper leaves the program's session.
+                let mut cmd = Command::new("/bin/sh");
+                cmd.args(["-c", "sleep 30 & setsid sleep 30 & wait"]);
                 cage.spawn(&mut cmd).unwrap()
             })
             .join()
             .unwrap();
             std::thread::sleep(Duration::from_millis(300));
             let pid = child.id();
-            println!("procage-result: {pid} {}", testing::alive(pid));
+            // On T1 every process of the run, from its namespace's init.
+            let mut run = vec![pid];
+            if let Some(init) = pids::namespace_init(pid) {
+                let all = pids::process_table();
+                run.push(init);
+                let mut i = 1;
+                while i < run.len() {
+                    let parent = run[i];
+                    run.extend(all.iter().filter(|p| p.1 == parent).map(|p| p.0));
+                    i += 1;
+                }
+            }
+            let run: Vec<String> = run.iter().map(u32::to_string).collect();
+            println!("procage-result: {} {}", testing::alive(pid), run.join(" "));
             // Kept: dropping the handle would end the run.
             std::mem::forget(child);
             std::thread::sleep(Duration::from_secs(30));
@@ -1087,16 +1112,28 @@ fn a_run_spawned_from_a_thread_dies_with_the_process() {
                     .and_then(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
             })
             .expect("the helper reports its run");
-        let (pid, alive) = line.split_once(' ').unwrap();
-        let pid: u32 = pid.parse().unwrap();
+        let (alive, run) = line.split_once(' ').unwrap();
+        let run: Vec<u32> = run.split(' ').map(|p| p.parse().unwrap()).collect();
         assert_eq!(alive, "true", "{tier}: the run died with the thread");
-        assert!(testing::alive(pid), "{tier}");
+        // T1: the waiter, the init, the shell and both sleepers.
+        if tier == Tier::T1 {
+            assert_eq!(run.len(), 5, "{tier}: {run:?}");
+        }
+        assert!(run.iter().all(|&p| testing::alive(p)), "{tier}");
         helper.kill().unwrap();
         helper.wait().unwrap();
-        assert!(
-            gone_within(pid, Duration::from_secs(2)),
-            "{tier}: the run outlived its parent process"
-        );
+        // The child dies with its caller on both tiers; on T1 the whole run,
+        // the sleeper in a session of its own too.
+        for pid in if tier == Tier::T1 {
+            &run[..]
+        } else {
+            &run[..1]
+        } {
+            assert!(
+                gone_within(*pid, Duration::from_secs(2)),
+                "{tier}: {pid} outlived its caller"
+            );
+        }
     }
 }
 
@@ -1116,7 +1153,17 @@ fn dropping_the_handle_kills_every_descendant() {
                     .and_then(|l| l.split_once("procage-result: ").map(|(_, r)| r.to_string()))
             })
             .expect("pids");
-        let pids: Vec<u32> = line.split(' ').map(|p| p.parse().unwrap()).collect();
+        // On T1 the program names them by its namespace's pids.
+        let pids: Vec<u32> = line
+            .split(' ')
+            .map(|p| {
+                let p: u32 = p.parse().unwrap();
+                match pids::namespace_init(child.id()) {
+                    Some(init) => pids::host_pid(init, p).expect("in the run"),
+                    None => p,
+                }
+            })
+            .collect();
         assert!(pids.iter().all(|&p| testing::alive(p)), "{tier}");
         let leader = child.id();
         drop(child);
@@ -1140,6 +1187,103 @@ fn session_and_limits_are_the_policys() {
             "session-leader=true group-leader=true"
         );
         assert_eq!(in_child("rlimit", p, tier), "nofile=64 core=0");
+    }
+}
+
+/// `limits.data_bytes` caps each process's private memory: past it an
+/// allocation fails, below it the program runs on.
+#[test]
+fn the_data_limit_refuses_large_allocations() {
+    for tier in tiers() {
+        let mut p = base();
+        assert_eq!(in_child("alloc", p.clone(), tier), "big=true small=true");
+        p.limits.data_bytes = Some(128 << 20);
+        assert_eq!(
+            in_child("alloc", p.clone(), tier),
+            "big=false small=true",
+            "{tier}"
+        );
+        // The receipt states the limits the run had.
+        let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
+        let out = cage
+            .output(Command::new("/bin/true").stdin(Stdio::null()))
+            .unwrap();
+        assert_eq!(out.receipt.limits.data_bytes, Some(128 << 20), "{tier}");
+        let json: serde_json::Value = serde_json::from_str(&out.receipt.to_json()).unwrap();
+        assert_eq!(json["limits"]["data_bytes"], 128 << 20, "{tier}");
+    }
+}
+
+/// Every T1 spawn runs in a PID namespace of its own, under procage's
+/// init: the program's pid is small, the receipt says so, and `setsid`
+/// works under `Lifetime::Run` (the namespace keeps the run together). Not
+/// with `Signals::SameUser`, and never on T2.
+#[test]
+fn tier_1_runs_in_a_pid_namespace() {
+    for tier in tiers() {
+        let mut p = base();
+        p.process.fork = true;
+        let cage = Cage::with_options(&child_policy(p.clone()), &options(tier)).unwrap();
+        let pid: u32 = run_in(&cage, "pid", &SpawnArgs::new()).parse().unwrap();
+        let out = cage
+            .output(Command::new("/bin/true").stdin(Stdio::null()))
+            .unwrap();
+        let backend = serde_json::to_value(&out.receipt.backend).unwrap();
+        // `setsid(1)` forks when it leads a process group, then the child
+        // calls setsid(2).
+        let setsid = cage
+            .output(
+                Command::new("setsid")
+                    .args(["-w", "/bin/true"])
+                    .stdin(Stdio::null()),
+            )
+            .unwrap();
+        if tier == Tier::T1 {
+            assert!(pid <= 3, "{pid}");
+            assert_eq!(backend["pid_namespace"], true, "{backend}");
+            assert!(setsid.status.success(), "{setsid:?}");
+        } else {
+            assert!(pid > 3, "{pid}");
+            assert_eq!(backend["pid_namespace"], false, "{backend}");
+            assert!(!setsid.status.success(), "{setsid:?}");
+        }
+        p.process.signals = Signals::SameUser;
+        let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
+        let pid: u32 = run_in(&cage, "pid", &SpawnArgs::new()).parse().unwrap();
+        assert!(pid > 3, "{tier}: {pid}");
+    }
+}
+
+/// A signal to `Child::id()` reaches the program's handler on every tier:
+/// on T1 the handle's process passes it on into the PID namespace.
+#[test]
+fn a_signal_to_the_child_reaches_the_program() {
+    use std::io::BufRead;
+    for tier in tiers() {
+        let mut p = base();
+        p.process.fork = true;
+        let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
+        let mut child = cage
+            .spawn(
+                Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        "trap 'echo got; exit 3' TERM; echo ready; while :; do sleep 0.05; done",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.take_stdout().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "ready", "{tier}");
+        let killed = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success(), "{tier}");
+        assert_eq!(lines.next().unwrap().unwrap(), "got", "{tier}");
+        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(status.and_then(|s| s.code()), Some(3), "{tier}");
     }
 }
 
@@ -1679,8 +1823,11 @@ fn signals_reach_outside_processes_only_when_the_policy_says_so() {
             "{tier}"
         );
         if kernel >= 6 {
+            // T1: the run's PID namespace has no pid for it; T2: Landlock's
+            // signal scope refuses it.
             let got = in_child(&action, with(Signals::SelfAndChildren), tier);
-            assert_eq!(got, EPERM.to_string(), "{tier}");
+            let want = if tier == Tier::T1 { ESRCH } else { EPERM };
+            assert_eq!(got, want.to_string(), "{tier}");
         } else {
             println!("{tier}: ABI {kernel} has no signal scope");
         }
@@ -1804,26 +1951,32 @@ fn t1_below_abi_6_keeps_signals_within_the_run() {
         let status = cage.spawn(&mut cmd).unwrap().wait().unwrap();
         assert_eq!((status.code(), status.signal()), (code, signal), "{script}");
     }
-    // A child that outlives the program is gone with it: no live process
-    // is left in the run's session.
+    // A child that outlives the program lives until the run ends, then is
+    // gone with it, the namespace's init too.
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", "sleep 30 & exit 0"]);
+    cmd.args(["-c", "sleep 30 & echo $!; read x"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
     let mut child = cage.spawn(&mut cmd).unwrap();
-    let program = child.id();
+    let mut line = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.take_stdout().unwrap()),
+        &mut line,
+    )
+    .unwrap();
+    let init = pids::namespace_init(child.id()).expect("the run's init");
+    let sleeper = pids::host_pid(init, line.trim().parse().unwrap()).expect("the sleeper");
+    drop(child.take_stdin());
     child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let orphans = std::fs::read_dir("/proc")
-        .unwrap()
-        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|p| {
-            std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| {
-                let rest = s.rsplit_once(") ").map_or("", |(_, r)| r);
-                let f: Vec<&str> = rest.split(' ').collect();
-                f.first() != Some(&"Z") && f.get(3) == Some(&program.to_string().as_str())
-            })
-        })
-        .count();
-    assert_eq!(orphans, 0, "a process of the run outlived its program");
+    assert!(testing::alive(sleeper), "the run ended with its program");
+    drop(child);
+    for pid in [sleeper, init] {
+        assert!(
+            gone_within(pid, Duration::from_secs(2)),
+            "{pid} outlived the run"
+        );
+    }
     // The calling process cannot enter a namespace: `Cage::exec` refuses.
     match cage.exec(&mut Command::new("/bin/true"), &SpawnArgs::new()) {
         SpawnError::Gaps(gaps) => {
@@ -2224,6 +2377,8 @@ fn refusing() -> Policy {
     let mut p = base();
     p.process.fork = true;
     p.process.lifetime = procage::policy::Lifetime::Run;
+    // No PID namespace on T1 either, so `setsid` is refused on both tiers.
+    p.process.signals = Signals::SameUser;
     p.net = Network::None;
     p
 }

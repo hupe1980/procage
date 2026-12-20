@@ -160,7 +160,7 @@ mainline kernels 5.15 to 7.3 (Landlock ABI 1 to 11). Untested: macOS 15
 and earlier (on 15.8.2 the developer tools fail under the base),
 Intel Macs.
 
-**Known limits:** no private `/proc` on Linux (and on T2 no PID namespace); loopback networking on Linux is
+**Known limits:** no private `/proc` on Linux (T1 runs each spawn in a PID namespace, T2 has none); loopback networking on Linux is
 TCP only; loopback and proxy-only networking on tier T2 need `pidfd_getfd`,
 which Docker's default seccomp profile allows only with `--cap-add
 SYS_PTRACE` (without it the cage is a typed gap saying so); Landlock's

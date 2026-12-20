@@ -2,6 +2,7 @@
 //! gaps a target reports, and what would lift each gap.
 
 use alloc::collections::BTreeSet;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -28,6 +29,9 @@ pub enum Relaxation {
     SignalsSameUser,
     /// `net-loopback`: no network at all (stricter).
     NoLoopback,
+    /// `limit-data`: no limit on the processes' private memory
+    /// (`limits.data_bytes` is dropped).
+    NoDataLimit,
 }
 
 impl Relaxation {
@@ -40,7 +44,42 @@ impl Relaxation {
             Relaxation::NoUnixSockets => Construct::IpcUnixSockets,
             Relaxation::SignalsSameUser => Construct::SignalsSelfAndChildren,
             Relaxation::NoLoopback => Construct::NetLoopback,
+            Relaxation::NoDataLimit => Construct::LimitData,
         }
+    }
+
+    /// Every relaxation, the hard-deny classes' waivers last.
+    pub fn all() -> impl Iterator<Item = Relaxation> {
+        [
+            Relaxation::LeaveOutProtect,
+            Relaxation::LeaveOutHide,
+            Relaxation::NoUnixSockets,
+            Relaxation::SignalsSameUser,
+            Relaxation::NoLoopback,
+            Relaxation::NoDataLimit,
+        ]
+        .into_iter()
+        .chain(HardDenyClass::ALL.iter().map(|c| Relaxation::Waive(*c)))
+    }
+
+    /// The name the CLI and the bindings use: `leave-out-protect`,
+    /// `leave-out-hide`, `no-unix-sockets`, `signals-same-user`,
+    /// `no-loopback`, `no-data-limit`, `waive:<class>`.
+    pub fn name(self) -> String {
+        match self {
+            Relaxation::LeaveOutProtect => "leave-out-protect".into(),
+            Relaxation::LeaveOutHide => "leave-out-hide".into(),
+            Relaxation::NoUnixSockets => "no-unix-sockets".into(),
+            Relaxation::SignalsSameUser => "signals-same-user".into(),
+            Relaxation::NoLoopback => "no-loopback".into(),
+            Relaxation::NoDataLimit => "no-data-limit".into(),
+            Relaxation::Waive(class) => alloc::format!("waive:{class}"),
+        }
+    }
+
+    /// The relaxation [`Relaxation::name`] names.
+    pub fn from_name(name: &str) -> Option<Relaxation> {
+        Relaxation::all().find(|r| r.name() == name)
     }
 
     /// Whether this relaxation answers a gap of `construct`.
@@ -63,6 +102,7 @@ impl fmt::Display for Relaxation {
             Relaxation::NoUnixSockets => f.write_str("no Unix socket is reachable"),
             Relaxation::SignalsSameUser => f.write_str("signals reach every process of the user"),
             Relaxation::NoLoopback => f.write_str("there is no network, not even loopback"),
+            Relaxation::NoDataLimit => f.write_str("the processes' private memory is not limited"),
         }
     }
 }
@@ -114,6 +154,11 @@ impl Relax {
     /// Accepts no network where loopback cannot be given alone.
     pub fn no_loopback(self) -> Self {
         self.accept(Relaxation::NoLoopback)
+    }
+
+    /// Accepts no memory limit where the host cannot enforce one (macOS).
+    pub fn no_data_limit(self) -> Self {
+        self.accept(Relaxation::NoDataLimit)
     }
 
     /// The accepted relaxations.
@@ -204,6 +249,7 @@ fn relax_one(policy: &mut Policy, gap: &CapabilityGap, r: Relaxation) -> bool {
             policy.net = Network::None;
             true
         }
+        Relaxation::NoDataLimit => policy.limits.data_bytes.take().is_some(),
     }
 }
 

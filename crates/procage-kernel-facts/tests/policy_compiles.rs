@@ -49,7 +49,7 @@ fn every_reference_profile_compiles() {
         if reporting {
             options = options.with_violations();
         }
-        for (name, policy) in common::reference_policies() {
+        for (name, policy) in common::macos_reference_policies() {
             let Ok(Plan::Seatbelt(plan)) = lower(&policy, Target::MacOs, &options) else {
                 panic!("{name}: no Seatbelt plan");
             };

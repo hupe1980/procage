@@ -2,8 +2,8 @@
 //! accept each capability gap.
 
 use procage::policy::{
-    CapabilityGap, Construct, GapKind, HardDenyClass, Lift, LowerError, LowerOptions, Plan, Policy,
-    Relax, Relaxation, Relaxed, Target, Tier, lift, lower,
+    CapabilityGap, Construct, GapKind, Lift, LowerError, LowerOptions, Plan, Policy, Relax,
+    Relaxation, Relaxed, Target, Tier, lift, lower,
 };
 use serde_json::{Value, json};
 
@@ -83,42 +83,13 @@ pub fn host_target() -> Result<Target, Failure> {
     }
 }
 
-/// The relaxations by the names the bindings use.
-pub fn relaxations() -> Vec<(Relaxation, String)> {
-    let mut out = vec![
-        (Relaxation::LeaveOutProtect, "leave-out-protect".to_string()),
-        (Relaxation::LeaveOutHide, "leave-out-hide".to_string()),
-        (Relaxation::NoUnixSockets, "no-unix-sockets".to_string()),
-        (Relaxation::SignalsSameUser, "signals-same-user".to_string()),
-        (Relaxation::NoLoopback, "no-loopback".to_string()),
-    ];
-    out.extend(
-        HardDenyClass::ALL
-            .iter()
-            .map(|c| (Relaxation::Waive(*c), format!("waive:{c}"))),
-    );
-    out
-}
-
 pub fn parse_relax(name: &str) -> Result<Relaxation, String> {
-    relaxations()
-        .into_iter()
-        .find(|(_, n)| n == name)
-        .map(|(r, _)| r)
-        .ok_or_else(|| {
-            format!(
-                "unknown relaxation {name} (leave-out-protect, leave-out-hide, no-unix-sockets, \
-                 signals-same-user, no-loopback, waive:CLASS)"
-            )
-        })
-}
-
-pub fn relax_name(relaxation: Relaxation) -> String {
-    relaxations()
-        .into_iter()
-        .find(|(r, _)| *r == relaxation)
-        .map(|(_, n)| n)
-        .unwrap_or_else(|| format!("{relaxation:?}"))
+    Relaxation::from_name(name).ok_or_else(|| {
+        format!(
+            "unknown relaxation {name} (leave-out-protect, leave-out-hide, no-unix-sockets, \
+             signals-same-user, no-loopback, no-data-limit, waive:CLASS)"
+        )
+    })
 }
 
 /// A construct name, or `spawn-snapshot` for every spawn-snapshot construct.
@@ -157,10 +128,9 @@ pub fn accept_args(gap: &CapabilityGap) -> Vec<String> {
             }
             out
         }
-        GapKind::Unsupported => relaxations()
-            .into_iter()
-            .filter(|(r, _)| r.answers(gap.construct))
-            .map(|(_, name)| format!("--relax {name}"))
+        GapKind::Unsupported => Relaxation::all()
+            .filter(|r| r.answers(gap.construct))
+            .map(|r| format!("--relax {}", r.name()))
             .collect(),
         _ => Vec::new(),
     }
@@ -248,7 +218,7 @@ pub fn relaxed_json(r: &Relaxed) -> Value {
     json!({
         "construct": r.gap.construct.as_str(),
         "subject": r.gap.subject,
-        "relaxation": relax_name(r.relaxation),
+        "relaxation": r.relaxation.name(),
         "lift": lift_json(matches!(r.gap.target, Target::Linux { .. }).then_some(r.lift)),
     })
 }
@@ -273,9 +243,8 @@ mod tests {
 
     #[test]
     fn relaxations_round_trip() {
-        for (r, name) in relaxations() {
-            assert_eq!(parse_relax(&name).unwrap(), r);
-            assert_eq!(relax_name(r), name);
+        for r in Relaxation::all() {
+            assert_eq!(parse_relax(&r.name()).unwrap(), r);
         }
         assert!(parse_relax("everything").is_err());
     }

@@ -4,6 +4,9 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "support/pids.rs"]
+mod pids;
+
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -240,6 +243,8 @@ fn kill_ends_the_run() {
     )
     .unwrap();
     let grandchild: u32 = line.trim().parse().unwrap();
+    // In a PID namespace (Linux T1) the shell names it by the namespace's pid.
+    let grandchild = pids::host_pid(child.id(), grandchild).unwrap_or(grandchild);
     assert!(alive(grandchild));
     child.kill().unwrap();
     assert!(child.try_wait().unwrap().is_some());

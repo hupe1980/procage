@@ -2,6 +2,9 @@
 //! runs itself as the caged child (`child_entry`), selected by
 //! `PROCAGE_CHILD`.
 
+#[path = "support/pids.rs"]
+mod pids;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -62,6 +65,13 @@ fn policy() -> Policy {
     // The tmpdir grant reaches trust-handoff names, which tier T2 lets
     // through only waived; the classes have their own canaries.
     p.waive.insert(procage::policy::HardDenyClass::TrustHandoff);
+    // A second refused call that Docker's default profile allows (so the
+    // cage, not the container, refuses and records it) on every tier.
+    let mut layer = procage::policy::linux::Layer::default();
+    layer
+        .syscalls_deny
+        .push(procage::policy::linux::Syscall::from_name("setpgid").unwrap());
+    p.linux = Some(layer);
     with_tmpdir(p)
 }
 
@@ -190,9 +200,21 @@ fn denial(n: usize) -> (String, String) {
     let call = if n.is_multiple_of(2) {
         "ptrace"
     } else {
-        "setsid"
+        "setpgid"
     };
     (format!("syscall:{call}"), call.to_string())
+}
+
+/// The host's pids of the pids a run reported: on Linux T1 its processes
+/// have its PID namespace's pids.
+fn host_pids(child: u32, line: &str) -> Vec<u32> {
+    let init = pids::namespace_init(child);
+    line.split(' ')
+        .map(|p| {
+            let p: u32 = p.parse().unwrap();
+            init.map_or(p, |init| pids::host_pid(init, p).expect("in the run"))
+        })
+        .collect()
 }
 
 /// Whether `v` is the denial `what` stands for.
@@ -260,7 +282,7 @@ fn dropping_the_handle_kills_every_descendant() {
                 .spawn_async(&mut child_command("sleepers;sleep:30"))
                 .unwrap();
             let line = first_result(&mut child).await;
-            let pids: Vec<u32> = line.split(' ').map(|p| p.parse().unwrap()).collect();
+            let pids = host_pids(child.id().unwrap(), &line);
             assert!(pids.iter().all(|&p| testing::alive(p)), "{name}");
             let leader = child.id().unwrap();
             drop(child);
@@ -304,11 +326,8 @@ fn kill_ends_the_run_and_the_receipt_says_so() {
             let mut child = cage
                 .spawn_async(&mut child_command("sleepers;sleep:30"))
                 .unwrap();
-            let pids: Vec<u32> = first_result(&mut child)
-                .await
-                .split(' ')
-                .map(|p| p.parse().unwrap())
-                .collect();
+            let line = first_result(&mut child).await;
+            let pids = host_pids(child.id().unwrap(), &line);
             child.kill().await.unwrap();
             for pid in pids {
                 assert!(

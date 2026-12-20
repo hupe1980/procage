@@ -43,6 +43,7 @@ Each relaxation has exactly one effect. Nothing else can be relaxed.
 | `no_unix_sockets()` | `ipc-unix-sockets`; `hd-service-handoff` and `hd-container-engines` with `Network::All` | No Unix socket is reachable (stricter); `Network::All` becomes `Network::Ip` |
 | `no_loopback()` | `net-loopback` | No network at all (stricter) |
 | `signals_same_user()` | `signals-self-and-children` | Signals reach every process of the user |
+| `no_data_limit()` | `limit-data` (macOS) | The processes' private memory is not limited |
 
 `Relax::accept(Relaxation::…)` does the same with the enum.
 

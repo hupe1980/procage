@@ -288,7 +288,7 @@ fn quiet_lines(profile: &str) -> Vec<&str> {
 /// gives the same allows, for every reference policy.
 #[test]
 fn quiet_rules_deny_only_and_precede_every_allow() {
-    for (name, mut policy) in reference_policies() {
+    for (name, mut policy) in macos_reference_policies() {
         policy.base = Base::System;
         let profile = macos_profile(&policy);
         let quiet = quiet_lines(&profile);

@@ -167,6 +167,9 @@ pub struct Receipt {
     /// alone does not bound its egress (its violations list the denials).
     #[serde(default)]
     pub egress_decider: bool,
+    /// The resource limits every process of the run had (the policy's
+    /// `limits`; `core_bytes` is always set).
+    pub limits: procage_policy::Rlimits,
     /// What the run's violation record held.
     pub violations: ReceiptViolations,
     /// How the run ended.
@@ -255,6 +258,11 @@ pub enum ReceiptBackend {
         /// connects routed to the proxy) or `filter` (seccomp and Landlock
         /// alone).
         network: String,
+        /// The run's processes ran in a PID namespace of its own, under an
+        /// init of procage's (tier T1, unless the policy allows
+        /// `Signals::SameUser`): no other process could be named, and every
+        /// process of the run ended with it.
+        pid_namespace: bool,
     },
 }
 
@@ -405,6 +413,7 @@ pub(crate) struct CageFacts {
     relaxations: Vec<ReceiptRelaxation>,
     waivers: Vec<HardDenyClass>,
     egress_decider: bool,
+    limits: procage_policy::Rlimits,
 }
 
 impl CageFacts {
@@ -447,6 +456,7 @@ impl CageFacts {
             relaxations,
             waivers: policy.waive.iter().copied().collect(),
             egress_decider: false,
+            limits: policy.limits.clone(),
         }
     }
 }
@@ -519,6 +529,7 @@ impl RunFacts {
             relaxations: c.relaxations.clone(),
             waivers: c.waivers.clone(),
             egress_decider: c.egress_decider,
+            limits: c.limits.clone(),
             violations: ReceiptViolations {
                 coverage,
                 reason,

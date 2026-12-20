@@ -48,7 +48,7 @@ Both tiers accept Landlock ABI 1 (Linux 5.13) and later. What an older ABI canno
 | 2 | 5.19 | Debian 12 (6.1) | Files cannot move or link between directories: such a move fails with `EXDEV` |
 | 3 | 6.2 | Ubuntu 22.04 HWE, 23.10 | Landlock cannot deny truncation, so procage refuses `truncate` by path and `open` with `O_TRUNC` without write access *everywhere*, also inside writable paths (truncate through a descriptor opened for writing instead), and `openat2` fails with `ENOSYS`. |
 | 4 | 6.7 | Ubuntu 24.04 (6.8) | No TCP rules: with the network off seccomp still refuses IP sockets, but a TCP socket the caller hands over can connect (tier T2) |
-| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: for `Signals::SelfAndChildren` tier T1 runs the program in a PID namespace of the run's own, and on T2 the run's [seccomp supervisor](#signals-below-landlock-abi-6) checks every signal (neither with `Cage::exec`). Abstract Unix sockets are not scoped |
+| 6 | 6.12 | Debian 13, RHEL 10 | No signal scope: for `Signals::SelfAndChildren` tier T1 keeps signals within the run's [PID namespace](#pid-namespace), and on T2 the run's [seccomp supervisor](#signals-below-landlock-abi-6) checks every signal (neither with `Cage::exec`). Abstract Unix sockets are not scoped |
 | 9 | 7.1 | | No Unix-socket rules: `ipc.unix_sockets` is approximated on T1 and refused on T2 |
 | 10 | 7.2 | | No UDP rules: with the network off, a UDP socket the caller hands over can send |
 
@@ -68,9 +68,22 @@ let cage = Cage::with_options(&Policy::default(), &CageOptions::default().with_l
 assert_eq!(cage.landlock_abi(), 2);
 ```
 
+## PID namespace
+
+On tier T1 every spawn runs in a PID namespace of the run's own: the program sees itself as pid 2 under an init of procage's (pid 1), which reaps orphans and reports the program's exit status. The receipt says so (`backend.pid_namespace`).
+
+- **The run is the namespace.** Ending it (drop, `Child::kill`, or the end of `output`) kills the init, and the kernel kills every process in the namespace, including daemons, double-forked grandchildren and new sessions. So `Lifetime::Run` refuses nothing on T1: `setsid`, `setpgid` and daemonizing programs (git's `gc --auto`) work, and `Lifetime::Tree` behaves like `Run`.
+- **A dead caller ends it too.** The init watches the caller through a process file descriptor and exits when the caller does, so a crashed harness leaves no processes behind. Where pidfds are refused, the init dies with procage's helper process instead.
+- **Signals stay inside.** No process outside the namespace has a pid there, so `Signals::SelfAndChildren` holds below Landlock ABI 6 without a supervisor.
+- **Signals to the child reach the program.** `Child::id()` is the host pid of procage's helper process, which passes every signal it can catch on to the program's process group, so `kill(child.id(), SIGTERM)` and the CLI's forwarding work as without the namespace.
+- **Pids are the namespace's.** A pid the program prints (`$!`, a pid file) is a namespace pid; on the host, the last field of `NSpid` in `/proc/<pid>/status` maps it.
+- **Cost.** The namespace adds one fork per spawn, about 0.2 ms (see [benchmarks](@/docs/testing.md#benchmarks)).
+
+`Signals::SameUser` starts no namespace, since it lets the program signal processes outside the run. `Cage::exec` cannot start one (the calling process cannot enter a PID namespace itself) and keeps refusing `setsid` under `Lifetime::Run`.
+
 ## Signals below Landlock ABI 6
 
-`Signals::SelfAndChildren` lets the program signal itself and the processes of its run. From Landlock ABI 6 (Linux 6.12) Landlock's signal scope enforces it on both tiers. Below it, tier T1 runs the program in a PID namespace of the run's own, in which no other process has a pid.
+`Signals::SelfAndChildren` lets the program signal itself and the processes of its run. From Landlock ABI 6 (Linux 6.12) Landlock's signal scope enforces it on both tiers. Below it, tier T1 relies on the run's [PID namespace](#pid-namespace), in which no other process has a pid.
 
 Tier T2 has no namespace: the run's seccomp supervisor decides every `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_send_signal` and `fcntl(F_SETOWN)` (who receives a file's `SIGIO` and `SIGURG`). The run is the run's session (with `Tty::Inherit`, its process group), which under `Lifetime::Run` no process can leave and only the run's processes can join, so a daemonized grandchild still counts (under `Lifetime::Tree`, a process that starts a session of its own reaches that session only). A signal to another process of the run is sent by the supervisor through a process file descriptor it checked, never by number (a pid can be reused), with the caller's pid and uid (`si_code` is `SI_QUEUE`). A call aimed at the caller's own process, thread or process group runs as asked. Everything else fails with `EPERM`: a process outside the run, `kill(-1)`, a thread of another process, a `siginfo` with a code only the kernel may use, `F_SETOWN` to anything but the caller or its own group, and an owner given in memory (`F_SETOWN_EX`, `FIOSETOWN`, `SIOCSPGRP`). Each checked signal costs a round trip to the parent (tens of microseconds); nothing is trapped from ABI 6 or on T1.
 
@@ -103,7 +116,7 @@ A policy that reads `/` reaches the paths of the `secrets`, `trust-handoff` and 
 - On **T2** a hidden path (an `Access::Hide` rule, or the secrets class) that no write rule reaches is kept out by granting the trees around it entry by entry, as listed at spawn: entries added later on the way are denied, the directories on the way cannot be listed, symbolic links on the way are not followed, and `stat` of the hidden path still works.
 - A hidden or protected path **inside a writable tree** cannot be kept out on T2, and a write grant bound around one fails the spawn.
 
-Each of these is an approximation accepted with `LowerOptions::accept_spawn_snapshot()`. Without a PID namespace, a rule or grant that reaches `/proc` beyond `/proc/self` and `/proc/thread-self` (on `/` or `/proc`, through a symbolic link to them, or a grant bound to such a path) exposes other processes' arguments, though not their environment: the approximation `proc-other-processes`, accepted only by name (`LowerOptions::allow(Construct::ProcOtherProcesses)`).
+Each of these is an approximation accepted with `LowerOptions::accept_spawn_snapshot()`. The cage mounts no `/proc` of its own (T1's PID namespace leaves the host's in place), so a rule or grant that reaches `/proc` beyond `/proc/self` and `/proc/thread-self` (on `/` or `/proc`, through a symbolic link to them, or a grant bound to such a path) exposes other processes' arguments, though not their environment: the approximation `proc-other-processes`, accepted only by name (`LowerOptions::allow(Construct::ProcOtherProcesses)`).
 
 Looking for class paths under writable trees walks them; a tree with more entries than the walk limit (`CageOptions::with_walk_limit`, 200,000 by default) fails the spawn with `SpawnError::Walk` rather than going unchecked.
 
@@ -156,8 +169,9 @@ Every thread of the process changes at once or none does; the filter is irrevers
 
 ## Limits
 
-- No private `/proc`, and on T2 no PID namespace: reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets). Below Landlock ABI 6, T1 keeps signals within the run with a PID namespace of the run's own (under an init of procage's; its children end with it), and T2 with the run's [seccomp supervisor](#signals-below-landlock-abi-6), which needs `pidfd_getfd`.
-- With `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run.
+- No private `/proc` (Docker refuses mounting a fresh one, and T1's PID namespace leaves the host's in place): reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets). On T2 there is no PID namespace: below Landlock ABI 6 the run's [seccomp supervisor](#signals-below-landlock-abi-6), which needs `pidfd_getfd`, keeps signals within the run.
+- On T2 with `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run; on T2 a caller that dies takes only the child with it.
+- `limits.data_bytes` limits each process (`RLIMIT_DATA`), not the run: a program that forks may use it once per process. A limit for the whole run needs a cgroup, which procage does not create.
 - Loopback networking is TCP only: UDP sockets are refused. Programs that ignore the proxy variables reach the network only on T1. Loopback networking, and proxy-only networking on T2 (which needs a [proxy of the cage's own](@/docs/proxy.md)), need [`pidfd_getfd`](#loopback-and-proxy-only-networking): a gap where the parent may not take the child's descriptors.
 - Protect, and hide inside a writable tree, are gaps on T2; glob rules are gaps on both tiers.
 - Below Landlock ABI 2 no file moves or links between directories (`EXDEV`). From ABI 2 they do within the writable trees and the run's `TMPDIR`; Landlock refuses a move that would give a file a right it lacks, or take it out of a read-only tree.

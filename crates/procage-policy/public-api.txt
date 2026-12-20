@@ -1480,6 +1480,7 @@ pub procage_policy::lower::Construct::Hygiene
 pub procage_policy::lower::Construct::IpcUnixSockets
 pub procage_policy::lower::Construct::LifetimeRun
 pub procage_policy::lower::Construct::LifetimeTree
+pub procage_policy::lower::Construct::LimitData
 pub procage_policy::lower::Construct::LinuxLayer
 pub procage_policy::lower::Construct::NetAll
 pub procage_policy::lower::Construct::NetIp
@@ -1647,13 +1648,17 @@ impl core::panic::unwind_safe::UnwindSafe for procage_policy::lower::Plan
 #[non_exhaustive] pub enum procage_policy::lower::Relaxation
 pub procage_policy::lower::Relaxation::LeaveOutHide
 pub procage_policy::lower::Relaxation::LeaveOutProtect
+pub procage_policy::lower::Relaxation::NoDataLimit
 pub procage_policy::lower::Relaxation::NoLoopback
 pub procage_policy::lower::Relaxation::NoUnixSockets
 pub procage_policy::lower::Relaxation::SignalsSameUser
 pub procage_policy::lower::Relaxation::Waive(procage_policy::policy::HardDenyClass)
 impl procage_policy::Relaxation
+pub fn procage_policy::Relaxation::all() -> impl core::iter::traits::iterator::Iterator<Item = procage_policy::Relaxation>
 pub fn procage_policy::Relaxation::answers(self, procage_policy::lower::Construct) -> bool
 pub fn procage_policy::Relaxation::construct(self) -> procage_policy::lower::Construct
+pub fn procage_policy::Relaxation::from_name(&str) -> core::option::Option<procage_policy::Relaxation>
+pub fn procage_policy::Relaxation::name(self) -> alloc::string::String
 impl core::clone::Clone for procage_policy::Relaxation
 pub fn procage_policy::Relaxation::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::Relaxation
@@ -1949,6 +1954,7 @@ pub fn procage_policy::Relax::apply(&self, &mut procage_policy::policy::Policy, 
 pub fn procage_policy::Relax::leave_out_hide(self) -> Self
 pub fn procage_policy::Relax::leave_out_protect(self) -> Self
 pub fn procage_policy::Relax::new() -> Self
+pub fn procage_policy::Relax::no_data_limit(self) -> Self
 pub fn procage_policy::Relax::no_loopback(self) -> Self
 pub fn procage_policy::Relax::no_unix_sockets(self) -> Self
 pub fn procage_policy::Relax::signals_same_user(self) -> Self
@@ -3205,6 +3211,7 @@ impl core::panic::unwind_safe::UnwindSafe for procage_policy::policy::Process
 #[non_exhaustive] pub struct procage_policy::policy::Rlimits
 pub procage_policy::policy::Rlimits::core_bytes: u64
 pub procage_policy::policy::Rlimits::cpu_seconds: core::option::Option<u64>
+pub procage_policy::policy::Rlimits::data_bytes: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::fsize_bytes: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::nofile: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::nproc: core::option::Option<u64>
@@ -3959,6 +3966,7 @@ pub procage_policy::Construct::Hygiene
 pub procage_policy::Construct::IpcUnixSockets
 pub procage_policy::Construct::LifetimeRun
 pub procage_policy::Construct::LifetimeTree
+pub procage_policy::Construct::LimitData
 pub procage_policy::Construct::LinuxLayer
 pub procage_policy::Construct::NetAll
 pub procage_policy::Construct::NetIp
@@ -4548,13 +4556,17 @@ impl core::panic::unwind_safe::UnwindSafe for procage_policy::policy::Ports
 #[non_exhaustive] pub enum procage_policy::Relaxation
 pub procage_policy::Relaxation::LeaveOutHide
 pub procage_policy::Relaxation::LeaveOutProtect
+pub procage_policy::Relaxation::NoDataLimit
 pub procage_policy::Relaxation::NoLoopback
 pub procage_policy::Relaxation::NoUnixSockets
 pub procage_policy::Relaxation::SignalsSameUser
 pub procage_policy::Relaxation::Waive(procage_policy::policy::HardDenyClass)
 impl procage_policy::Relaxation
+pub fn procage_policy::Relaxation::all() -> impl core::iter::traits::iterator::Iterator<Item = procage_policy::Relaxation>
 pub fn procage_policy::Relaxation::answers(self, procage_policy::lower::Construct) -> bool
 pub fn procage_policy::Relaxation::construct(self) -> procage_policy::lower::Construct
+pub fn procage_policy::Relaxation::from_name(&str) -> core::option::Option<procage_policy::Relaxation>
+pub fn procage_policy::Relaxation::name(self) -> alloc::string::String
 impl core::clone::Clone for procage_policy::Relaxation
 pub fn procage_policy::Relaxation::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::Relaxation
@@ -5380,6 +5392,7 @@ pub fn procage_policy::Relax::apply(&self, &mut procage_policy::policy::Policy, 
 pub fn procage_policy::Relax::leave_out_hide(self) -> Self
 pub fn procage_policy::Relax::leave_out_protect(self) -> Self
 pub fn procage_policy::Relax::new() -> Self
+pub fn procage_policy::Relax::no_data_limit(self) -> Self
 pub fn procage_policy::Relax::no_loopback(self) -> Self
 pub fn procage_policy::Relax::no_unix_sockets(self) -> Self
 pub fn procage_policy::Relax::signals_same_user(self) -> Self
@@ -5431,6 +5444,7 @@ impl core::panic::unwind_safe::UnwindSafe for procage_policy::Relaxed
 #[non_exhaustive] pub struct procage_policy::Rlimits
 pub procage_policy::Rlimits::core_bytes: u64
 pub procage_policy::Rlimits::cpu_seconds: core::option::Option<u64>
+pub procage_policy::Rlimits::data_bytes: core::option::Option<u64>
 pub procage_policy::Rlimits::fsize_bytes: core::option::Option<u64>
 pub procage_policy::Rlimits::nofile: core::option::Option<u64>
 pub procage_policy::Rlimits::nproc: core::option::Option<u64>

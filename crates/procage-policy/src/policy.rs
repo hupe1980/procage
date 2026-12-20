@@ -242,7 +242,10 @@ pub enum Lifetime {
     /// Every process the child starts belongs to the run and is killed when
     /// it ends, wherever it was reparented and also after the child exited.
     ///
-    /// On Linux, `setsid` fails with `EPERM` inside the cage, so every
+    /// On Linux tier T1 the run is a PID namespace of its own (except with
+    /// `Signals::SameUser`): ending it ends every process in it, and nothing
+    /// is refused. Without the namespace (tier T2, `Signals::SameUser`,
+    /// `Cage::exec`), `setsid` fails with `EPERM` inside the cage, so every
     /// descendant stays in the child's session, process groups included
     /// (with `Tty::Inherit` or `Cage::exec`, which keep the caller's
     /// session, `setpgid` fails too).
@@ -254,7 +257,8 @@ pub enum Lifetime {
     #[default]
     Run,
     /// Programs may start their own sessions and process groups (job-control
-    /// shells). On Linux the run kills the child's process group and the
+    /// shells). On Linux tier T1 it behaves like [`Lifetime::Run`]; on T2 the
+    /// run kills the child's process group and the
     /// descendants found from the child, so a descendant whose parent exits
     /// in a session of its own outlives the run. On macOS it behaves like
     /// [`Lifetime::Run`].
@@ -345,6 +349,12 @@ pub struct Rlimits {
     pub fsize_bytes: Option<u64>,
     /// Maximum number of open files.
     pub nofile: Option<u64>,
+    /// Private writable memory per process, in bytes: heap, stacks and
+    /// anonymous writable mappings (`RLIMIT_DATA`). An allocation past it
+    /// fails (`ENOMEM`); memory reserved without access (`PROT_NONE`, as V8
+    /// and Go reserve address space) does not count. Linux only: macOS does
+    /// not enforce it, so there it is the gap `limit-data`.
+    pub data_bytes: Option<u64>,
     /// Core dump size in bytes (0 by default: no core dumps).
     pub core_bytes: u64,
 }
