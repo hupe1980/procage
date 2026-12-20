@@ -109,7 +109,8 @@
 //! **Linux allows**: read files (no directory listing, no exec) under
 //! [`LINUX_RUNTIME_LIBS`] (`/lib`, `/lib32`, `/lib64`, `/usr/lib`,
 //! `/usr/lib32`, `/usr/lib64`); read [`LINUX_RUNTIME_FILES`] (the glibc
-//! loader's cache and musl's search-path files); the devices of the system
+//! loader's cache, musl's search-path files and OpenSSL's
+//! `/etc/ssl/openssl.cnf`); the devices of the system
 //! base. Paths a host lacks are skipped. Landlock does not check path walks,
 //! so a library opens without any right on its directories.
 
@@ -515,11 +516,15 @@ pub const LINUX_RUNTIME_LIBS: &[&str] = &[
     "/usr/lib32",
     "/usr/lib64",
 ];
-/// Linux: the files the dynamic loader reads by name.
+/// Linux: the files the dynamic loader reads by name, and OpenSSL's
+/// configuration (`/usr/lib/ssl/openssl.cnf` links to it on Debian and
+/// Ubuntu; a program linked against the system's OpenSSL, such as
+/// Debian's Node.js, refuses to start without it).
 pub const LINUX_RUNTIME_FILES: &[&str] = &[
     "/etc/ld-musl-aarch64.path",
     "/etc/ld-musl-x86_64.path",
     "/etc/ld.so.cache",
+    "/etc/ssl/openssl.cnf",
 ];
 
 /// The Landlock rules of [`Base::Runtime`] (prototype).

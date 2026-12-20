@@ -117,6 +117,43 @@ The D-Bus, systemd and container-engine sockets are kept out by the [socket clas
 
 A denied file access fails with "Permission denied". On T1 a protected subtree is a read-only file system that neither `umount` nor a remount undoes. The [threat model](@/docs/threat-model.md) lists the escape canaries per tier.
 
+## Syscall allowlist
+
+procage's filter refuses what the policy's rules name and allows the rest. A Linux layer can turn that around: `syscalls_allow` lists the system calls the program may make, and every other call fails with `ENOSYS` (the answer for a call the kernel does not have, so a C library falls back where it can: `clone3` to `clone`).
+
+```json
+{ "version": 2, "base": "runtime", "linux": { "syscalls_allow": ["@renderer", "inotify_init1"] } }
+```
+
+```rust
+use procage::policy::linux::{Layer, SyscallSet};
+policy.linux = Some(Layer::default().with_syscalls_allow(SyscallSet::renderer()));
+```
+
+An entry is a call's name or a group. Groups stay as written in the policy (its digest covers the names, not their contents) and grow with procage's revisions:
+
+| Group | Calls |
+|---|---|
+| `@startup` | What a dynamically linked program needs to load, start its threads and work on descriptors it opens: `access arch_prctl brk clock_getres clock_gettime clock_nanosleep clone clone3 close exit exit_group faccessat faccessat2 fcntl fstat fstatfs futex getcwd getdents64 getegid geteuid getgid getpid getppid getrandom gettid gettimeofday getuid ioctl lseek lstat madvise mmap mprotect mremap munmap nanosleep newfstatat open openat poll ppoll pread64 prlimit64 read readlink readlinkat readv rseq rt_sigaction rt_sigprocmask rt_sigreturn sched_getaffinity sched_yield set_robust_list set_tid_address sigaltstack stat statfs statx sysinfo tgkill uname write writev` |
+| `@renderer` | `@startup`, and event loops, pipes, socket messages, timers, sealed memory and file updates a renderer or converter (Node.js, a headless browser's helper) makes: `capget dup dup2 dup3 epoll_create1 epoll_ctl epoll_pwait epoll_pwait2 epoll_wait eventfd2 fallocate fdatasync flock fsync ftruncate getpriority getrusage memfd_create membarrier mkdirat pipe2 prctl preadv pselect6 pwrite64 pwritev recvfrom recvmsg renameat renameat2 sched_getparam sched_getscheduler sendmsg sendto setpriority shutdown timerfd_create timerfd_gettime timerfd_settime times unlinkat utimensat` |
+
+What the list allows, the rest of the policy still decides: the filter checks the deny rules (hard-deny classes, the network and fork rules, `Exec::Never`, your `syscalls_deny`) first, so listing `socket` under `Network::None` still refuses IP sockets with `EPERM`. A call a group lacks on the running architecture (`open` on aarch64) is left out. Beyond the list, the filter always allows the calls the child makes to start the program (`execve`, the listener handover: `close exit exit_group pipe2 prctl recvfrom rt_sigreturn sendmsg write`). With [violation reports](@/docs/violations.md) on, every refused call is recorded by name as `NotGranted`, so a run under a too-narrow list says what to add.
+
+Call names are those of x86_64 and aarch64 up to Linux 6.17 (`procage::policy::linux::syscall_names()`); a name procage does not know is a policy error, in `syscalls_allow` and in `syscalls_deny`. Without an allowlist, a call numbered above the newest procage knows fails with `ENOSYS` too: a newer kernel's calls are refused until procage knows them. The list costs nothing measurable per spawn; each call passes a balanced tree of comparisons. On macOS a Linux layer is the approximation `linux-layer`.
+
+### Restricting your own process
+
+A program that does its set-up first (loads fonts, starts worker threads) and then only works on untrusted input can narrow itself the same way:
+
+```rust
+use procage::linux::{OnRefusal, restrict_self};
+use procage::policy::linux::SyscallSet;
+
+restrict_self(&SyscallSet::renderer(), OnRefusal::KillProcess)?;
+```
+
+Every thread of the process changes at once or none does; the filter is irreversible, stacks on any the process already has, and sets `no_new_privs`. The process keeps exactly the set, `exit`, `exit_group` and `rt_sigreturn`; `OnRefusal::Enosys` answers other calls with `ENOSYS`, `OnRefusal::KillProcess` ends the process with `SIGSYS`. Errors: `RestrictError::UnsupportedArch` (neither x86_64 nor aarch64), `NoNewPrivs` and `Filter` (the kernel refused, with its error), `Thread { tid }` (a thread could not be synchronised, for example one with a filter of its own).
+
 ## Limits
 
 - No private `/proc`, and on T2 no PID namespace: reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets). Below Landlock ABI 6, T1 keeps signals within the run with a PID namespace of the run's own (under an init of procage's; its children end with it), and T2 with the run's [seccomp supervisor](#signals-below-landlock-abi-6), which needs `pidfd_getfd`.

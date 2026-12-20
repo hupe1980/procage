@@ -30,7 +30,7 @@ for line in sys.stdin:
 ' >"$lists/$list"
 }
 build facts -p procage-kernel-facts --test kernel_facts
-build suites -p procage --lib --test spawn_linux --test runtime_base --test escape_linux --test unsafe_confined \
+build suites -p procage --lib --test spawn_linux --test runtime_base --test syscall_allowlist --test escape_linux --test unsafe_confined \
     --test portable --test output --test exec --test receipts --test audit --test oracle --test pty
 build reporting -p procage --test escape_linux
 build async -p procage --features tokio,proxy --test escape_linux --test tokio --test proxy

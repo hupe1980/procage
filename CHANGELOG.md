@@ -15,7 +15,8 @@ All notable changes to procage are listed here. The format follows
   `Frameworks` with the metadata dyld follows, OpenSSL's configuration,
   `SystemVersion.plist`, the hardware and OS version sysctls and the
   standard devices. Linux: library files without listings or exec, the
-  loader cache, musl's search-path files and the standard devices. No
+  loader cache, musl's search-path files, OpenSSL's `openssl.cnf` and the
+  standard devices. No
   shell, no `/etc`, no listings, no services, no network. A C program, a
   Rust program, `/bin/echo` and Homebrew's `jq`, `rg` and `node` start
   under it with `Exec::Never` on every lane.
@@ -23,11 +24,30 @@ All notable changes to procage are listed here. The format follows
   or `Exec::Program` a program named through a symbolic link the run
   cannot look up failed with a bare "Operation not permitted"; the error
   now names the link and the real path to spawn instead.
+- Syscall allowlists (Linux): `linux::Layer::syscalls_allow` (a
+  `SyscallSet` of call names and the groups `@startup` and `@renderer`)
+  makes the filter default-deny: every unlisted call fails with `ENOSYS`,
+  deny rules still answer first, and with violation reports each miss is
+  recorded by name as `NotGranted`. Node.js starts under `@renderer` on
+  both tiers.
+- `procage::linux::restrict_self(&set, OnRefusal)`: the same allowlist for
+  the calling process, all threads at once, after its own set-up.
+- A syscall table of every x86_64 and aarch64 call up to Linux 6.17:
+  `syscalls_deny` accepts any of them (`acct` used to fail the cage),
+  `Syscall::number(arch)`, `syscall_name`, `syscall_names`.
+
+### Changed
+
+- A syscall name procage does not know is a policy error.
+- Every field of a Linux layer is optional in JSON.
 
 ### Security
 
 - New allows, in the new runtime base only (see Added): no existing base
   or policy allows more.
+- Linux: a system call numbered above the newest procage knows (469,
+  `file_setattr`) fails with `ENOSYS`, so a newer kernel's calls are
+  refused until procage knows them.
 
 ## [0.10.0] - 2026-12-19
 

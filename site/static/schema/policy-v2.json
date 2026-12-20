@@ -785,17 +785,29 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "syscalls_deny",
-            "landlock_extra"
-          ],
           "properties": {
             "syscalls_deny": {
+              "description": "Syscalls denied with EPERM, by name (any Linux call on x86_64 or aarch64).",
               "type": "array",
               "items": {
                 "type": "string",
                 "pattern": "^[a-z0-9_]{1,32}$"
               }
+            },
+            "syscalls_allow": {
+              "description": "The only syscalls the run may make (with procage's start calls): names and the groups @startup and @renderer. Every other call fails with ENOSYS; deny rules apply first. Absent or null: no allowlist.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(@startup|@renderer|[a-z0-9_]{1,32})$"
+                  }
+                }
+              ]
             },
             "landlock_extra": {
               "type": "array",

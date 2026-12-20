@@ -34,7 +34,7 @@ impl NameKind {
             NameKind::Tag => "1 to 64 of [A-Za-z0-9._-]",
             NameKind::Name => "1 to 128 of [A-Za-z0-9._-]",
             NameKind::Operation => "1 to 64 of [a-z0-9*-], not `default`",
-            NameKind::Syscall => "1 to 32 of [a-z0-9_]",
+            NameKind::Syscall => "a Linux syscall name (x86_64 or aarch64)",
             NameKind::Port => "a port from 1 to 65535",
         }
     }

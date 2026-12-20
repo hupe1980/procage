@@ -19,6 +19,61 @@ use crate::policy::{Access, HardDenyClass, Ports};
 use crate::sbpl::DenyReason;
 
 pub mod endpoint;
+mod table;
+
+/// An architecture procage builds syscall filters for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SyscallArch {
+    /// x86-64 (64-bit calls only: i386 and x32 calls are killed).
+    X86_64,
+    /// AArch64 (64-bit calls only).
+    Aarch64,
+}
+
+impl SyscallArch {
+    /// The architecture this crate is built for, if procage supports it.
+    pub const NATIVE: Option<SyscallArch> = if cfg!(target_arch = "x86_64") {
+        Some(SyscallArch::X86_64)
+    } else if cfg!(target_arch = "aarch64") {
+        Some(SyscallArch::Aarch64)
+    } else {
+        None
+    };
+}
+
+/// The newest syscall number the table knows (`file_setattr`, Linux 6.17).
+/// The default filter answers higher numbers with `ENOSYS`.
+pub const NEWEST_SYSCALL: u32 = 469;
+
+/// The table entry of `name`.
+fn table_entry(name: &str) -> Option<&'static (&'static str, Option<u16>, Option<u16>)> {
+    table::TABLE
+        .binary_search_by(|(n, _, _)| (*n).cmp(name))
+        .ok()
+        .map(|i| &table::TABLE[i])
+}
+
+/// The name of syscall `nr` on `arch`, if the table knows it.
+pub fn syscall_name(nr: u32, arch: SyscallArch) -> Option<&'static str> {
+    table::TABLE
+        .iter()
+        .find(|e| number_on(e, arch) == Some(nr))
+        .map(|(n, _, _)| *n)
+}
+
+/// Every syscall name the table knows, sorted.
+pub fn syscall_names() -> impl Iterator<Item = &'static str> {
+    table::TABLE.iter().map(|(n, _, _)| *n)
+}
+
+fn number_on(entry: &(&str, Option<u16>, Option<u16>), arch: SyscallArch) -> Option<u32> {
+    match arch {
+        SyscallArch::X86_64 => entry.1,
+        SyscallArch::Aarch64 => entry.2,
+    }
+    .map(u32::from)
+}
 
 /// The newest Landlock ABI this crate knows. A higher ABI is treated as this
 /// one: no later right is assumed.
@@ -236,12 +291,26 @@ macro_rules! syscalls {
                 }
             }
 
-            /// The syscall with this name.
+            /// The syscall with this name; a name the table does not know
+            /// (a misspelling, a call of another architecture family) is
+            /// refused.
             pub fn from_name(name: &str) -> Result<Syscall, crate::name::NameError> {
                 match name {
                     $($name => Ok(Syscall::$variant),)*
-                    other => SyscallName::new(other).map(Syscall::Other),
+                    other if table_entry(other).is_some() => {
+                        SyscallName::new(other).map(Syscall::Other)
+                    }
+                    other => Err(crate::name::NameError {
+                        kind: crate::name::NameKind::Syscall,
+                        value: other.into(),
+                    }),
                 }
+            }
+
+            /// The syscall's number on `arch`; `None` where it does not
+            /// exist (`open` on aarch64) or the name is not in the table.
+            pub fn number(&self, arch: SyscallArch) -> Option<u32> {
+                table_entry(self.as_str()).and_then(|e| number_on(e, arch))
             }
         }
     };
@@ -770,6 +839,10 @@ pub struct LinuxPlan {
     pub landlock: Landlock,
     /// seccomp denies.
     pub seccomp: Vec<SeccompRule>,
+    /// The syscall allowlist, expanded and sorted (the policy's
+    /// `syscalls_allow`); the backend adds its own start calls. `None`:
+    /// every call the denies let through.
+    pub seccomp_allow: Option<Vec<Syscall>>,
     /// How the child reaches the network.
     pub network: LinuxNetwork,
     /// Set `no_new_privs` before applying (always true).
@@ -797,17 +870,288 @@ pub struct LinuxPlan {
     pub hygiene: Hygiene,
 }
 
-/// Raw Linux additions to a policy.
+/// A named set of syscalls, written `@startup` or `@renderer`.
+///
+/// Calls that do not exist on an architecture (`open`, `stat` on aarch64)
+/// are skipped there. Every deny rule still applies to a listed call: a
+/// group never widens a deny (a listed `clone` cannot create a process
+/// under `fork: false`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SyscallGroup {
+    /// Load, run and exit a dynamically linked C or Rust program (glibc or
+    /// musl): memory, files the policy allows, threads, signals, time,
+    /// process and system information.
+    Startup,
+    /// `@startup`, plus what a long-running renderer or converter uses:
+    /// event loops (`epoll`, `eventfd2`, timers), pipes, descriptor
+    /// duplication, writing and syncing files the policy allows, renaming
+    /// and removing them, `memfd_create`, `membarrier`, messages on
+    /// sockets it was handed (it cannot create one), thread names and
+    /// priorities.
+    Renderer,
+}
+
+const STARTUP: &[&str] = &[
+    "access",
+    "arch_prctl",
+    "brk",
+    "clock_getres",
+    "clock_gettime",
+    "clock_nanosleep",
+    "clone",
+    "clone3",
+    "close",
+    "exit",
+    "exit_group",
+    "faccessat",
+    "faccessat2",
+    "fcntl",
+    "fstat",
+    "fstatfs",
+    "futex",
+    "getcwd",
+    "getdents64",
+    "getegid",
+    "geteuid",
+    "getgid",
+    "getpid",
+    "getppid",
+    "getrandom",
+    "gettid",
+    "gettimeofday",
+    "getuid",
+    "ioctl",
+    "lseek",
+    "lstat",
+    "madvise",
+    "mmap",
+    "mprotect",
+    "mremap",
+    "munmap",
+    "nanosleep",
+    "newfstatat",
+    "open",
+    "openat",
+    "poll",
+    "ppoll",
+    "pread64",
+    "prlimit64",
+    "read",
+    "readlink",
+    "readlinkat",
+    "readv",
+    "rseq",
+    "rt_sigaction",
+    "rt_sigprocmask",
+    "rt_sigreturn",
+    "sched_getaffinity",
+    "sched_yield",
+    "set_robust_list",
+    "set_tid_address",
+    "sigaltstack",
+    "stat",
+    "statfs",
+    "statx",
+    "sysinfo",
+    "tgkill",
+    "uname",
+    "write",
+    "writev",
+];
+
+const RENDERER: &[&str] = &[
+    "capget",
+    "dup",
+    "dup2",
+    "dup3",
+    "epoll_create1",
+    "epoll_ctl",
+    "epoll_pwait",
+    "epoll_pwait2",
+    "epoll_wait",
+    "eventfd2",
+    "fallocate",
+    "fdatasync",
+    "flock",
+    "fsync",
+    "ftruncate",
+    "getpriority",
+    "getrusage",
+    "memfd_create",
+    "membarrier",
+    "mkdirat",
+    "pipe2",
+    "prctl",
+    "preadv",
+    "pselect6",
+    "pwrite64",
+    "pwritev",
+    "recvfrom",
+    "recvmsg",
+    "renameat",
+    "renameat2",
+    "sched_getparam",
+    "sched_getscheduler",
+    "sendmsg",
+    "sendto",
+    "setpriority",
+    "shutdown",
+    "timerfd_create",
+    "timerfd_gettime",
+    "timerfd_settime",
+    "times",
+    "unlinkat",
+    "utimensat",
+];
+
+impl SyscallGroup {
+    /// The group as written: `@startup`, `@renderer`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyscallGroup::Startup => "@startup",
+            SyscallGroup::Renderer => "@renderer",
+        }
+    }
+
+    /// The group written `name`.
+    pub fn from_name(name: &str) -> Option<SyscallGroup> {
+        match name {
+            "@startup" => Some(SyscallGroup::Startup),
+            "@renderer" => Some(SyscallGroup::Renderer),
+            _ => None,
+        }
+    }
+
+    /// The group's calls, by name.
+    pub fn calls(self) -> impl Iterator<Item = &'static str> {
+        let extra: &[&str] = match self {
+            SyscallGroup::Startup => &[],
+            SyscallGroup::Renderer => RENDERER,
+        };
+        STARTUP.iter().chain(extra).copied()
+    }
+}
+
+/// One entry of a [`SyscallSet`]: a group or a call. Written `@startup`,
+/// `@renderer` or a syscall name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "alloc::string::String", into = "alloc::string::String")
+)]
+#[non_exhaustive]
+pub enum SyscallEntry {
+    /// A named group.
+    Group(SyscallGroup),
+    /// One call.
+    Call(Syscall),
+}
+
+impl TryFrom<String> for SyscallEntry {
+    type Error = crate::name::NameError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match SyscallGroup::from_name(&name) {
+            Some(group) => Ok(SyscallEntry::Group(group)),
+            None => Syscall::from_name(&name).map(SyscallEntry::Call),
+        }
+    }
+}
+
+impl From<SyscallEntry> for String {
+    fn from(entry: SyscallEntry) -> String {
+        match entry {
+            SyscallEntry::Group(g) => g.as_str().into(),
+            SyscallEntry::Call(c) => c.as_str().into(),
+        }
+    }
+}
+
+/// The syscalls a run may make, as written: groups and calls. Every other
+/// call fails with `ENOSYS` (libc then falls back to an older call where it
+/// has one); the policy's deny rules apply first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(deny_unknown_fields)
+    serde(transparent)
+)]
+pub struct SyscallSet(Vec<SyscallEntry>);
+
+impl SyscallSet {
+    /// An empty set: only procage's own start calls.
+    pub fn new() -> SyscallSet {
+        SyscallSet(Vec::new())
+    }
+
+    /// `@startup`.
+    pub fn startup() -> SyscallSet {
+        SyscallSet::new().with_group(SyscallGroup::Startup)
+    }
+
+    /// `@renderer`.
+    pub fn renderer() -> SyscallSet {
+        SyscallSet::new().with_group(SyscallGroup::Renderer)
+    }
+
+    /// The set and `call`.
+    pub fn with(mut self, call: Syscall) -> SyscallSet {
+        self.0.push(SyscallEntry::Call(call));
+        self
+    }
+
+    /// The set and `group`.
+    pub fn with_group(mut self, group: SyscallGroup) -> SyscallSet {
+        self.0.push(SyscallEntry::Group(group));
+        self
+    }
+
+    /// The entries as written.
+    pub fn entries(&self) -> &[SyscallEntry] {
+        &self.0
+    }
+
+    /// Every call the set names, groups expanded, sorted, without repeats.
+    pub fn calls(&self) -> Vec<Syscall> {
+        let mut calls: Vec<Syscall> = Vec::new();
+        for entry in &self.0 {
+            match entry {
+                SyscallEntry::Call(c) => calls.push(c.clone()),
+                SyscallEntry::Group(g) => calls.extend(
+                    g.calls()
+                        .map(|n| Syscall::from_name(n).expect("group names are in the table")),
+                ),
+            }
+        }
+        calls.sort();
+        calls.dedup();
+        calls
+    }
+}
+
+impl FromIterator<SyscallEntry> for SyscallSet {
+    fn from_iter<I: IntoIterator<Item = SyscallEntry>>(iter: I) -> Self {
+        SyscallSet(iter.into_iter().collect())
+    }
+}
+
+/// Raw Linux additions to a policy. Every field may be left out of a
+/// policy document.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields, default)
 )]
 #[non_exhaustive]
 pub struct Layer {
     /// Syscalls denied with `EPERM`.
     pub syscalls_deny: Vec<Syscall>,
+    /// The only syscalls the run may make (with procage's own start
+    /// calls); `None`: every call no deny rule names. See [`SyscallSet`].
+    pub syscalls_allow: Option<SyscallSet>,
     /// Extra Landlock path rules (read, write or exec).
     pub landlock_extra: Vec<(AbsPath, Access)>,
 }
@@ -817,8 +1161,15 @@ impl Layer {
     pub fn new(syscalls_deny: Vec<Syscall>, landlock_extra: Vec<(AbsPath, Access)>) -> Layer {
         Layer {
             syscalls_deny,
+            syscalls_allow: None,
             landlock_extra,
         }
+    }
+
+    /// The layer with the allowlist `set`.
+    pub fn with_syscalls_allow(mut self, set: SyscallSet) -> Layer {
+        self.syscalls_allow = Some(set);
+        self
     }
 }
 
@@ -901,5 +1252,65 @@ mod tests {
         );
         assert_eq!(Syscall::from_name("acct").unwrap().as_str(), "acct");
         assert!(Syscall::from_name("a b").is_err());
+    }
+
+    #[test]
+    fn unknown_syscalls_are_refused() {
+        for name in ["opneat", "a b", "", "socketcall", "waitpid"] {
+            assert!(Syscall::from_name(name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_table_is_sorted_unique_and_numbered_once() {
+        let names: Vec<&str> = super::syscall_names().collect();
+        assert!(names.windows(2).all(|w| w[0] < w[1]));
+        for arch in [SyscallArch::X86_64, SyscallArch::Aarch64] {
+            let mut numbers: Vec<u32> = names
+                .iter()
+                .filter_map(|n| Syscall::from_name(n).unwrap().number(arch))
+                .collect();
+            let count = numbers.len();
+            numbers.sort_unstable();
+            numbers.dedup();
+            assert_eq!(numbers.len(), count, "{arch:?}");
+            assert_eq!(numbers.last(), Some(&NEWEST_SYSCALL), "{arch:?}");
+        }
+    }
+
+    #[test]
+    fn known_numbers() {
+        let n = |name: &str, arch| Syscall::from_name(name).unwrap().number(arch);
+        let (x, a) = (SyscallArch::X86_64, SyscallArch::Aarch64);
+        assert_eq!((n("read", x), n("read", a)), (Some(0), Some(63)));
+        assert_eq!((n("openat", x), n("openat", a)), (Some(257), Some(56)));
+        assert_eq!((n("open", x), n("open", a)), (Some(2), None));
+        assert_eq!(
+            (n("listmount", x), n("listmount", a)),
+            (Some(458), Some(458))
+        );
+        assert_eq!(n("file_setattr", x), Some(469));
+        assert_eq!(syscall_name(56, a), Some("openat"));
+        assert_eq!(syscall_name(470, x), None);
+    }
+
+    #[test]
+    fn every_named_variant_and_group_call_is_in_the_table() {
+        for name in super::syscall_names() {
+            assert_eq!(Syscall::from_name(name).unwrap().as_str(), name);
+        }
+        for group in [SyscallGroup::Startup, SyscallGroup::Renderer] {
+            for call in group.calls() {
+                assert!(Syscall::from_name(call).is_ok(), "{group:?}: {call}");
+            }
+        }
+        assert!(SyscallGroup::Renderer.calls().count() > SyscallGroup::Startup.calls().count());
+        let set = SyscallSet::startup()
+            .with(Syscall::Socket)
+            .with_group(SyscallGroup::Startup);
+        let calls = set.calls();
+        assert!(calls.windows(2).all(|w| w[0] < w[1]));
+        assert!(calls.contains(&Syscall::Socket));
+        assert_eq!(set.entries().len(), 3);
     }
 }

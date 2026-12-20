@@ -127,6 +127,10 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
 - 🚫 **Exec control.** `Exec::Never` runs the program and nothing after it
   (on Linux a seccomp supervisor counts the one exec); `Exec::Program`
   lets it start copies of itself and nothing else.
+- 🧱 **Syscall allowlists (Linux).** A policy can list the system calls a
+  program may make (`@startup`, `@renderer`, any call by name); the rest
+  fail with `ENOSYS` and are reported by name. `restrict_self` narrows your
+  own process the same way once its set-up is done.
 
 ## 🖥️ Platforms
 

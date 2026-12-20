@@ -968,6 +968,32 @@ fn confirmed(socket: c_int) -> Result<(), i32> {
     }
 }
 
+/// Why the calling process could not be restricted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestrictFailure {
+    /// `PR_SET_NO_NEW_PRIVS` failed with this errno.
+    NoNewPrivs(i32),
+    /// `seccomp` failed with this errno.
+    Filter(i32),
+    /// This thread could not be synchronised (it has a filter the calling
+    /// thread lacks); no thread was changed.
+    Thread(i32),
+}
+
+/// Sets `no_new_privs` and installs `filter` on every thread of the calling
+/// process at once (`SECCOMP_FILTER_FLAG_TSYNC`): all or none.
+pub(crate) fn restrict_self(filter: &mut [Insn]) -> Result<(), RestrictFailure> {
+    // SAFETY: prctl with integer arguments only.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(RestrictFailure::NoNewPrivs(errno()));
+    }
+    match install_filter(filter, libc::SECCOMP_FILTER_FLAG_TSYNC) {
+        Ok(0) => Ok(()),
+        Ok(tid) => Err(RestrictFailure::Thread(tid)),
+        Err(e) => Err(RestrictFailure::Filter(e)),
+    }
+}
+
 /// `seccomp(SET_MODE_FILTER, flags, filter)`: the listener descriptor with
 /// `SECCOMP_FILTER_FLAG_NEW_LISTENER`, else 0.
 fn install_filter(filter: &mut [Insn], flags: libc::c_ulong) -> Result<c_int, i32> {
@@ -1826,6 +1852,15 @@ pub(crate) fn getrlimit(resource: c_int) -> Option<(u64, u64)> {
 pub(crate) fn fd_is_open(fd: c_int) -> bool {
     // SAFETY: fcntl F_GETFD on an integer descriptor.
     unsafe { libc::fcntl(fd, libc::F_GETFD) != -1 }
+}
+
+/// Syscall `nr` with `first` as its first argument and zeros for the rest
+/// (the test probe; its caller limits `nr` to calls that change nothing).
+pub(crate) fn zero_args_call(nr: u32, first: u64) -> Result<i64, i32> {
+    // SAFETY: the calls the caller allows read no memory with these
+    // arguments (null pointers fail with EFAULT) and change no state.
+    let rc = unsafe { libc::syscall(libc::c_long::from(nr), first, 0u64, 0u64, 0u64, 0u64, 0u64) };
+    if rc < 0 { Err(errno()) } else { Ok(rc) }
 }
 
 /// Clears close-on-exec on `fd`.

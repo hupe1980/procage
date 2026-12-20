@@ -112,6 +112,7 @@ impl Pending {
 pub(crate) fn start(
     socket: OwnedFd,
     rules: Arc<[SeccompRule]>,
+    allowlist: bool,
     record: Option<Sink>,
     net: Option<Net>,
     signals: Option<Signals>,
@@ -173,6 +174,7 @@ pub(crate) fn start(
                 Arc::new(listener),
                 sentinel.as_ref(),
                 &rules,
+                allowlist,
                 record.as_ref(),
                 net,
                 run.as_ref(),
@@ -236,6 +238,7 @@ fn supervise(
     listener: Arc<OwnedFd>,
     sentinel: Option<&OwnedFd>,
     rules: &[SeccompRule],
+    allowlist: bool,
     record: Option<&Sink>,
     net: Option<Net>,
     run: Option<&signals::Run>,
@@ -251,7 +254,7 @@ fn supervise(
     let numbered: Vec<(u32, &SeccompRule)> = rules
         .iter()
         .filter(|r| matches!(r.action, Action::Eperm | Action::Supervise))
-        .filter_map(|r| match (seccomp::NATIVE.number)(&r.syscall) {
+        .filter_map(|r| match seccomp::NATIVE.number(&r.syscall) {
             Ok(Some(nr)) => Some((nr, r)),
             _ => None,
         })
@@ -293,28 +296,41 @@ fn supervise(
             let _ = sys::answer_continue(listener, n.id);
             continue;
         }
+        // No rule matched: under an allowlist, a call it does not list,
+        // which fails with ENOSYS as it would without reporting.
+        let miss = rule.is_none() && allowlist;
+        let errno = if miss { libc::ENOSYS } else { libc::EPERM };
         // Answered before anything else is done with it. ENOENT: withdrawn.
         // The kernel gives the calling thread; the violation names its
         // process. The caller is blocked until the answer, so the name is
         // read first and checked against a withdrawn call (a reused id).
         let Some(record) = record else {
-            let _ = sys::answer_eperm(listener, n.id);
+            let _ = sys::answer(listener, n.id, Err(errno));
             continue;
         };
         let (pid, name) = process_of(n.pid)
             .filter(|_| sys::notification_valid(listener, n.id))
             .unwrap_or((n.pid, "?".to_string()));
-        let _ = sys::answer_eperm(listener, n.id);
-        let operation = rule.map_or_else(|| format!("syscall {}", n.nr), |r| r.syscall.to_string());
+        let _ = sys::answer(listener, n.id, Err(errno));
+        let operation = rule.map_or_else(
+            || {
+                procage_policy::linux::SyscallArch::NATIVE
+                    .and_then(|arch| procage_policy::linux::syscall_name(n.nr, arch))
+                    .map_or_else(|| format!("syscall {}", n.nr), String::from)
+            },
+            |r| r.syscall.to_string(),
+        );
         push(
             record,
             pid,
             name,
             operation,
             rule.and_then(|r| target(&r.syscall, &n.args)),
-            rule.map_or(DeniedBy::Unknown("unmatched".into()), |r| {
-                DeniedBy::from_reason(r.reason)
-            }),
+            match rule {
+                Some(r) => DeniedBy::from_reason(r.reason),
+                None if miss => DeniedBy::NotGranted,
+                None => DeniedBy::Unknown("unmatched".into()),
+            },
         );
     }
 }

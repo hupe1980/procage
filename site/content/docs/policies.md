@@ -131,10 +131,10 @@ Quiet denies never cover a [hard-deny](@/docs/hard-deny.md) target, and a policy
 
 | | macOS | Linux |
 |---|---|---|
-| Allows | `/` itself (dyld aborts without it); library files (regular files only, never a listing) under `/usr/lib` and Homebrew's `Cellar`, `opt`, `lib` and `Frameworks`, and the metadata dyld needs to follow their links; OpenSSL's configuration; `SystemVersion.plist`; the `hw.`, `machdep.cpu.` and OS version sysctls (not the host name, the host UUID or the boot arguments); `/dev/null`, `/dev/zero`, `/dev/fd`, `/dev/random`, `/dev/urandom` | Library files (no listing, no exec) under `/lib`, `/lib32`, `/lib64`, `/usr/lib`, `/usr/lib32`, `/usr/lib64`; the loader cache `/etc/ld.so.cache` and musl's search-path files; the standard devices |
+| Allows | `/` itself (dyld aborts without it); library files (regular files only, never a listing) under `/usr/lib` and Homebrew's `Cellar`, `opt`, `lib` and `Frameworks`, and the metadata dyld needs to follow their links; OpenSSL's configuration; `SystemVersion.plist`; the `hw.`, `machdep.cpu.` and OS version sysctls (not the host name, the host UUID or the boot arguments); `/dev/null`, `/dev/zero`, `/dev/fd`, `/dev/random`, `/dev/urandom` | Library files (no listing, no exec) under `/lib`, `/lib32`, `/lib64`, `/usr/lib`, `/usr/lib32`, `/usr/lib64`; the loader cache `/etc/ld.so.cache`, musl's search-path files and OpenSSL's `/etc/ssl/openssl.cnf`; the standard devices |
 | Denies quietly | `kern.bootargs`, the cryptexes and `/dev/dtracehelper` (where dyld and libSystem look), the system log socket | — |
 
-`/bin/echo`, a C program, a Rust program and Homebrew's `jq`, `rg` and `node` start under it, and `/bin/echo` leaves an empty [violation record](@/docs/violations.md). The program's own data (fonts, locale, ICU, time zone) is yours to grant. On macOS the system libraries live in the dyld shared cache, which the kernel maps at exec, so none of them needs a rule.
+`/bin/echo`, a C program, a Rust program and Homebrew's `jq`, `rg` and `node` start under it, and `/bin/echo` leaves an empty [violation record](@/docs/violations.md). On Linux, Debian's packaged Node.js starts too once its own JavaScript under `/usr/share/nodejs` is granted. The program's own data (fonts, locale, ICU, time zone, such script directories) is yours to grant. On macOS the system libraries live in the dyld shared cache, which the kernel maps at exec, so none of them needs a rule.
 
 ```json
 { "version": 2, "base": "runtime", "process": { "exec": "never" } }
@@ -149,6 +149,8 @@ A `Grant { name, access }` declares a slot for a path chosen per spawn with `Spa
 ## Backend layers
 
 `policy.seatbelt` (a `seatbelt::Layer`) and `policy.linux` (a `linux::Layer`) add typed raw rules for one backend. On the other backend a layer is an approximation: ignored only when you allow it by name.
+
+A Linux layer has three fields, each optional: `syscalls_deny` (calls refused with `EPERM`), `syscalls_allow` (a [syscall allowlist](@/docs/linux.md#syscall-allowlist): calls and groups such as `@startup` and `@renderer`; everything else fails with `ENOSYS`) and `landlock_extra`. Call names are checked: a name procage does not know is an error, not a rule that never matches.
 
 ## Lowering
 

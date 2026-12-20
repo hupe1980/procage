@@ -86,12 +86,12 @@ Notes:
 
 Every system call procage's seccomp filter refuses is reported, exactly: `ptrace`, `io_uring_setup`, `bpf` and the rest of the hard-deny classes, an IP socket when the policy has no network, `fork` when it does not allow forking, `setsid` under `Lifetime::Run`, and truncation below Landlock ABI 3. The record's coverage is `SystemCalls`.
 
-With reporting on, the filter hands each refused call to a *listener* (seccomp user notification). The child passes the listener to your process before it starts the command and keeps no copy. A supervisor thread answers every call with `EPERM`, as without reporting, and records the process, the call, a target where the arguments name one (`family AF_INET`, `command TIOCSTI`) and the reason:
+With reporting on, the filter hands each refused call to a *listener* (seccomp user notification). The child passes the listener to your process before it starts the command and keeps no copy. A supervisor thread answers every call with `EPERM` (`ENOSYS` outside a syscall allowlist), as without reporting, and records the process, the call, a target where the arguments name one (`family AF_INET`, `command TIOCSTI`) and the reason:
 
 | `DeniedBy` on Linux | Meaning |
 |---|---|
 | `HardDeny(class)` | A hard-deny class: process access, kernel surface, namespaces, socket families, terminal injection |
-| `NotGranted` | The policy does not grant it: no network, no forking, `Signals::None`, SysV IPC |
+| `NotGranted` | The policy does not grant it: no network, no forking, `Signals::None`, SysV IPC, a call outside the layer's [syscall allowlist](@/docs/linux.md#syscall-allowlist) (answered `ENOSYS`) |
 | `Lifetime` | `setsid` under `Lifetime::Run` (and `setpgid` with `Tty::Inherit` or `Cage::exec`), so that ending the run reaches every descendant |
 | `OlderKernel` | Below Landlock ABI 3, truncation is refused everywhere |
 | `Layer` | Your raw Linux layer's `syscalls_deny` |

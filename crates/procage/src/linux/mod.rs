@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use procage_policy::linux::{Action, LinuxNetwork, RuleTarget, SeccompRule, SupervisedNet};
+use procage_policy::linux::{
+    Action, LinuxNetwork, RuleTarget, SeccompRule, SupervisedNet, SyscallArch, SyscallSet,
+};
 use procage_policy::{
     Construct, Degradation, LinuxPlan, LowerError, Plan, Policy, Relax, Relaxed, Target, Tier, Tty,
     lift, lower,
@@ -167,6 +169,8 @@ pub struct Cage {
     /// `Exec::Never` with a supervisor: every spawn installs the filter with
     /// a listener and the exec sentinel.
     supervised_exec: bool,
+    /// The policy has a syscall allowlist: a call no rule matches is a miss.
+    allowlist: bool,
     /// A supervised network (`Network::Proxy` on T2, `Network::Loopback`):
     /// every spawn installs the filter with a listener and the supervisor
     /// decides and performs the run's `connect`, `bind` and `listen`.
@@ -363,8 +367,16 @@ impl Cage {
             plan.degradations.sort();
         }
         let supervised_exec = supervises_exec(&plan.seccomp);
+        let allowlist = plan.seccomp_allow.is_some();
+        let allowed = plan
+            .seccomp_allow
+            .as_deref()
+            .map(|calls| seccomp::allowed_numbers(calls, seccomp::START_CALLS, &seccomp::NATIVE))
+            .transpose()
+            .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?;
+        let allowed = allowed.as_deref();
         let build = |notify| {
-            seccomp::build(&plan.seccomp, &seccomp::NATIVE, notify)
+            seccomp::build(&plan.seccomp, allowed, &seccomp::NATIVE, notify)
                 .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))
         };
         let unsupervised_rules: Vec<_> = plan
@@ -375,7 +387,7 @@ impl Cage {
             .collect();
         let unsupervised = if supervised_exec {
             Some(Arc::from(
-                seccomp::build(&unsupervised_rules, &seccomp::NATIVE, false)
+                seccomp::build(&unsupervised_rules, allowed, &seccomp::NATIVE, false)
                     .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
             ))
         } else {
@@ -400,7 +412,7 @@ impl Cage {
                 Some(procage_policy::DenyReason::Lifetime),
             ));
             Some(Arc::from(
-                seccomp::build(&rules, &seccomp::NATIVE, false)
+                seccomp::build(&rules, allowed, &seccomp::NATIVE, false)
                     .map_err(|name| CageError::Unsupported(Unsupported::Syscall { name }))?,
             ))
         } else {
@@ -448,6 +460,7 @@ impl Cage {
             notifying,
             exec_filter,
             supervised_exec,
+            allowlist,
             net,
             signals,
             unsupervised,
@@ -670,8 +683,15 @@ impl Cage {
                 } else {
                     None
                 };
-                let pending = supervisor::start(parent_end, rules, record.clone(), net, signals)
-                    .map_err(SpawnError::Io)?;
+                let pending = supervisor::start(
+                    parent_end,
+                    rules,
+                    self.allowlist,
+                    record.clone(),
+                    net,
+                    signals,
+                )
+                .map_err(SpawnError::Io)?;
                 (
                     Some(pending),
                     Some(sys::Notify::new(
@@ -1619,6 +1639,41 @@ pub mod testing {
         sys::clear_cloexec(fd).is_ok()
     }
 
+    /// Calls `name` with six zero arguments: the call's result or errno.
+    /// Only calls for which zero arguments change nothing (null pointers
+    /// fail with `EFAULT`, zero flags query): `acct`, `execve`, `getpid`,
+    /// `listmount`, `mount`, `personality` (`0xffffffff` queries),
+    /// `statmount`, `socket` (family 0 is refused by the kernel). Panics
+    /// on any other name.
+    pub fn zero_args_call(name: &str) -> Result<i64, i32> {
+        use procage_policy::linux::{Syscall, SyscallArch};
+        assert!(
+            [
+                "acct",
+                "execve",
+                "getpid",
+                "listmount",
+                "mount",
+                "personality",
+                "statmount",
+                "socket"
+            ]
+            .contains(&name),
+            "{name} is not a probe call"
+        );
+        let arch = SyscallArch::NATIVE.expect("a supported architecture");
+        let nr = Syscall::from_name(name)
+            .ok()
+            .and_then(|s| s.number(arch))
+            .expect("a known call");
+        let first = if name == "personality" {
+            0xffff_ffff
+        } else {
+            0
+        };
+        sys::zero_args_call(nr, first)
+    }
+
     /// Whether `fd` is open in the calling process.
     pub fn fd_is_open(fd: i32) -> bool {
         sys::fd_is_open(fd)
@@ -1892,7 +1947,7 @@ pub mod testing {
     pub fn install_outer_listener() -> std::io::Result<std::os::fd::OwnedFd> {
         use procage_policy::linux::{Action, Condition, SeccompRule, Syscall};
         let rule = SeccompRule::new(Syscall::Kcmp, Condition::Always, Action::Eperm, None);
-        let filter = super::seccomp::build(&[rule], &super::seccomp::NATIVE, true)
+        let filter = super::seccomp::build(&[rule], None, &super::seccomp::NATIVE, true)
             .map_err(std::io::Error::other)?;
         sys::install_outer_listener(filter).map_err(std::io::Error::from_raw_os_error)
     }
@@ -2026,4 +2081,97 @@ fn cage_audit(
         handoff,
         options.walk_limit,
     ))
+}
+
+/// What a call outside the allowlist gets after [`restrict_self`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum OnRefusal {
+    /// The call fails with `ENOSYS` (libc falls back where it can).
+    Enosys,
+    /// The process is killed by `SIGSYS`: an exploited process gets no
+    /// second try, and its death shows.
+    KillProcess,
+}
+
+/// Why [`restrict_self`] failed. No filter was installed; `no_new_privs`
+/// may be set (it only stops setuid programs from gaining privileges).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum RestrictError {
+    /// This architecture has no syscall table (only x86_64 and aarch64).
+    UnsupportedArch,
+    /// `PR_SET_NO_NEW_PRIVS` failed.
+    NoNewPrivs(std::io::Error),
+    /// The kernel refused the filter.
+    Filter(std::io::Error),
+    /// Thread `tid` has a seccomp filter the calling thread lacks, so the
+    /// threads cannot be given one filter together; no thread changed.
+    Thread {
+        /// The thread's id.
+        tid: i32,
+    },
+}
+
+impl std::fmt::Display for RestrictError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RestrictError::UnsupportedArch => {
+                f.write_str("cannot restrict the process: no syscall table for this architecture")
+            }
+            RestrictError::NoNewPrivs(e) => write!(f, "cannot set no_new_privs: {e}"),
+            RestrictError::Filter(e) => write!(f, "the kernel refused the syscall filter: {e}"),
+            RestrictError::Thread { tid } => write!(
+                f,
+                "thread {tid} has a seccomp filter the calling thread lacks; no thread was \
+                 restricted"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RestrictError {}
+
+/// Restricts the calling process, every thread of it, to `set` (and
+/// `exit`, `exit_group` and `rt_sigreturn`, so that it can always end and
+/// return from a signal handler): every other call fails with `ENOSYS` or kills the process, as
+/// `on_refusal` says. For a process that has done its set-up (loaded fonts,
+/// started its threads) and from now on only works: a renderer that
+/// processes untrusted content.
+///
+/// Irreversible, and it stacks on any filter the process already has (the
+/// kernel applies the strictest answer). Sets `no_new_privs`. All threads
+/// change at once or none does (`SECCOMP_FILTER_FLAG_TSYNC`). Calls a
+/// spawn makes are in the set's hands: a restricted process can still
+/// spawn caged children only if `set` allows `clone`, `execve` and the
+/// spawn's other calls.
+///
+/// ```no_run
+/// use procage::linux::{OnRefusal, restrict_self};
+/// use procage::policy::linux::SyscallSet;
+///
+/// // ... load fonts, start the worker threads ...
+/// restrict_self(&SyscallSet::renderer(), OnRefusal::KillProcess)?;
+/// # Ok::<(), procage::linux::RestrictError>(())
+/// ```
+pub fn restrict_self(set: &SyscallSet, on_refusal: OnRefusal) -> Result<(), RestrictError> {
+    if SyscallArch::NATIVE.is_none() {
+        return Err(RestrictError::UnsupportedArch);
+    }
+    let allowed = seccomp::allowed_numbers(&set.calls(), seccomp::EXIT_CALLS, &seccomp::NATIVE)
+        .map_err(|_| RestrictError::UnsupportedArch)?;
+    let refusal = match on_refusal {
+        OnRefusal::KillProcess => seccomp::RET_KILL_PROCESS,
+        _ => seccomp::RET_ENOSYS,
+    };
+    let mut filter = seccomp::allowlist_only(&allowed, &seccomp::NATIVE, refusal);
+    sys::restrict_self(&mut filter).map_err(|failure| match failure {
+        sys::RestrictFailure::NoNewPrivs(e) => {
+            RestrictError::NoNewPrivs(std::io::Error::from_raw_os_error(e))
+        }
+        sys::RestrictFailure::Filter(e) => {
+            RestrictError::Filter(std::io::Error::from_raw_os_error(e))
+        }
+        sys::RestrictFailure::Thread(tid) => RestrictError::Thread { tid },
+    })
 }

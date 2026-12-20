@@ -164,6 +164,39 @@ fn the_digest_is_canonical() {
         .push(FsRule::new(Access::Write, FsTarget::Subpath(b)));
     two.fs.push(FsRule::new(Access::Read, FsTarget::Subpath(a)));
     assert_eq!(policy_digest(&one), policy_digest(&two), "order of rules");
+    // A syscall allowlist: its order is not in the digest, its entries are.
+    use procage::policy::linux::{Layer, Syscall, SyscallGroup, SyscallSet};
+    let listed = |set: SyscallSet| {
+        let mut p = one.clone();
+        p.linux = Some(Layer::default().with_syscalls_allow(set));
+        p
+    };
+    let ab = listed(SyscallSet::startup().with(Syscall::Socket));
+    let ba = listed(
+        SyscallSet::new()
+            .with(Syscall::Socket)
+            .with_group(SyscallGroup::Startup),
+    );
+    assert_eq!(
+        policy_digest(&ab),
+        policy_digest(&ba),
+        "order of an allowlist"
+    );
+    assert_ne!(
+        policy_digest(&ab),
+        policy_digest(&listed(SyscallSet::startup())),
+        "an allowlist entry"
+    );
+    assert_ne!(
+        policy_digest(&one),
+        policy_digest(&listed(SyscallSet::startup())),
+        "an allowlist"
+    );
+    assert_ne!(
+        policy_digest(&listed(SyscallSet::startup())),
+        policy_digest(&listed(SyscallSet::renderer())),
+        "a group"
+    );
     let mut three = one.clone();
     three.waive.insert(HardDenyClass::TrustHandoff);
     assert_ne!(policy_digest(&one), policy_digest(&three), "a waiver");

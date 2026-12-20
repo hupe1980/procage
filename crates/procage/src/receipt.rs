@@ -116,6 +116,12 @@ fn canonical(policy: &Policy) -> Policy {
         layer.syscalls_deny.dedup();
         layer.landlock_extra.sort();
         layer.landlock_extra.dedup();
+        if let Some(set) = &mut layer.syscalls_allow {
+            let mut entries = set.entries().to_vec();
+            entries.sort();
+            entries.dedup();
+            *set = entries.into_iter().collect();
+        }
     }
     p
 }

@@ -188,6 +188,20 @@ fn main() {
             format!("procage, cached cage, exec never{label}"),
             measure(n, || spawn_in(&never)),
         ));
+        // A syscall allowlist (Linux): a larger filter per spawn.
+        #[cfg(target_os = "linux")]
+        {
+            let mut listed = policy.clone();
+            listed.linux = Some(
+                procage::policy::linux::Layer::default()
+                    .with_syscalls_allow(procage::policy::linux::SyscallSet::startup()),
+            );
+            let listed = Cage::with_options(&listed, &options).expect("cage, allowlist");
+            rows.push((
+                format!("procage, cached cage, @startup allowlist{label}"),
+                measure(n, || spawn_in(&listed)),
+            ));
+        }
         let unchecked = Cage::with_options(
             &policy,
             &options.clone().with_link_audit(procage::LinkAudit::Off),

@@ -382,7 +382,10 @@ pub mod macos {
 pub mod linux {
     #[doc(hidden)]
     pub use crate::backend::testing;
-    pub use crate::backend::{BACKEND_MAX_ABI, CageExt, CageOptionsExt, Probe, probe};
+    pub use crate::backend::{
+        BACKEND_MAX_ABI, CageExt, CageOptionsExt, OnRefusal, Probe, RestrictError, probe,
+        restrict_self,
+    };
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

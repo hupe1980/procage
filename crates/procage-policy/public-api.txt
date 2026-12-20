@@ -871,6 +871,7 @@ pub procage_policy::linux::Syscall::Vfork
 impl procage_policy::linux::Syscall
 pub fn procage_policy::linux::Syscall::as_str(&self) -> &str
 pub fn procage_policy::linux::Syscall::from_name(&str) -> core::result::Result<procage_policy::linux::Syscall, procage_policy::name::NameError>
+pub fn procage_policy::linux::Syscall::number(&self, procage_policy::linux::SyscallArch) -> core::option::Option<u32>
 impl core::clone::Clone for procage_policy::linux::Syscall
 pub fn procage_policy::linux::Syscall::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::linux::Syscall
@@ -905,6 +906,99 @@ impl core::marker::Unpin for procage_policy::linux::Syscall
 impl core::marker::UnsafeUnpin for procage_policy::linux::Syscall
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::Syscall
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::Syscall
+#[non_exhaustive] pub enum procage_policy::linux::SyscallArch
+pub procage_policy::linux::SyscallArch::Aarch64
+pub procage_policy::linux::SyscallArch::X86_64
+impl procage_policy::linux::SyscallArch
+pub const procage_policy::linux::SyscallArch::NATIVE: core::option::Option<procage_policy::linux::SyscallArch>
+impl core::clone::Clone for procage_policy::linux::SyscallArch
+pub fn procage_policy::linux::SyscallArch::clone(&self) -> Self
+impl core::cmp::Eq for procage_policy::linux::SyscallArch
+impl core::cmp::PartialEq for procage_policy::linux::SyscallArch
+pub fn procage_policy::linux::SyscallArch::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage_policy::linux::SyscallArch
+pub fn procage_policy::linux::SyscallArch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage_policy::linux::SyscallArch
+pub fn procage_policy::linux::SyscallArch::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage_policy::linux::SyscallArch
+impl core::marker::StructuralPartialEq for procage_policy::linux::SyscallArch
+impl core::marker::Forget for procage_policy::linux::SyscallArch
+impl core::marker::Freeze for procage_policy::linux::SyscallArch
+impl core::marker::Move for procage_policy::linux::SyscallArch
+impl core::marker::Send for procage_policy::linux::SyscallArch
+impl core::marker::Sync for procage_policy::linux::SyscallArch
+impl core::marker::Unpin for procage_policy::linux::SyscallArch
+impl core::marker::UnsafeUnpin for procage_policy::linux::SyscallArch
+impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::SyscallArch
+impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::SyscallArch
+#[non_exhaustive] pub enum procage_policy::linux::SyscallEntry
+pub procage_policy::linux::SyscallEntry::Call(procage_policy::linux::Syscall)
+pub procage_policy::linux::SyscallEntry::Group(procage_policy::linux::SyscallGroup)
+impl core::clone::Clone for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::clone(&self) -> Self
+impl core::cmp::Eq for procage_policy::linux::SyscallEntry
+impl core::cmp::Ord for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<procage_policy::linux::SyscallEntry> for alloc::string::String
+pub fn alloc::string::String::from(procage_policy::linux::SyscallEntry) -> alloc::string::String
+impl core::convert::TryFrom<alloc::string::String> for procage_policy::linux::SyscallEntry
+pub type procage_policy::linux::SyscallEntry::Error = procage_policy::name::NameError
+pub fn procage_policy::linux::SyscallEntry::try_from(alloc::string::String) -> core::result::Result<Self, Self::Error>
+impl core::fmt::Debug for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::iter::traits::collect::FromIterator<procage_policy::linux::SyscallEntry> for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::from_iter<I: core::iter::traits::collect::IntoIterator<Item = procage_policy::linux::SyscallEntry>>(I) -> Self
+impl core::marker::StructuralPartialEq for procage_policy::linux::SyscallEntry
+impl serde_core::ser::Serialize for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage_policy::linux::SyscallEntry
+pub fn procage_policy::linux::SyscallEntry::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage_policy::linux::SyscallEntry
+impl core::marker::Freeze for procage_policy::linux::SyscallEntry
+impl core::marker::Move for procage_policy::linux::SyscallEntry
+impl core::marker::Send for procage_policy::linux::SyscallEntry
+impl core::marker::Sync for procage_policy::linux::SyscallEntry
+impl core::marker::Unpin for procage_policy::linux::SyscallEntry
+impl core::marker::UnsafeUnpin for procage_policy::linux::SyscallEntry
+impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::SyscallEntry
+impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::SyscallEntry
+#[non_exhaustive] pub enum procage_policy::linux::SyscallGroup
+pub procage_policy::linux::SyscallGroup::Renderer
+pub procage_policy::linux::SyscallGroup::Startup
+impl procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::as_str(self) -> &'static str
+pub fn procage_policy::linux::SyscallGroup::calls(self) -> impl core::iter::traits::iterator::Iterator<Item = &'static str>
+pub fn procage_policy::linux::SyscallGroup::from_name(&str) -> core::option::Option<procage_policy::linux::SyscallGroup>
+impl core::clone::Clone for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::clone(&self) -> Self
+impl core::cmp::Eq for procage_policy::linux::SyscallGroup
+impl core::cmp::Ord for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage_policy::linux::SyscallGroup
+pub fn procage_policy::linux::SyscallGroup::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for procage_policy::linux::SyscallGroup
+impl core::marker::StructuralPartialEq for procage_policy::linux::SyscallGroup
+impl core::marker::Forget for procage_policy::linux::SyscallGroup
+impl core::marker::Freeze for procage_policy::linux::SyscallGroup
+impl core::marker::Move for procage_policy::linux::SyscallGroup
+impl core::marker::Send for procage_policy::linux::SyscallGroup
+impl core::marker::Sync for procage_policy::linux::SyscallGroup
+impl core::marker::Unpin for procage_policy::linux::SyscallGroup
+impl core::marker::UnsafeUnpin for procage_policy::linux::SyscallGroup
+impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::SyscallGroup
+impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::SyscallGroup
 pub struct procage_policy::linux::AccessFs(pub u64)
 impl procage_policy::linux::AccessFs
 pub const procage_policy::linux::AccessFs::EXECUTE: procage_policy::linux::AccessFs
@@ -1076,9 +1170,11 @@ impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::Landlock
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::LandlockRule
 #[non_exhaustive] pub struct procage_policy::linux::Layer
 pub procage_policy::linux::Layer::landlock_extra: alloc::vec::Vec<(procage_policy::path::AbsPath, procage_policy::policy::Access)>
+pub procage_policy::linux::Layer::syscalls_allow: core::option::Option<procage_policy::linux::SyscallSet>
 pub procage_policy::linux::Layer::syscalls_deny: alloc::vec::Vec<procage_policy::linux::Syscall>
 impl procage_policy::linux::Layer
 pub fn procage_policy::linux::Layer::new(alloc::vec::Vec<procage_policy::linux::Syscall>, alloc::vec::Vec<(procage_policy::path::AbsPath, procage_policy::policy::Access)>) -> procage_policy::linux::Layer
+pub fn procage_policy::linux::Layer::with_syscalls_allow(self, procage_policy::linux::SyscallSet) -> procage_policy::linux::Layer
 impl core::clone::Clone for procage_policy::linux::Layer
 pub fn procage_policy::linux::Layer::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::linux::Layer
@@ -1093,7 +1189,7 @@ pub fn procage_policy::linux::Layer::hash<__H: core::hash::Hasher>(&self, &mut _
 impl core::marker::StructuralPartialEq for procage_policy::linux::Layer
 impl serde_core::ser::Serialize for procage_policy::linux::Layer
 pub fn procage_policy::linux::Layer::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for procage_policy::linux::Layer
+impl<'de> serde_core::de::Deserialize<'de> for procage_policy::linux::Layer where procage_policy::linux::Layer: core::default::Default
 pub fn procage_policy::linux::Layer::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 impl core::marker::Forget for procage_policy::linux::Layer
 impl core::marker::Freeze for procage_policy::linux::Layer
@@ -1117,6 +1213,7 @@ pub procage_policy::linux::LinuxPlan::namespaces: core::option::Option<procage_p
 pub procage_policy::linux::LinuxPlan::network: procage_policy::linux::LinuxNetwork
 pub procage_policy::linux::LinuxPlan::no_new_privs: bool
 pub procage_policy::linux::LinuxPlan::seccomp: alloc::vec::Vec<procage_policy::linux::SeccompRule>
+pub procage_policy::linux::LinuxPlan::seccomp_allow: core::option::Option<alloc::vec::Vec<procage_policy::linux::Syscall>>
 pub procage_policy::linux::LinuxPlan::service_sockets: alloc::vec::Vec<procage_policy::linux::SocketPaths>
 pub procage_policy::linux::LinuxPlan::tier: procage_policy::lower::Tier
 pub procage_policy::linux::LinuxPlan::unix_socket_paths: alloc::vec::Vec<procage_policy::path::AbsPath>
@@ -1282,6 +1379,42 @@ impl core::marker::Unpin for procage_policy::linux::SocketPaths
 impl core::marker::UnsafeUnpin for procage_policy::linux::SocketPaths
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::SocketPaths
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::SocketPaths
+pub struct procage_policy::linux::SyscallSet(_)
+impl procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::calls(&self) -> alloc::vec::Vec<procage_policy::linux::Syscall>
+pub fn procage_policy::linux::SyscallSet::entries(&self) -> &[procage_policy::linux::SyscallEntry]
+pub fn procage_policy::linux::SyscallSet::new() -> procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::renderer() -> procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::startup() -> procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::with(self, procage_policy::linux::Syscall) -> procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::with_group(self, procage_policy::linux::SyscallGroup) -> procage_policy::linux::SyscallSet
+impl core::clone::Clone for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::clone(&self) -> Self
+impl core::cmp::Eq for procage_policy::linux::SyscallSet
+impl core::cmp::PartialEq for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::eq(&self, &Self) -> bool
+impl core::default::Default for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::default() -> Self
+impl core::fmt::Debug for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::iter::traits::collect::FromIterator<procage_policy::linux::SyscallEntry> for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::from_iter<I: core::iter::traits::collect::IntoIterator<Item = procage_policy::linux::SyscallEntry>>(I) -> Self
+impl core::marker::StructuralPartialEq for procage_policy::linux::SyscallSet
+impl serde_core::ser::Serialize for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage_policy::linux::SyscallSet
+pub fn procage_policy::linux::SyscallSet::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage_policy::linux::SyscallSet
+impl core::marker::Freeze for procage_policy::linux::SyscallSet
+impl core::marker::Move for procage_policy::linux::SyscallSet
+impl core::marker::Send for procage_policy::linux::SyscallSet
+impl core::marker::Sync for procage_policy::linux::SyscallSet
+impl core::marker::Unpin for procage_policy::linux::SyscallSet
+impl core::marker::UnsafeUnpin for procage_policy::linux::SyscallSet
+impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::linux::SyscallSet
+impl core::panic::unwind_safe::UnwindSafe for procage_policy::linux::SyscallSet
 pub const procage_policy::linux::AF_INET: u32
 pub const procage_policy::linux::AF_INET6: u32
 pub const procage_policy::linux::AF_NETLINK: u32
@@ -1295,6 +1428,7 @@ pub const procage_policy::linux::F_SETOWN_EX: u32
 pub const procage_policy::linux::IPPROTO_TCP: u32
 pub const procage_policy::linux::MSG_FASTOPEN: u32
 pub const procage_policy::linux::NEWEST_KNOWN_ABI: u8
+pub const procage_policy::linux::NEWEST_SYSCALL: u32
 pub const procage_policy::linux::O_ACCMODE: u32
 pub const procage_policy::linux::O_TRUNC: u32
 pub const procage_policy::linux::PROC_OTHER_PROCESSES_NOTE: &str
@@ -1310,6 +1444,8 @@ pub fn procage_policy::linux::may_overlap(&str, &[u8]) -> bool
 pub fn procage_policy::linux::reaches_other_processes(&[u8]) -> bool
 pub fn procage_policy::linux::rights(procage_policy::policy::Access, procage_policy::linux::AccessFs) -> procage_policy::linux::AccessFs
 pub fn procage_policy::linux::scopes(u8) -> procage_policy::linux::Scopes
+pub fn procage_policy::linux::syscall_name(u32, procage_policy::linux::SyscallArch) -> core::option::Option<&'static str>
+pub fn procage_policy::linux::syscall_names() -> impl core::iter::traits::iterator::Iterator<Item = &'static str>
 pub mod procage_policy::lower
 #[non_exhaustive] pub enum procage_policy::lower::Construct
 pub procage_policy::lower::Construct::BaseRuntime
@@ -5016,6 +5152,7 @@ pub procage_policy::LinuxPlan::namespaces: core::option::Option<procage_policy::
 pub procage_policy::LinuxPlan::network: procage_policy::linux::LinuxNetwork
 pub procage_policy::LinuxPlan::no_new_privs: bool
 pub procage_policy::LinuxPlan::seccomp: alloc::vec::Vec<procage_policy::linux::SeccompRule>
+pub procage_policy::LinuxPlan::seccomp_allow: core::option::Option<alloc::vec::Vec<procage_policy::linux::Syscall>>
 pub procage_policy::LinuxPlan::service_sockets: alloc::vec::Vec<procage_policy::linux::SocketPaths>
 pub procage_policy::LinuxPlan::tier: procage_policy::lower::Tier
 pub procage_policy::LinuxPlan::unix_socket_paths: alloc::vec::Vec<procage_policy::path::AbsPath>

@@ -9,7 +9,8 @@
 
 use procage_policy::linux::{
     AF_INET, AF_INET6, AF_UNIX, Action, CLONE_NEW_ANY, CLONE_THREAD, Condition, IPPROTO_TCP,
-    O_ACCMODE, O_TRUNC, SOCK_STREAM, SOCK_TYPE_MASK, SeccompRule, Syscall,
+    NEWEST_SYSCALL, O_ACCMODE, O_TRUNC, SOCK_STREAM, SOCK_TYPE_MASK, SeccompRule, Syscall,
+    SyscallArch,
 };
 
 /// One classic BPF instruction (`struct sock_filter`).
@@ -51,8 +52,8 @@ const X32_BIT: u32 = 0x4000_0000;
 pub(crate) struct Arch {
     pub(crate) audit: u32,
     pub(crate) kill_x32: bool,
-    /// `Ok(None)`: the syscall does not exist on this architecture.
-    pub(crate) number: fn(&Syscall) -> Result<Option<u32>, ()>,
+    /// Its syscall numbers.
+    pub(crate) syscalls: SyscallArch,
 }
 
 /// The architecture procage was built for.
@@ -60,7 +61,7 @@ pub(crate) struct Arch {
 pub(crate) const NATIVE: Arch = Arch {
     audit: 0xc000_003e,
     kill_x32: true,
-    number: native_number,
+    syscalls: SyscallArch::X86_64,
 };
 
 /// The architecture procage was built for.
@@ -68,85 +69,18 @@ pub(crate) const NATIVE: Arch = Arch {
 pub(crate) const NATIVE: Arch = Arch {
     audit: 0xc000_00b7,
     kill_x32: false,
-    number: native_number,
+    syscalls: SyscallArch::Aarch64,
 };
 
-/// The syscall's number on the native architecture.
-fn native_number(call: &Syscall) -> Result<Option<u32>, ()> {
-    use libc::*;
-    let nr: c_long = match call {
-        Syscall::AddKey => SYS_add_key,
-        Syscall::Bind => SYS_bind,
-        Syscall::Bpf => SYS_bpf,
-        Syscall::Clone => SYS_clone,
-        Syscall::Clone3 => SYS_clone3,
-        Syscall::Connect => SYS_connect,
-        Syscall::Execve => SYS_execve,
-        Syscall::Execveat => SYS_execveat,
-        Syscall::Fcntl => SYS_fcntl,
-        #[cfg(target_arch = "x86_64")]
-        Syscall::Fork => SYS_fork,
-        #[cfg(target_arch = "x86_64")]
-        Syscall::Vfork => SYS_vfork,
-        #[cfg(not(target_arch = "x86_64"))]
-        Syscall::Fork | Syscall::Vfork => return Ok(None),
-        Syscall::Fsmount => SYS_fsmount,
-        Syscall::Fsopen => SYS_fsopen,
-        Syscall::Ioctl => SYS_ioctl,
-        Syscall::IoUringEnter => SYS_io_uring_enter,
-        Syscall::IoUringRegister => SYS_io_uring_register,
-        Syscall::IoUringSetup => SYS_io_uring_setup,
-        Syscall::Kcmp => SYS_kcmp,
-        Syscall::Keyctl => SYS_keyctl,
-        Syscall::Kill => SYS_kill,
-        Syscall::Listen => SYS_listen,
-        Syscall::Mount => SYS_mount,
-        Syscall::MoveMount => SYS_move_mount,
-        Syscall::Msgctl => SYS_msgctl,
-        Syscall::Msgget => SYS_msgget,
-        Syscall::Msgrcv => SYS_msgrcv,
-        Syscall::Msgsnd => SYS_msgsnd,
-        #[cfg(target_arch = "x86_64")]
-        Syscall::Open => SYS_open,
-        #[cfg(not(target_arch = "x86_64"))]
-        Syscall::Open => return Ok(None),
-        Syscall::OpenTree => SYS_open_tree,
-        Syscall::Openat => SYS_openat,
-        Syscall::Openat2 => SYS_openat2,
-        Syscall::PerfEventOpen => SYS_perf_event_open,
-        Syscall::PidfdGetfd => SYS_pidfd_getfd,
-        Syscall::PidfdSendSignal => SYS_pidfd_send_signal,
-        Syscall::PivotRoot => SYS_pivot_root,
-        Syscall::ProcessVmReadv => SYS_process_vm_readv,
-        Syscall::ProcessVmWritev => SYS_process_vm_writev,
-        Syscall::Ptrace => SYS_ptrace,
-        Syscall::RequestKey => SYS_request_key,
-        Syscall::RtSigqueueinfo => SYS_rt_sigqueueinfo,
-        Syscall::RtTgsigqueueinfo => SYS_rt_tgsigqueueinfo,
-        Syscall::Semctl => SYS_semctl,
-        Syscall::Semget => SYS_semget,
-        Syscall::Semop => SYS_semop,
-        Syscall::Semtimedop => SYS_semtimedop,
-        Syscall::Sendmmsg => SYS_sendmmsg,
-        Syscall::Sendmsg => SYS_sendmsg,
-        Syscall::Sendto => SYS_sendto,
-        Syscall::Setns => SYS_setns,
-        Syscall::Setpgid => SYS_setpgid,
-        Syscall::Setsid => SYS_setsid,
-        Syscall::Shmat => SYS_shmat,
-        Syscall::Shmctl => SYS_shmctl,
-        Syscall::Shmdt => SYS_shmdt,
-        Syscall::Shmget => SYS_shmget,
-        Syscall::Socket => SYS_socket,
-        Syscall::Tgkill => SYS_tgkill,
-        Syscall::Tkill => SYS_tkill,
-        Syscall::Truncate => SYS_truncate,
-        Syscall::Umount2 => SYS_umount2,
-        Syscall::Unshare => SYS_unshare,
-        Syscall::Userfaultfd => SYS_userfaultfd,
-        _ => return Err(()),
-    };
-    u32::try_from(nr).map(Some).map_err(|_| ())
+impl Arch {
+    /// The syscall's number here; `Ok(None)`: it does not exist on this
+    /// architecture; `Err`: the table does not know the name.
+    pub(crate) fn number(&self, call: &Syscall) -> Result<Option<u32>, ()> {
+        if Syscall::from_name(call.as_str()).is_err() {
+            return Err(());
+        }
+        Ok(call.number(self.syscalls))
+    }
 }
 
 const fn insn(code: u16, jt: u8, jf: u8, k: u32) -> Insn {
@@ -255,10 +189,52 @@ fn body(condition: &Condition, deny: Insn) -> Result<Vec<Insn>, String> {
     })
 }
 
-/// The filter for `rules` on `arch`; with `notify`, `EPERM` denies are
-/// reported to a supervisor (see [`verdict`]). Fails with the name of a
-/// syscall that has no number.
-pub(crate) fn build(rules: &[SeccompRule], arch: &Arch, notify: bool) -> Result<Vec<Insn>, String> {
+/// The calls procage's child makes after installing the filter (handing
+/// over the listener, checking the result) and std's exec, its failure
+/// report and exit: every allowlist has them.
+pub(crate) const START_CALLS: &[&str] = &[
+    "close",
+    "execve",
+    "exit",
+    "exit_group",
+    "pipe2",
+    "prctl",
+    "recvfrom",
+    "rt_sigreturn",
+    "sendmsg",
+    "write",
+];
+
+/// The calls a process that restricts itself keeps whatever its set says:
+/// leaving and returning from a signal handler.
+pub(crate) const EXIT_CALLS: &[&str] = &["exit", "exit_group", "rt_sigreturn"];
+
+/// The numbers of `calls` and `extra` on `arch`, sorted, without repeats
+/// (calls the architecture lacks are left out). Fails with the name of a
+/// call the table does not know.
+pub(crate) fn allowed_numbers(
+    calls: &[Syscall],
+    extra: &[&str],
+    arch: &Arch,
+) -> Result<Vec<u32>, String> {
+    let start = extra
+        .iter()
+        .map(|n| Syscall::from_name(n).map_err(|_| (*n).to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut numbers = Vec::new();
+    for call in calls.iter().chain(&start) {
+        if let Some(nr) = arch.number(call).map_err(|()| call.to_string())? {
+            numbers.push(nr);
+        }
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    Ok(numbers)
+}
+
+/// The architecture check: other architectures (32-bit compat calls) and,
+/// on x86_64, x32 calls are killed.
+fn prologue(arch: &Arch) -> Vec<Insn> {
     let mut prog = vec![
         ld(ARCH),
         insn(JEQ_K, 1, 0, arch.audit),
@@ -267,8 +243,65 @@ pub(crate) fn build(rules: &[SeccompRule], arch: &Arch, notify: bool) -> Result<
     if arch.kill_x32 {
         prog.extend([ld(NR), insn(JGE_K, 0, 1, X32_BIT), ret(RET_KILL_PROCESS)]);
     }
+    prog
+}
+
+/// A balanced comparison tree over the syscall number in the accumulator:
+/// returns `ALLOW` for every number in `sorted`, falls through for every
+/// other. About two comparisons per level; long jumps use `JA`, so any
+/// size fits.
+fn allow_tree(sorted: &[u32]) -> Vec<Insn> {
+    if sorted.len() <= 4 {
+        return sorted
+            .iter()
+            .flat_map(|&nr| [insn(JEQ_K, 0, 1, nr), ret(RET_ALLOW)])
+            .collect();
+    }
+    let (left, right) = sorted.split_at(sorted.len() / 2);
+    let (left, right_code) = (allow_tree(left), allow_tree(right));
+    let mut prog = Vec::with_capacity(left.len() + right_code.len() + 3);
+    // At least right[0]: the next instruction jumps over the left half.
+    prog.push(insn(JGE_K, 0, 1, right[0]));
+    prog.push(insn(JMP_JA, 0, 0, left.len() as u32 + 1));
+    prog.extend(left);
+    // The left half fell through: skip the right one.
+    prog.push(insn(JMP_JA, 0, 0, right_code.len() as u32));
+    prog.extend(right_code);
+    prog
+}
+
+/// The filter of `restrict_self`: `allowed` (sorted numbers) pass, every
+/// other call returns `refusal`.
+pub(crate) fn allowlist_only(allowed: &[u32], arch: &Arch, refusal: u32) -> Vec<Insn> {
+    let mut prog = prologue(arch);
+    prog.push(ld(NR));
+    prog.extend(allow_tree(allowed));
+    prog.push(ret(refusal));
+    prog
+}
+
+/// `ENOSYS`, as a filter verdict.
+pub(crate) const RET_ENOSYS: u32 = RET_ERRNO | libc::ENOSYS as u32;
+
+/// The filter for `rules` on `arch`; with `notify`, `EPERM` denies are
+/// reported to a supervisor (see [`verdict`]). With `allowed` (sorted
+/// numbers, [`allowed_numbers`]) the calls the denies let through pass
+/// only when listed; every other returns `ENOSYS`, or with `notify` goes
+/// to the supervisor, which answers `ENOSYS`. Without, a call above the
+/// newest known number returns `ENOSYS`. Fails with the name of a syscall
+/// that has no number.
+pub(crate) fn build(
+    rules: &[SeccompRule],
+    allowed: Option<&[u32]>,
+    arch: &Arch,
+    notify: bool,
+) -> Result<Vec<Insn>, String> {
+    let mut prog = prologue(arch);
     for rule in rules {
-        let Some(nr) = (arch.number)(&rule.syscall).map_err(|()| rule.syscall.to_string())? else {
+        let Some(nr) = arch
+            .number(&rule.syscall)
+            .map_err(|()| rule.syscall.to_string())?
+        else {
             continue;
         };
         let body = body(&rule.condition, ret(verdict(rule.action, notify)))?;
@@ -276,7 +309,22 @@ pub(crate) fn build(rules: &[SeccompRule], arch: &Arch, notify: bool) -> Result<
         prog.push(insn(JEQ_K, 0, offset(body.len())?, nr));
         prog.extend(body);
     }
-    prog.push(ret(RET_ALLOW));
+    prog.push(ld(NR));
+    match allowed {
+        Some(allowed) => {
+            prog.extend(allow_tree(allowed));
+            prog.push(ret(if notify {
+                libc::SECCOMP_RET_USER_NOTIF
+            } else {
+                RET_ENOSYS
+            }));
+        }
+        None => {
+            prog.push(insn(JGE_K, 0, 1, NEWEST_SYSCALL + 1));
+            prog.push(ret(RET_ENOSYS));
+            prog.push(ret(RET_ALLOW));
+        }
+    }
     Ok(prog)
 }
 
@@ -333,7 +381,7 @@ mod tests {
 
     fn call(syscall: Syscall, args: [u64; 6]) -> Data {
         Data {
-            nr: (NATIVE.number)(&syscall).unwrap().unwrap(),
+            nr: NATIVE.number(&syscall).unwrap().unwrap(),
             arch: NATIVE.audit,
             args,
         }
@@ -360,7 +408,7 @@ mod tests {
             rule(Syscall::Clone, Condition::CloneNewNamespace),
             SeccompRule::new(Syscall::Clone3, Condition::Always, Action::Enosys, None),
         ];
-        let prog = build(&rules, &NATIVE, false).unwrap();
+        let prog = build(&rules, None, &NATIVE, false).unwrap();
         let v = |s: Syscall, args: [u64; 6]| run(&prog, &call(s, args));
         assert_eq!(v(Syscall::Ptrace, [0; 6]), EPERM);
         assert_eq!(
@@ -391,7 +439,7 @@ mod tests {
             Syscall::Openat,
             Condition::TruncWithoutWrite { flags_arg: 2 },
         )];
-        let prog = build(&rules, &NATIVE, false).unwrap();
+        let prog = build(&rules, None, &NATIVE, false).unwrap();
         let v = |flags: i32| {
             let flags = u64::from(flags as u32);
             run(&prog, &call(Syscall::Openat, [0, 0, flags, 0, 0, 0]))
@@ -417,7 +465,7 @@ mod tests {
                 Condition::SocketFamilyExcept(vec![AF_UNIX]),
             ),
         ];
-        let prog = build(&rules, &NATIVE, false).unwrap();
+        let prog = build(&rules, None, &NATIVE, false).unwrap();
         let v = |s: Syscall, args: [u64; 6]| run(&prog, &call(s, args));
         assert_eq!(v(Syscall::Clone, [0x11, 0, 0, 0, 0, 0]), EPERM);
         assert_eq!(
@@ -451,7 +499,7 @@ mod tests {
         let protocols = [0u64, 1, 6, 17, 132, 262, 6 | (1 << 32)];
         for unix in [false, true] {
             let r = rule(Syscall::Socket, Condition::SocketNotTcp { unix });
-            let prog = build(std::slice::from_ref(&r), &NATIVE, false).unwrap();
+            let prog = build(std::slice::from_ref(&r), None, &NATIVE, false).unwrap();
             let mut allowed = 0;
             for &f in &families {
                 for &k in &kinds {
@@ -472,7 +520,7 @@ mod tests {
             (Syscall::Sendmmsg, 3),
         ] {
             let r = rule(syscall.clone(), Condition::FlagsAny { arg: n, mask });
-            let prog = build(std::slice::from_ref(&r), &NATIVE, false).unwrap();
+            let prog = build(std::slice::from_ref(&r), None, &NATIVE, false).unwrap();
             for flags in [
                 0u64,
                 0x40,
@@ -491,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_foreign_architecture_is_killed() {
-        let prog = build(&[], &NATIVE, false).unwrap();
+        let prog = build(&[], None, &NATIVE, false).unwrap();
         let mut data = call(Syscall::Kill, [0; 6]);
         assert_eq!(run(&prog, &data), RET_ALLOW);
         data.arch = 0x4000_0003; // i386
@@ -500,16 +548,17 @@ mod tests {
 
     #[test]
     fn x32_calls_are_killed_where_they_exist() {
-        let prog = build(&[], &NATIVE, false).unwrap();
+        let prog = build(&[], None, &NATIVE, false).unwrap();
         let data = Data {
             nr: X32_BIT | 39,
             arch: NATIVE.audit,
             args: [0; 6],
         };
+        // Elsewhere the number is just above the table.
         let expected = if NATIVE.kill_x32 {
             RET_KILL_PROCESS
         } else {
-            RET_ALLOW
+            RET_ENOSYS
         };
         assert_eq!(run(&prog, &data), expected);
     }
@@ -518,12 +567,12 @@ mod tests {
     const X86_64: Arch = Arch {
         audit: 0xc000_003e,
         kill_x32: true,
-        number: native_number,
+        syscalls: SyscallArch::X86_64,
     };
 
     #[test]
     fn an_x86_64_filter_kills_x32_and_i386_calls() {
-        let prog = build(&[], &X86_64, false).unwrap();
+        let prog = build(&[], None, &X86_64, false).unwrap();
         let x32 = Data {
             nr: X32_BIT | 39,
             arch: X86_64.audit,
@@ -595,8 +644,8 @@ mod tests {
     fn notifying_changes_only_eperm_verdicts() {
         let mut replaced = 0;
         for rules in varied_plans() {
-            let plain = build(&rules, &NATIVE, false).unwrap();
-            let notify = build(&rules, &NATIVE, true).unwrap();
+            let plain = build(&rules, None, &NATIVE, false).unwrap();
+            let notify = build(&rules, None, &NATIVE, true).unwrap();
             assert_eq!(plain.len(), notify.len());
             for (p, n) in plain.iter().zip(&notify) {
                 if p != n {
@@ -650,10 +699,10 @@ mod tests {
                 .iter()
                 .filter(|r| matches!(r.action, Action::Eperm | Action::Supervise))
             {
-                let Ok(Some(_)) = (NATIVE.number)(&rule.syscall) else {
+                let Ok(Some(_)) = NATIVE.number(&rule.syscall) else {
                     continue;
                 };
-                let prog = build(std::slice::from_ref(rule), &NATIVE, false).unwrap();
+                let prog = build(std::slice::from_ref(rule), None, &NATIVE, false).unwrap();
                 for i in 0..200 {
                     let mut args = [0u64; 6];
                     for a in &mut args {
@@ -689,7 +738,7 @@ mod tests {
             else {
                 panic!("a Linux plan");
             };
-            let prog = build(&plan.seccomp, &NATIVE, false).unwrap();
+            let prog = build(&plan.seccomp, None, &NATIVE, false).unwrap();
             for name in [
                 "mount",
                 "umount2",
@@ -737,11 +786,26 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_syscall_is_named() {
-        let other = Syscall::from_name("acct").unwrap();
-        assert_eq!(
-            build(&[rule(other, Condition::Always)], &NATIVE, false),
-            Err("acct".to_string())
+    fn every_table_call_can_be_denied() {
+        let acct = Syscall::from_name("acct").unwrap();
+        let prog = build(
+            &[rule(acct.clone(), Condition::Always)],
+            None,
+            &NATIVE,
+            false,
+        )
+        .unwrap();
+        let nr = NATIVE.number(&acct).unwrap().unwrap();
+        assert_ne!(
+            run(
+                &prog,
+                &Data {
+                    nr,
+                    arch: NATIVE.audit,
+                    args: [0; 6]
+                }
+            ),
+            RET_ALLOW
         );
     }
 
@@ -805,7 +869,281 @@ mod tests {
             "sendmmsg",
         ] {
             let s = Syscall::from_name(name).unwrap();
-            assert!((NATIVE.number)(&s).is_ok(), "{name}");
+            assert!(NATIVE.number(&s).is_ok(), "{name}");
+        }
+    }
+
+    /// A small deterministic generator (xorshift), so the sets are the same
+    /// on every run.
+    fn sets() -> Vec<Vec<u32>> {
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut sets = vec![
+            vec![],
+            vec![0],
+            vec![NEWEST_SYSCALL],
+            (0..=NEWEST_SYSCALL).collect(),
+        ];
+        for size in [1, 2, 3, 4, 5, 7, 8, 9, 31, 64, 150, 300, 400] {
+            let mut set: Vec<u32> = (0..size).map(|_| (next() % 470) as u32).collect();
+            set.sort_unstable();
+            set.dedup();
+            sets.push(set);
+        }
+        sets
+    }
+
+    #[test]
+    fn the_allowlist_allows_exactly_its_numbers() {
+        for set in sets() {
+            for notify in [false, true] {
+                let prog = build(&[], Some(&set), &NATIVE, notify).unwrap();
+                assert!(prog.len() < 4096, "{}", prog.len());
+                let refused = if notify {
+                    libc::SECCOMP_RET_USER_NOTIF
+                } else {
+                    RET_ENOSYS
+                };
+                for nr in 0..600 {
+                    let data = Data {
+                        nr,
+                        arch: NATIVE.audit,
+                        args: [0; 6],
+                    };
+                    let want = if set.contains(&nr) {
+                        RET_ALLOW
+                    } else {
+                        refused
+                    };
+                    assert_eq!(run(&prog, &data), want, "nr {nr} in a set of {}", set.len());
+                }
+            }
+            let prog = allowlist_only(&set, &NATIVE, RET_KILL_PROCESS);
+            for nr in 0..600 {
+                let data = Data {
+                    nr,
+                    arch: NATIVE.audit,
+                    args: [0; 6],
+                };
+                let want = if set.contains(&nr) {
+                    RET_ALLOW
+                } else {
+                    RET_KILL_PROCESS
+                };
+                assert_eq!(run(&prog, &data), want, "nr {nr}");
+            }
+        }
+    }
+
+    #[test]
+    fn calls_above_the_table_are_enosys_by_default() {
+        let prog = build(&[], None, &NATIVE, false).unwrap();
+        for nr in [0, NEWEST_SYSCALL] {
+            assert_eq!(
+                run(
+                    &prog,
+                    &Data {
+                        nr,
+                        arch: NATIVE.audit,
+                        args: [0; 6]
+                    }
+                ),
+                RET_ALLOW
+            );
+        }
+        for nr in [NEWEST_SYSCALL + 1, 1000, 0x3fff_ffff] {
+            assert_eq!(
+                run(
+                    &prog,
+                    &Data {
+                        nr,
+                        arch: NATIVE.audit,
+                        args: [0; 6]
+                    }
+                ),
+                RET_ENOSYS
+            );
+        }
+    }
+
+    #[test]
+    fn a_listed_call_keeps_its_deny() {
+        let socket = Syscall::Socket;
+        let rules = [SeccompRule::new(
+            socket.clone(),
+            Condition::SocketNotTcp { unix: false },
+            Action::Eperm,
+            None,
+        )];
+        let allowed = allowed_numbers(std::slice::from_ref(&socket), START_CALLS, &NATIVE).unwrap();
+        let prog = build(&rules, Some(&allowed), &NATIVE, false).unwrap();
+        let nr = NATIVE.number(&socket).unwrap().unwrap();
+        let udp = Data {
+            nr,
+            arch: NATIVE.audit,
+            args: [2, 2, 0, 0, 0, 0],
+        };
+        let tcp = Data {
+            nr,
+            arch: NATIVE.audit,
+            args: [2, 1, 0, 0, 0, 0],
+        };
+        assert_eq!(run(&prog, &udp), RET_ERRNO | libc::EPERM as u32);
+        assert_eq!(run(&prog, &tcp), RET_ALLOW);
+        for name in START_CALLS {
+            let call = Syscall::from_name(name).unwrap();
+            if let Some(nr) = NATIVE.number(&call).unwrap() {
+                assert!(allowed.contains(&nr), "{name}");
+            }
+        }
+    }
+
+    /// The table agrees with libc wherever libc has the constant.
+    #[test]
+    fn the_table_agrees_with_libc() {
+        use libc::*;
+        let pairs: &[(&str, c_long)] = &[
+            ("accept4", SYS_accept4),
+            ("acct", SYS_acct),
+            ("add_key", SYS_add_key),
+            ("bind", SYS_bind),
+            ("bpf", SYS_bpf),
+            ("brk", SYS_brk),
+            ("capget", SYS_capget),
+            ("chdir", SYS_chdir),
+            ("chroot", SYS_chroot),
+            ("clock_gettime", SYS_clock_gettime),
+            ("clone", SYS_clone),
+            ("clone3", SYS_clone3),
+            ("close", SYS_close),
+            ("close_range", SYS_close_range),
+            ("connect", SYS_connect),
+            ("dup3", SYS_dup3),
+            ("epoll_create1", SYS_epoll_create1),
+            ("epoll_pwait", SYS_epoll_pwait),
+            ("epoll_pwait2", SYS_epoll_pwait2),
+            ("eventfd2", SYS_eventfd2),
+            ("execve", SYS_execve),
+            ("execveat", SYS_execveat),
+            ("exit", SYS_exit),
+            ("exit_group", SYS_exit_group),
+            ("faccessat2", SYS_faccessat2),
+            ("fanotify_init", SYS_fanotify_init),
+            ("fcntl", SYS_fcntl),
+            ("fsconfig", SYS_fsconfig),
+            ("fsmount", SYS_fsmount),
+            ("fsopen", SYS_fsopen),
+            ("fstat", SYS_fstat),
+            ("futex", SYS_futex),
+            ("futex_waitv", SYS_futex_waitv),
+            ("getdents64", SYS_getdents64),
+            ("getrandom", SYS_getrandom),
+            ("gettid", SYS_gettid),
+            ("init_module", SYS_init_module),
+            ("io_uring_enter", SYS_io_uring_enter),
+            ("io_uring_register", SYS_io_uring_register),
+            ("io_uring_setup", SYS_io_uring_setup),
+            ("ioctl", SYS_ioctl),
+            ("kcmp", SYS_kcmp),
+            ("kexec_load", SYS_kexec_load),
+            ("keyctl", SYS_keyctl),
+            ("kill", SYS_kill),
+            ("landlock_add_rule", SYS_landlock_add_rule),
+            ("landlock_create_ruleset", SYS_landlock_create_ruleset),
+            ("landlock_restrict_self", SYS_landlock_restrict_self),
+            ("listen", SYS_listen),
+            ("madvise", SYS_madvise),
+            ("memfd_create", SYS_memfd_create),
+            ("memfd_secret", SYS_memfd_secret),
+            ("mmap", SYS_mmap),
+            ("mount", SYS_mount),
+            ("mount_setattr", SYS_mount_setattr),
+            ("move_mount", SYS_move_mount),
+            ("mprotect", SYS_mprotect),
+            ("mseal", SYS_mseal),
+            ("msgctl", SYS_msgctl),
+            ("msgget", SYS_msgget),
+            ("munmap", SYS_munmap),
+            ("name_to_handle_at", SYS_name_to_handle_at),
+            ("newfstatat", SYS_newfstatat),
+            ("open_tree", SYS_open_tree),
+            ("openat", SYS_openat),
+            ("openat2", SYS_openat2),
+            ("perf_event_open", SYS_perf_event_open),
+            ("personality", SYS_personality),
+            ("pidfd_getfd", SYS_pidfd_getfd),
+            ("pidfd_open", SYS_pidfd_open),
+            ("pidfd_send_signal", SYS_pidfd_send_signal),
+            ("pipe2", SYS_pipe2),
+            ("pivot_root", SYS_pivot_root),
+            ("ppoll", SYS_ppoll),
+            ("prctl", SYS_prctl),
+            ("pread64", SYS_pread64),
+            ("prlimit64", SYS_prlimit64),
+            ("process_madvise", SYS_process_madvise),
+            ("process_mrelease", SYS_process_mrelease),
+            ("process_vm_readv", SYS_process_vm_readv),
+            ("process_vm_writev", SYS_process_vm_writev),
+            ("ptrace", SYS_ptrace),
+            ("quotactl_fd", SYS_quotactl_fd),
+            ("read", SYS_read),
+            ("readlinkat", SYS_readlinkat),
+            ("reboot", SYS_reboot),
+            ("recvfrom", SYS_recvfrom),
+            ("recvmsg", SYS_recvmsg),
+            ("renameat2", SYS_renameat2),
+            ("request_key", SYS_request_key),
+            ("rseq", SYS_rseq),
+            ("rt_sigaction", SYS_rt_sigaction),
+            ("rt_sigreturn", SYS_rt_sigreturn),
+            ("rt_tgsigqueueinfo", SYS_rt_tgsigqueueinfo),
+            ("seccomp", SYS_seccomp),
+            ("semtimedop", SYS_semtimedop),
+            ("sendmmsg", SYS_sendmmsg),
+            ("sendmsg", SYS_sendmsg),
+            ("sendto", SYS_sendto),
+            ("set_mempolicy_home_node", SYS_set_mempolicy_home_node),
+            ("set_robust_list", SYS_set_robust_list),
+            ("setns", SYS_setns),
+            ("setpgid", SYS_setpgid),
+            ("setsid", SYS_setsid),
+            ("shmat", SYS_shmat),
+            ("sigaltstack", SYS_sigaltstack),
+            ("socket", SYS_socket),
+            ("statx", SYS_statx),
+            ("swapon", SYS_swapon),
+            ("tgkill", SYS_tgkill),
+            ("tkill", SYS_tkill),
+            ("umount2", SYS_umount2),
+            ("unshare", SYS_unshare),
+            ("userfaultfd", SYS_userfaultfd),
+            ("wait4", SYS_wait4),
+            ("waitid", SYS_waitid),
+            ("write", SYS_write),
+        ];
+        for (name, nr) in pairs {
+            let call = Syscall::from_name(name).unwrap();
+            assert_eq!(NATIVE.number(&call), Ok(Some(*nr as u32)), "{name}");
+        }
+        #[cfg(target_arch = "x86_64")]
+        for (name, nr) in [
+            ("open", SYS_open),
+            ("fork", SYS_fork),
+            ("vfork", SYS_vfork),
+            ("stat", SYS_stat),
+            ("arch_prctl", SYS_arch_prctl),
+            ("access", SYS_access),
+        ] {
+            assert_eq!(
+                NATIVE.number(&Syscall::from_name(name).unwrap()),
+                Ok(Some(nr as u32)),
+                "{name}"
+            );
         }
     }
 }

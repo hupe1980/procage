@@ -12,8 +12,8 @@ use crate::linux::{
     AF_INET, AF_INET6, AF_NETLINK, AF_UNIX, AF_VSOCK, AccessFs, AccessNet, Action, ClassPaths,
     Condition, F_SETOWN, F_SETOWN_EX, FIOSETOWN, Landlock, LandlockRule, LinuxNetwork, LinuxPlan,
     MSG_FASTOPEN, Mount, Namespaces, NetRule, RuleTarget, SIOCSPGRP, Scopes, SeccompRule,
-    SupervisedNet, Syscall, TERMINAL_ACCESS, TIOCLINUX, TIOCSTI, handled_fs, handled_net,
-    may_overlap, rights, scopes,
+    SupervisedNet, Syscall, SyscallSet, TERMINAL_ACCESS, TIOCLINUX, TIOCSTI, handled_fs,
+    handled_net, may_overlap, rights, scopes,
 };
 use crate::name::Port;
 use crate::path::AbsPath;
@@ -948,6 +948,11 @@ pub(super) fn lower(
         mounts,
         landlock,
         seccomp,
+        seccomp_allow: policy
+            .linux
+            .as_ref()
+            .and_then(|l| l.syscalls_allow.as_ref())
+            .map(SyscallSet::calls),
         network,
         no_new_privs: true,
         mask_unix_sockets,

@@ -292,3 +292,33 @@ fn accept_is_written_by_name_and_only_when_set() {
     let err = read(json!({"version": 2, "accept": ["no-such-construct"]})).unwrap_err();
     assert!(err.contains("no-such-construct"), "{err}");
 }
+
+/// The syscall allowlist reads and writes as written: groups stay groups,
+/// every layer field may be left out, and an unknown call is refused.
+#[test]
+fn the_syscall_allowlist_round_trips_as_written() {
+    let p = read(json!({
+        "version": 2,
+        "linux": { "syscalls_allow": ["@renderer", "socket", "@startup"] }
+    }))
+    .unwrap();
+    let layer = p.linux.as_ref().unwrap();
+    assert!(layer.syscalls_deny.is_empty() && layer.landlock_extra.is_empty());
+    let value = serde_json::to_value(&p).unwrap();
+    assert_eq!(
+        value["linux"]["syscalls_allow"],
+        json!(["@renderer", "socket", "@startup"])
+    );
+    assert_eq!(round_trip(&p), p);
+    let calls = layer.syscalls_allow.as_ref().unwrap().calls();
+    assert!(calls.contains(&linux::Syscall::Socket));
+    for bad in ["opneat", "@everything", "SOCKET"] {
+        let e = read(json!({ "version": 2, "linux": { "syscalls_allow": [bad] } })).unwrap_err();
+        assert!(e.contains(bad), "{e}");
+    }
+    let e =
+        read(json!({ "version": 2, "linux": { "syscalls_deny": ["acct", "nope"] } })).unwrap_err();
+    assert!(e.contains("nope"), "{e}");
+    let none = read(json!({ "version": 2, "linux": {} })).unwrap();
+    assert_eq!(none.linux.unwrap().syscalls_allow, None);
+}
