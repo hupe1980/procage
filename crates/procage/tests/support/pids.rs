@@ -58,3 +58,27 @@ pub fn host_pid(root: u32, pid: u32) -> Option<u32> {
         .find(|p| run.contains(&p.0) && p.2.len() > 1 && p.2.last() == Some(&pid))
         .map(|p| p.0)
 }
+
+/// The host's pid of a process whose command line is exactly `args`.
+pub fn running(args: &[&str]) -> Option<u32> {
+    if cfg!(target_os = "linux") {
+        let want: Vec<u8> = args
+            .iter()
+            .flat_map(|a| [a.as_bytes(), b"\0"].concat())
+            .collect();
+        return std::fs::read_dir("/proc").ok()?.find_map(|e| {
+            let pid: u32 = e.ok()?.file_name().to_str()?.parse().ok()?;
+            let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+            (line == want).then_some(pid)
+        });
+    }
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .ok()?;
+    let want = args.join(" ");
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
+        let (pid, line) = l.trim_start().split_once(' ')?;
+        (line.trim() == want).then(|| pid.parse().ok())?
+    })
+}

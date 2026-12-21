@@ -90,6 +90,20 @@ fn gone(pid: u32) -> bool {
     true
 }
 
+/// The host's pid of the caged `sleep <seconds>`, once it runs. The pid the
+/// shell prints is the namespace's on Linux T1, where the same number on the
+/// host is another process or none. `seconds` is unique to the test.
+fn sleeper(seconds: &str) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(pid) = pids::running(&["sleep", seconds]) {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "sleep {seconds} never ran");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn output_collects_streams_status_violations_and_receipt() {
     let ws = workspace("collect");
@@ -122,14 +136,11 @@ fn a_deadline_ends_the_whole_run() {
     let ws = workspace("deadline");
     let cage = cage(&readonly(&ws), &options());
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", "sleep 30 & echo $!; wait"])
-        .stdout(Stdio::piped());
+    cmd.args(["-c", "sleep 4171 & wait"]).stdout(Stdio::piped());
     let start = Instant::now();
-    let out = cage
-        .spawn(&mut cmd)
-        .unwrap()
-        .output_timeout(Duration::from_millis(300))
-        .unwrap();
+    let child = cage.spawn(&mut cmd).unwrap();
+    let grandchild = sleeper("4171");
+    let out = child.output_timeout(Duration::from_millis(300)).unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(out.timed_out && !out.success());
     assert_eq!(
@@ -138,7 +149,6 @@ fn a_deadline_ends_the_whole_run() {
         "{:?}",
         out.status
     );
-    let grandchild: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
     assert!(gone(grandchild), "the background sleep outlived the run");
     let _ = std::fs::remove_dir_all(ws);
 }
@@ -169,18 +179,21 @@ fn the_output_limit_cuts_a_stream_without_blocking_the_child() {
 fn a_descendant_holding_the_pipe_does_not_hold_output() {
     let ws = workspace("holder");
     let cage = cage(&readonly(&ws), &options());
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "sleep 4172 & echo started"])
+        .stdout(Stdio::piped());
+    let child = cage.spawn(&mut cmd).unwrap();
+    let holder = sleeper("4172");
     let start = Instant::now();
-    let out = cage
-        .output(Command::new("/bin/sh").args(["-c", "sleep 30 & echo $!"]))
-        .unwrap();
+    let out = child.output().unwrap();
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "{:?}",
         start.elapsed()
     );
     assert!(out.success() && !out.timed_out);
-    let sleeper: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-    assert!(gone(sleeper), "the background sleep outlived the run");
+    assert_eq!(out.stdout, b"started\n");
+    assert!(gone(holder), "the background sleep outlived the run");
     let _ = std::fs::remove_dir_all(ws);
 }
 

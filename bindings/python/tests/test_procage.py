@@ -33,6 +33,15 @@ def cage(policy: procage.Policy, **kw) -> procage.Cage:
     return procage.Cage(policy, **kw)
 
 
+def refusing_setsid(policy: procage.Policy) -> procage.Policy:
+    """`policy` refusing `setsid` on every Linux tier (T1 allows it by
+    default): the denial the violation tests provoke there."""
+    doc = json.loads(policy.to_json())
+    if not MACOS:
+        doc["linux"] = {"syscalls_deny": ["setsid"]}
+    return procage.Policy.from_json(json.dumps(doc))
+
+
 def sh(c: procage.Cage, script: str, **kw) -> procage.Completed:
     return procage.run(c, ["/bin/sh", "-c", script], timeout=60, **kw)
 
@@ -45,6 +54,23 @@ def gone(pid: int, within: float = 5.0) -> bool:
         except ProcessLookupError:
             return True
         time.sleep(0.02)
+    return False
+
+
+def sleeping(seconds: int) -> bool:
+    """Whether a `sleep <seconds>` runs on the host. On Linux T1 a pid the
+    caged program reports is its namespace's, so runs are found by command
+    line."""
+    if MACOS:
+        out = subprocess.run(["/bin/ps", "-axo", "command="], capture_output=True, text=True, check=True).stdout
+        return any(line.strip() == f"sleep {seconds}" for line in out.splitlines())
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                if (entry / "cmdline").read_bytes() == f"sleep\0{seconds}\0".encode():
+                    return True
+            except OSError:
+                pass  # exited meanwhile
     return False
 
 
@@ -318,20 +344,22 @@ class Concurrency(unittest.TestCase):
     def test_cancelling_run_async_ends_the_run(self) -> None:
         import asyncio
 
-        marker = Path(self.ws, "pid")
-
-        async def cancel() -> int:
+        async def cancel() -> None:
             task = asyncio.ensure_future(
-                procage.run_async(self.cage, f"echo $$ > '{marker}'; exec sleep 300", shell=True, cwd=self.ws)
+                procage.run_async(self.cage, "exec sleep 4191", shell=True, cwd=self.ws)
             )
-            while not marker.exists() or not marker.read_text().strip():
-                await asyncio.sleep(0.02)
+            async with asyncio.timeout(5):
+                while not sleeping(4191):
+                    await asyncio.sleep(0.02)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-            return int(marker.read_text())
 
-        self.assertTrue(gone(asyncio.run(cancel())))
+        asyncio.run(cancel())
+        end = time.monotonic() + 5
+        while sleeping(4191) and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(sleeping(4191))
 
 
 class LikeSubprocess(unittest.TestCase):
@@ -382,7 +410,7 @@ class Records(unittest.TestCase):
     def test_violations_name_what_was_denied(self) -> None:
         ws, outside = workspace(), workspace()
         Path(outside, "f").write_text("x")
-        c = cage(procage.Policy.preset("agent_workspace", workspace=ws), violations=True)
+        c = cage(refusing_setsid(procage.Policy.preset("agent_workspace", workspace=ws)), violations=True)
         if MACOS:
             done = sh(c, f"cat '{outside}/f'", cwd=ws)
             targets = [v["target"] for v in done.violations]
@@ -390,7 +418,7 @@ class Records(unittest.TestCase):
             kinds = [v["kind"] for v in done.violations if v["target"] == f"{outside}/f"]
             self.assertIn("read", kinds, done.violations)
         else:
-            # Linux reports refused system calls: leaving the run's session.
+            # Linux reports refused system calls.
             done = procage.run(c, ["/usr/bin/python3", "-c", "import os; os.setsid()"], cwd=ws, timeout=60)
             self.assertIn("setsid", [v["operation"] for v in done.violations], done.violations)
         self.assertTrue(all(v["message"] for v in done.violations))
@@ -720,7 +748,7 @@ class Streams(unittest.TestCase):
         self.outside = workspace()
         for i in range(4):
             Path(self.outside, f"f{i}").write_text("x")
-        self.cage = cage(procage.Policy.preset("agent_workspace", workspace=self.ws), violations=True)
+        self.cage = cage(refusing_setsid(procage.Policy.preset("agent_workspace", workspace=self.ws)), violations=True)
 
     def test_output_arrives_as_it_is_written(self) -> None:
         start = time.monotonic()
@@ -1002,7 +1030,7 @@ class FreeThreading(unittest.TestCase):
 
     def test_sixteen_threads_share_a_cage(self) -> None:
         ws = workspace()
-        c = cage(procage.Policy.preset("agent_workspace", workspace=ws), violations=True)
+        c = cage(refusing_setsid(procage.Policy.preset("agent_workspace", workspace=ws)), violations=True)
         pids: list[int] = []
         errors: list[BaseException] = []
         lock = threading.Lock()
@@ -1010,8 +1038,9 @@ class FreeThreading(unittest.TestCase):
         def work() -> None:
             try:
                 for _ in range(5):
-                    with c.spawn(["/bin/sh", "-c", "echo $$; sleep 0.05"], cwd=ws) as r:
-                        pid = int(r.stdout.readline())
+                    with c.spawn(["/bin/sh", "-c", "echo started; sleep 0.05"], cwd=ws) as r:
+                        pid = r.pid
+                        assert r.stdout.readline().strip() in (b"started", "started")
                         assert r.wait(timeout=30) == 0
                         stream = r.violation_stream()
                         list(stream)

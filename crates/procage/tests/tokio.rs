@@ -307,7 +307,8 @@ fn a_handle_dropped_outside_the_runtime_still_ends_the_run() {
                 .unwrap()
         });
         let line = rt.block_on(first_result(&mut child));
-        let pids: Vec<u32> = line.split(' ').map(|p| p.parse().unwrap()).collect();
+        let pids = host_pids(child.id().unwrap(), &line);
+        assert!(pids.iter().all(|&p| testing::alive(p)), "{name}");
         drop(child);
         for pid in pids {
             assert!(

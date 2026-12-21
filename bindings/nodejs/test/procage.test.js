@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,14 @@ function cage(policy, options = {}) {
   return new Cage(policy, { ...linux, ...options });
 }
 
+/** `policy` refusing `setsid` on every Linux tier (T1 allows it by default):
+ * the denial the violation tests provoke there. */
+function refusingSetsid(policy) {
+  const doc = policy.toJSON();
+  if (!MACOS) doc.linux = { syscalls_deny: ["setsid"] };
+  return Policy.fromJSON(doc);
+}
+
 const preset = (ws) => Policy.preset("agent_workspace", { workspace: ws });
 
 /**
@@ -58,6 +66,31 @@ function gone(pid, within = 5000) {
     spawnSync("/bin/sleep", ["0.02"]);
   }
   return false;
+}
+
+/** Whether a `sleep <seconds>` runs on the host. On Linux T1 a pid the caged
+ * program reports is its namespace's, so runs are found by command line. */
+function sleeping(seconds) {
+  const line = `sleep ${seconds}`;
+  if (MACOS) return execFileSync("/bin/ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").some((l) => l.trim() === line);
+  return readdirSync("/proc").some((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8") === `sleep\0${seconds}\0`;
+    } catch {
+      return false; // exited meanwhile
+    }
+  });
+}
+
+/** Whether `sleeping(seconds)` becomes `want` within 5 s. */
+async function becomes(seconds, want) {
+  const end = Date.now() + 5000;
+  while (sleeping(seconds) !== want) {
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
 }
 
 describe("escape subset", () => {
@@ -272,19 +305,19 @@ describe("lifetime", () => {
   const c = cage(preset(ws));
 
   it("a timeout ends the run", async () => {
-    const pidFile = join(ws, "t.pid");
-    await assert.rejects(run(c, `echo $$ > t.pid; exec sleep 300`, { shell: true, timeout: 500 }), TimeoutError);
-    assert.ok(gone(Number(readFileSync(pidFile, "utf8"))));
+    const rejected = assert.rejects(run(c, "exec sleep 4181", { shell: true, timeout: 1500 }), TimeoutError);
+    assert.ok(await becomes(4181, true));
+    await rejected;
+    assert.ok(await becomes(4181, false));
   });
 
   it("aborting ends the run", async () => {
-    const pidFile = join(ws, "a.pid");
     const ac = new AbortController();
-    const done = run(c, `echo $$ > a.pid; exec sleep 300`, { shell: true, signal: ac.signal });
-    while (!existsSync(pidFile) || !readFileSync(pidFile, "utf8").trim()) await new Promise((r) => setTimeout(r, 20));
+    const done = run(c, "exec sleep 4182", { shell: true, signal: ac.signal });
+    assert.ok(await becomes(4182, true));
     ac.abort();
     await assert.rejects(done, (e) => e.name === "AbortError");
-    assert.ok(gone(Number(readFileSync(pidFile, "utf8"))));
+    assert.ok(await becomes(4182, false));
   });
 
   it("disposal ends the run", async () => {
@@ -332,13 +365,13 @@ describe("records", () => {
     const ws = workspace();
     const outside = workspace();
     writeFileSync(join(outside, "f"), "x");
-    const c = cage(withNode(preset(ws)), { violations: true });
+    const c = cage(refusingSetsid(withNode(preset(ws))), { violations: true });
     let done;
     if (MACOS) {
       done = await run(c, ["/bin/cat", join(outside, "f")], { cwd: ws });
       assert.ok(done.violations.some((v) => v.target === join(outside, "f") && v.kind === "read"), JSON.stringify(done.violations));
     } else {
-      // Linux reports refused system calls: leaving the run's session.
+      // Linux reports refused system calls.
       done = await run(c, [process.execPath, "-e", "try { require('child_process').execFileSync('/usr/bin/setsid', ['true']) } catch {}"], { cwd: ws });
       assert.ok(done.violations.some((v) => v.operation === "setsid"), JSON.stringify(done.violations));
     }
@@ -584,7 +617,7 @@ describe("streams", () => {
   const ws = workspace();
   const outside = workspace();
   for (let i = 0; i < 4; i++) writeFileSync(join(outside, `f${i}`), "x");
-  const c = cage(withNode(preset(ws)), { violations: true });
+  const c = cage(refusingSetsid(withNode(preset(ws))), { violations: true });
 
   it("output arrives as it is written", async () => {
     const start = Date.now();

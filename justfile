@@ -451,7 +451,7 @@ python:
 python-linux tier="T1":
     @echo "==> gate: python-linux ({{tier}})"
     docker run --rm \
-        {{ if tier == "T1" { "--security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
+        {{ if tier == "T1" { "--pid=host --security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
         -e CARGO_TARGET_DIR=/tmp/target -e PROCAGE_EXPECT_TIER={{tier}} \
         -e UV_PYTHON_INSTALL_DIR=/opt/python -e UV_PYTHON_DOWNLOADS=manual \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
@@ -478,17 +478,19 @@ node-linux tier="T1" node="22":
         sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y python3-venv >/dev/null \
             && bindings/nodejs/build.sh build /out && chmod -R a+rX /out'
     docker run --rm --user 65534:65534 \
-        {{ if tier == "T1" { "--security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
+        {{ if tier == "T1" { "--pid=host --security-opt seccomp=unconfined --security-opt apparmor=unconfined" } else { "" } }} \
         -e HOME=/tmp -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -v "$PWD/target/node-linux":/out:ro node:{{node}} \
         sh -c 'cp -R /src/bindings/nodejs /tmp/pkg && rm -f /tmp/pkg/*.node && cp /out/*.node /tmp/pkg/ \
             && /tmp/pkg/build.sh pack /tmp/tgz && /tmp/pkg/build.sh test /tmp/tgz/procage-*.tgz'
 
 # The Linux backend's tests with seccomp and AppArmor unconfined, so user namespaces work (tier T1).
+# With the host's pids, as on a real host: a test that takes a namespace's pid
+# for a host pid then finds another process instead of none.
 linux-t1 tier="T1":
     @echo "==> gate: linux-t1 ({{tier}})"
     docker run --rm --user 65534:65534 \
-        --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+        --pid=host --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
         -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
         -e PROCAGE_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
