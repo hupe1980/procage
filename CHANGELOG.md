@@ -6,65 +6,57 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
+Least privilege for one known program: a runtime base, syscall
+allowlists, a PID namespace per run and a memory limit. Breaking: see
+Changed.
+
 ### Added
 
-- `Base::Runtime` (`"base": "runtime"`, the construct `base-runtime`): what
-  one known, dynamically linked program needs to load and start, and
-  nothing to look around with. macOS: `/` itself, library files (regular
-  files only) under `/usr/lib` and Homebrew's `Cellar`, `opt`, `lib` and
-  `Frameworks` with the metadata dyld follows, OpenSSL's configuration,
-  `SystemVersion.plist`, the hardware and OS version sysctls and the
-  standard devices. Linux: library files without listings or exec, the
-  loader cache, musl's search-path files, OpenSSL's `openssl.cnf` and the
-  standard devices. No
-  shell, no `/etc`, no listings, no services, no network. A C program, a
-  Rust program, `/bin/echo` and Homebrew's `jq`, `rg` and `node` start
-  under it with `Exec::Never` on every lane.
-- `SpawnError::ProgramLink { link, program }` (macOS): under `Exec::Never`
-  or `Exec::Program` a program named through a symbolic link the run
-  cannot look up failed with a bare "Operation not permitted"; the error
-  now names the link and the real path to spawn instead.
-- Syscall allowlists (Linux): `linux::Layer::syscalls_allow` (a
-  `SyscallSet` of call names and the groups `@startup` and `@renderer`)
-  makes the filter default-deny: every unlisted call fails with `ENOSYS`,
-  deny rules still answer first, and with violation reports each miss is
-  recorded by name as `NotGranted`. Node.js starts under `@renderer` on
-  both tiers.
-- `procage::linux::restrict_self(&set, OnRefusal)`: the same allowlist for
-  the calling process, all threads at once, after its own set-up.
+- `Base::Runtime` (`"base": "runtime"`): what one known, dynamically
+  linked program needs to load and start, and nothing to look around
+  with: no shell, no `/etc`, no listings, no services, no network. A C
+  program, a Rust program, `/bin/echo` and Homebrew's `jq`, `rg` and
+  `node` start under it with `Exec::Never`.
+- `SpawnError::ProgramLink { link, program }` (macOS): a program named
+  through a symbolic link the run cannot look up now names the link and
+  the real path instead of failing with "Operation not permitted".
+- Syscall allowlists (Linux): `linux::Layer::syscalls_allow`, a
+  `SyscallSet` of call names and the groups `@startup` and `@renderer`.
+  Every other call fails with `ENOSYS` and is reported by name; deny
+  rules still answer first. Node.js starts under `@renderer`.
+- `procage::linux::restrict_self(&set, OnRefusal)`: the same allowlist
+  for the calling process, all threads at once.
 - A syscall table of every x86_64 and aarch64 call up to Linux 6.17:
-  `syscalls_deny` accepts any of them (`acct` used to fail the cage),
-  `Syscall::number(arch)`, `syscall_name`, `syscall_names`.
-- Linux tier T1: every spawn runs in a PID namespace of the run's own,
-  under an init of procage's that reaps orphans and watches the caller.
-  Ending the run, or the caller's death, ends every process in it,
-  daemons and new sessions included. `Signals::SameUser` and `Cage::exec`
-  start none. Receipts say so (`backend.pid_namespace`).
-- `Rlimits::data_bytes`: each process's private memory (`RLIMIT_DATA`),
-  so a large allocation fails instead of exhausting the host. macOS does
-  not enforce it: the gap `limit-data`, dropped by
+  `Syscall::number(arch)`, `syscall_name`, `syscall_names`;
+  `syscalls_deny` accepts any of them (`acct` used to fail the cage).
+- Linux tier T1: every spawn runs in a PID namespace of its own, under an
+  init of procage's. Ending the run, or the caller's death, ends every
+  process in it, daemons and new sessions included. Signals sent to
+  `Child::id()` reach the program. Not with `Signals::SameUser` or
+  `Cage::exec`.
+- `Rlimits::data_bytes` (`RLIMIT_DATA`): each process's private memory.
+  macOS does not enforce it: the gap `limit-data`, dropped by
   `Relax::no_data_limit()` (`no-data-limit`).
-- Receipts state the run's resource limits (`limits`).
-- `Relaxation::all()`, `name()` and `from_name()`: the names the CLI and
-  bindings accept, in one place.
+- Receipts state the run's `limits` and `backend.pid_namespace`.
+- `Relaxation::all()`, `name()` and `from_name()`.
 
 ### Changed
 
 - Linux tier T1: `Lifetime::Run` no longer refuses `setsid` and
-  `setpgid`, since the PID namespace already holds every process; git's
-  `gc --auto` and daemonizing programs work there. Tier T2 is unchanged.
-- The run outlives its program on every tier until the handle is dropped
-  or killed (it already did on T2 and macOS).
-
+  `setpgid`; git's `gc --auto` and daemonizing programs work. A run's
+  other processes keep running after its program exits, until the handle
+  is dropped or killed, as on T2 and macOS. Tier T2 is unchanged.
 - A syscall name procage does not know is a policy error.
 - Every field of a Linux layer is optional in JSON.
 
 ### Security
 
-- New allows, in the new runtime base only (see Added): no existing base
-  or policy allows more.
+- New allows only in the new runtime base: no existing base or policy
+  allows more.
 - Linux: a system call numbered above the newest procage knows (469,
-  `file_setattr`) fails with `ENOSYS`, so a newer kernel's calls are
+  `file_setattr`) fails with `ENOSYS`, so a newer kernel's calls stay
   refused until procage knows them.
 
 ## [0.10.0] - 2026-12-19
@@ -729,7 +721,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/hupe1980/procage/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/hupe1980/procage/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hupe1980/procage/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/hupe1980/procage/compare/v0.7.2...v0.8.0

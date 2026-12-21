@@ -15,7 +15,7 @@
       "runtimePlatform": ["macOS", "Linux"],
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "author": { "@type": "Person", "name": {{ config.extra.author | json_encode() | safe }}, "url": "https://github.com/hupe1980" },
-      "keywords": "sandbox, process sandbox, child process, subprocess, macOS Seatbelt, sandbox-exec alternative, Landlock, seccomp, Linux namespaces, Rust, Python, Node.js, AI agent, MCP",
+      "keywords": "sandbox, process sandbox, child process, subprocess, macOS Seatbelt, sandbox-exec alternative, Landlock, seccomp, syscall allowlist, Linux namespaces, PID namespace, Rust, Python, Node.js, AI agent, MCP",
       "sameAs": [{{ config.extra.crate | json_encode() | safe }}, {{ config.extra.docs_rs | json_encode() | safe }}, {{ config.extra.pypi | json_encode() | safe }}, {{ config.extra.npm | json_encode() | safe }}] },
     { "@type": "SoftwareApplication",
       "name": "procage",
@@ -91,7 +91,7 @@
       </article>
       <article class="card">
         <h3>Lifetime and hygiene</h3>
-        <p>Inherited descriptors closed, secret-looking variables dropped, the terminal out of reach, every process of the run killed when it ends.</p>
+        <p>Inherited descriptors closed, secret-looking variables dropped, the terminal out of reach, memory capped, every process of the run killed when it ends.</p>
         <a href="{{ get_url(path='@/docs/lifetime-and-hygiene.md') }}">Lifetime and hygiene</a>
       </article>
       <article class="card">
@@ -113,8 +113,8 @@
         <thead><tr><th scope="col">Platform</th><th scope="col">Mechanism</th><th scope="col">Needs</th><th scope="col">Limits</th></tr></thead>
         <tbody>
           <tr><th scope="row">macOS</th><td>Seatbelt, applied in the child through libsandbox</td><td>A caller that is not itself sandboxed</td><td>Relies on a private libsandbox interface</td></tr>
-          <tr><th scope="row">Linux T1</th><td>User, mount, IPC, UTS and network namespaces, Landlock, seccomp</td><td>Unprivileged user namespaces, Landlock ABI 1 (Linux 5.13)</td><td>No PID namespace; glob rules are gaps</td></tr>
-          <tr><th scope="row">Linux T2</th><td>Landlock and seccomp</td><td>Landlock ABI 1 (Linux 5.13), e.g. Docker's defaults</td><td>As T1; cannot protect or hide a path inside a writable tree</td></tr>
+          <tr><th scope="row">Linux T1</th><td>User, mount, PID, IPC, UTS and network namespaces, Landlock, seccomp</td><td>Unprivileged user namespaces, Landlock ABI 1 (Linux 5.13)</td><td>No private <code>/proc</code>; glob rules are gaps</td></tr>
+          <tr><th scope="row">Linux T2</th><td>Landlock and seccomp</td><td>Landlock ABI 1 (Linux 5.13), e.g. Docker's defaults</td><td>As T1, and no PID namespace; cannot protect or hide a path inside a writable tree</td></tr>
         </tbody>
       </table>
     </div>

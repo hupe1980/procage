@@ -2168,10 +2168,10 @@ impl std::error::Error for RestrictError {}
 
 /// Restricts the calling process, every thread of it, to `set` (and
 /// `exit`, `exit_group` and `rt_sigreturn`, so that it can always end and
-/// return from a signal handler): every other call fails with `ENOSYS` or kills the process, as
-/// `on_refusal` says. For a process that has done its set-up (loaded fonts,
-/// started its threads) and from now on only works: a renderer that
-/// processes untrusted content.
+/// return from a signal handler): every other call fails with `ENOSYS` or
+/// kills the process, as `on_refusal` says. For a process that has done its
+/// set-up (loaded fonts, started its threads) and from now on only works: a
+/// renderer that processes untrusted content.
 ///
 /// Irreversible, and it stacks on any filter the process already has (the
 /// kernel applies the strictest answer). Sets `no_new_privs`. All threads

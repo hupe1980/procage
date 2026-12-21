@@ -95,8 +95,9 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
   startup files, launch agents, your service manager and container engines
   are denied last and waivable only by name.
 - 🧹 **Hygiene and lifetime.** Inherited descriptors are closed,
-  secret-looking variables dropped, and every process a run started is
-  killed when it ends, double-forked daemons included.
+  secret-looking variables dropped, memory capped per process, and every
+  process a run started is killed when it ends, double-forked daemons
+  included (on Linux tier T1, each run is a PID namespace of its own).
 - 🧭 **Explain and diff.** `Cage::explain` names the rule that allows or
   denies reading, writing or executing a path and the narrowest change
   that would allow it; `explain::diff` shows what a policy change allows.
@@ -160,12 +161,14 @@ mainline kernels 5.15 to 7.3 (Landlock ABI 1 to 11). Untested: macOS 15
 and earlier (on 15.8.2 the developer tools fail under the base),
 Intel Macs.
 
-**Known limits:** no private `/proc` on Linux (T1 runs each spawn in a PID namespace, T2 has none); loopback networking on Linux is
-TCP only; loopback and proxy-only networking on tier T2 need `pidfd_getfd`,
-which Docker's default seccomp profile allows only with `--cap-add
-SYS_PTRACE` (without it the cage is a typed gap saying so); Landlock's
-file and network denials are not reported, allows on a case-sensitive macOS
-volume are refused, and Linux case-folding directories are untested.
+**Known limits:** no private `/proc` on Linux, and no PID namespace on
+tier T2; loopback networking on Linux is TCP only; loopback and proxy-only
+networking on tier T2 need `pidfd_getfd`, which Docker's default seccomp
+profile allows only with `--cap-add SYS_PTRACE` (without it the cage is a
+typed gap saying so); memory limits hold per process, and macOS enforces
+none; Landlock's file and network denials are not reported, allows on a
+case-sensitive macOS volume are refused, and Linux case-folding
+directories are untested.
 
 ## ⏱️ Performance
 

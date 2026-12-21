@@ -1,9 +1,10 @@
 # procage-policy
 
 The portable sandbox policy of [procage](https://crates.io/crates/procage):
-write one `Policy` (files, network, processes, signals, environment) and
-lower it to a macOS Seatbelt profile or a Linux Landlock, seccomp and
-namespace plan, or get the exact list of what a host cannot enforce. It
+write one `Policy` (files, network, processes, signals, environment,
+limits, Linux syscall allowlists) and lower it to a macOS Seatbelt profile
+or a Linux Landlock, seccomp and namespace plan, or get the exact list of
+what a host cannot enforce. It
 also explains which rule allows or denies a path and diffs two policies.
 `no_std` with `alloc`, no `unsafe`; it applies nothing to any process.
 

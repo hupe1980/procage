@@ -7,7 +7,7 @@ and in the crate documentation.
 
 ## Release status
 
-This describes procage 0.10.0. The list below states what it does not
+This describes procage 0.11.0. The list below states what it does not
 contain; the catalog states the evidence for every escape class.
 
 Seatbelt is the macOS kernel sandbox. On Linux, Landlock controls files and
@@ -64,8 +64,8 @@ It does **not**:
 - hide or protect a path inside a writable tree on Linux tier T2;
 - stop an IP socket the caller hands over from connecting on tier T2
   below Landlock ABI 4;
-- give Linux children a PID namespace (except on tier T1 below Landlock
-  ABI 6, for `Signals::SelfAndChildren`), UDP on loopback, or loopback or
+- give Linux children a PID namespace on tier T2 (on T1 every spawn has
+  one, except with `Signals::SameUser` and `Cage::exec`), UDP on loopback, or loopback or
   proxy-only networking, or keep signals within the run on tier T2 below
   ABI 6, where the parent may not take the child's descriptors
   (`pidfd_getfd` refused: a typed gap), or Unix-socket rules on tier T2
@@ -157,10 +157,11 @@ procage inside it for finer-grained policy.
   procage checks it once before the first forking spawn and reports an
   "unsupported" error if it fails. Between finding a process and killing it,
   the process could exit and its process id be reused; macOS offers no
-  process handle that would close that window. On Linux, descendants stay in
-  the child's session instead (process groups stay inside it), unless the policy chooses
-  `Lifetime::Tree`, in which case a descendant that double-forks into a
-  session of its own outlives the run.
+  process handle that would close that window. On Linux tier T1 the run's
+  PID namespace holds every descendant. On T2 descendants stay in the
+  child's session instead (process groups stay inside it), unless the
+  policy chooses `Lifetime::Tree`, in which case a descendant that
+  double-forks into a session of its own outlives the run.
 - **Nesting.** Inside another Seatbelt sandbox (for example an AI agent's
   own), applying a second profile fails or has no effect. procage
   reports this as an error up front instead of running uncaged.

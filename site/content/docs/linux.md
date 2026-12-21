@@ -1,6 +1,6 @@
 +++
 title = "Linux backend and tiers"
-description = "How procage sandboxes processes on Linux with Landlock, seccomp and namespaces: tiers T1 and T2, Landlock ABIs, supervised networking and limits."
+description = "How procage sandboxes Linux processes with Landlock, seccomp and namespaces: tiers T1 and T2, a PID namespace per run, syscall allowlists, networking."
 weight = 60
 
 [extra]
