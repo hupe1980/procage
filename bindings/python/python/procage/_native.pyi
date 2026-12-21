@@ -29,9 +29,9 @@ class Flow:
         trailing dot, A-labels, no port or brackets)."""
     @property
     def port(self) -> int:
-        """The port; 0 for a DNS query."""
+        """The port."""
     @property
-    def protocol(self) -> Literal["http", "socks5", "transparent", "dns"]: ...
+    def protocol(self) -> Literal["http", "socks5", "transparent"]: ...
     @property
     def run(self) -> int:
         """The run: its first process's id (`Run.pid`)."""
@@ -87,6 +87,7 @@ class Cage:
         cgroup: str | os.PathLike[str] | None = None,
         decide: Callable[[Flow], object] | None = None,
         decide_timeout: float = 30.0,
+        decide_local: bool = False,
     ) -> None: ...
     @property
     def relaxed(self) -> list[str]: ...

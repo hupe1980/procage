@@ -229,11 +229,11 @@ export class Policy {
   }
 }
 
-const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "cgroup", "decide", "decideTimeoutMs"];
+const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "cgroup", "decide", "decideTimeoutMs", "decideLocal"];
 const SPAWN_OPTIONS = ["shell", "cwd", "env", "grants", "stdin"];
 const RUN_OPTIONS = [
   ...SPAWN_OPTIONS.filter((k) => k !== "stdin"),
-  ...["input", "timeout", "signal", "encoding", "check", "decide", "decideTimeoutMs"],
+  ...["input", "timeout", "signal", "encoding", "check", "decide", "decideTimeoutMs", "decideLocal"],
 ];
 
 /**
@@ -268,10 +268,12 @@ export class Cage {
    * `CapabilityGapError`, naming the option that would accept it; nothing
    * is accepted unless passed. An unknown option throws `TypeError`.
    *
-   * `decide(flow)` is asked, once per host and run, about each flow of a
-   * proxied policy its allowlist does not allow; `flow` is `{ host, port,
+   * `decide(flow)` is asked, once per host, port and run, about each flow of
+   * a proxied policy its allowlist does not allow; `flow` is `{ host, port,
    * protocol, run }`. Only `true`, or a promise of it, within
-   * `decideTimeoutMs` (30 000) allows; anything else denies.
+   * `decideTimeoutMs` (30 000) allows; anything else denies. `decideLocal`
+   * offers it loopback and private addresses and `localhost` too, which are
+   * otherwise refused unasked.
    */
   constructor(policy, options = {}) {
     known(options, CAGE_OPTIONS, "cage");
@@ -284,6 +286,7 @@ export class Cage {
       cgroup,
       decide,
       decideTimeoutMs = 30_000,
+      decideLocal = false,
     } = options;
     if (decide != null && typeof decide !== "function") throw new TypeError("decide is a function");
     if (!(Number.isFinite(decideTimeoutMs) && decideTimeoutMs > 0)) {
@@ -293,7 +296,7 @@ export class Cage {
       () =>
         new native.Cage(
           policy.handle,
-          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup: cgroup == null ? undefined : pathOf(cgroup), decideTimeoutMs },
+          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup: cgroup == null ? undefined : pathOf(cgroup), decideTimeoutMs, decideLocal },
           decide == null ? undefined : asking(decide),
         ),
     );
@@ -577,18 +580,19 @@ export function suggest(policy, violation) {
  * standard input; `timeout` (milliseconds) ends the run and rejects with
  * `TimeoutError`; an aborted `signal` ends it and rejects with the
  * signal's reason; `check: true` rejects with `ExitError` on a non-zero
- * exit. With a policy, `decide` and `decideTimeoutMs` go to its cage.
+ * exit. With a policy, `decide`, `decideTimeoutMs` and `decideLocal` go to
+ * its cage.
  * Resolves to `{ command, exitCode, signal, stdout, stderr, violations,
  * receipt }`.
  */
 export async function run(policyOrCage, command, options = {}) {
   known(options, RUN_OPTIONS, "run");
-  const { input, timeout, signal, encoding = "utf8", check = false, decide, decideTimeoutMs, ...spawn } = options;
+  const { input, timeout, signal, encoding = "utf8", check = false, decide, decideTimeoutMs, decideLocal, ...spawn } = options;
   signal?.throwIfAborted();
-  const deciding = decide !== undefined || decideTimeoutMs !== undefined;
+  const deciding = [decide, decideTimeoutMs, decideLocal].some((v) => v !== undefined);
   if (deciding && policyOrCage instanceof Cage) throw new TypeError("decide is given to the Cage, not to run() with one");
   const cage =
-    policyOrCage instanceof Cage ? policyOrCage : new Cage(policyOrCage, deciding ? { decide, decideTimeoutMs } : {});
+    policyOrCage instanceof Cage ? policyOrCage : new Cage(policyOrCage, deciding ? { decide, decideTimeoutMs, decideLocal } : {});
   if (cage.newPty) {
     throw new UnsupportedError(
       "run() collects the output of pipes; a policy with a terminal of the run's own runs with cage.spawn and run.pty",

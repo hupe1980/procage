@@ -6,9 +6,9 @@
 //! names one host, which [`Host::parse`] turns into one canonical value: that
 //! value is checked against the [`Allowlist`] and is what the proxy
 //! connects to. An allowed name is resolved once, after the check, and the
-//! proxy connects only to an address it checked: an address that is not
-//! public (loopback, private, link-local, cloud metadata, …) needs an
-//! allowlisted range. After the reply it relays bytes unchanged; it never
+//! proxy connects only to addresses it checked, racing them when there are
+//! several: an address that is not public (loopback, private, link-local,
+//! cloud metadata, …) needs an allowlisted range. After the reply it relays bytes unchanged; it never
 //! terminates TLS and sees no content.
 //!
 //! ```no_run
@@ -31,10 +31,13 @@
 //! with whatever those sites serve.
 //!
 //! A [`Decide`] (see [`Proxy::with_decider`]) answers the flows the
-//! allowlist does not allow: once per host per run, before the name is
-//! resolved. It widens the allowlist, never the address checks: an address
-//! that is not public stays refused unless an allowlisted range names it.
+//! allowlist does not allow: once per host and port per run, before the
+//! name is resolved. It widens the allowlist, never the address checks: a
+//! name reaches no address that is not public unless an allowlisted range
+//! holds it. [`Proxy::with_local_decisions`] offers it loopback and private
+//! addresses too, asked for as themselves.
 
+mod connect;
 mod decide;
 mod http;
 mod resolve;
@@ -44,13 +47,14 @@ mod transparent;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub use decide::{Decide, Decisions, Flow, MAX_DECISIONS};
+use decide::Decisions;
+pub use decide::{Decide, Flow};
 pub use procage_policy::net::{Allowlist, AllowlistError, Host, HostError, is_public};
 pub use resolve::{Resolve, SystemResolver};
 
@@ -70,10 +74,6 @@ pub enum Protocol {
     /// nothing is ever sent back but the upstream's bytes, and a refused
     /// target is closed.
     Transparent,
-    /// A DNS query of the run (procage's DNS answerer on Linux tier T1),
-    /// decided through [`Decisions`]; no listener serves it, and
-    /// [`Proxy::serve`] refuses one.
-    Dns,
 }
 
 impl fmt::Display for Protocol {
@@ -82,7 +82,6 @@ impl fmt::Display for Protocol {
             Protocol::Http => "http",
             Protocol::Socks5 => "socks5",
             Protocol::Transparent => "transparent",
-            Protocol::Dns => "dns",
         })
     }
 }
@@ -108,17 +107,20 @@ pub enum Reason {
     /// No allowlist entry names the host (and port), or an address is in no
     /// range, and no decider allowed it. A refused name is never resolved.
     NotAllowed,
-    /// The caller's decider denied the host.
+    /// The caller's decider denied the host at this port.
     Denied,
     /// The caller's decider failed to decide (the reason, escaped): the
     /// flow is refused and the next one asks again.
     Undecided(String),
     /// The address is not public and in no range: given as the request's
-    /// address, or the first an allowed name resolved to. No decider is
-    /// asked about such an address.
+    /// address, or the first an allowed name resolved to. A decider is
+    /// asked about one only with [`Proxy::with_local_decisions`].
     Address(IpAddr),
     /// The name did not resolve.
     Unresolved,
+    /// The host was allowed and none of its addresses accepted: the kind of
+    /// the first error.
+    Unreachable(io::ErrorKind),
     /// The request was malformed, or its host is no host (the reason).
     Malformed(String),
     /// The run already has as many connections as its limit.
@@ -133,6 +135,7 @@ impl fmt::Display for Reason {
             Reason::Undecided(why) => write!(f, "no decision: {why}"),
             Reason::Address(ip) => write!(f, "{ip} is not public"),
             Reason::Unresolved => f.write_str("does not resolve"),
+            Reason::Unreachable(kind) => write!(f, "cannot connect: {kind}"),
             Reason::Malformed(why) => write!(f, "malformed request: {why}"),
             Reason::Busy => f.write_str("too many connections"),
         }
@@ -176,6 +179,7 @@ pub struct Proxy {
     resolver: Arc<dyn Resolve>,
     limits: Limits,
     decider: Option<Arc<dyn Decide>>,
+    local: bool,
     run: u32,
 }
 
@@ -185,6 +189,7 @@ impl fmt::Debug for Proxy {
             .field("allow", &self.allow)
             .field("limits", &self.limits)
             .field("decider", &self.decider.is_some())
+            .field("local", &self.local)
             .field("run", &self.run)
             .finish_non_exhaustive()
     }
@@ -198,6 +203,7 @@ impl Proxy {
             resolver: Arc::new(SystemResolver),
             limits: Limits::default(),
             decider: None,
+            local: false,
             run: 0,
         }
     }
@@ -215,13 +221,11 @@ impl Proxy {
     }
 
     /// The same proxy with `decider` for what the allowlist does not
-    /// allow: each run asks it once per host, before the name is resolved,
-    /// and remembers the answer for the rest of the run ([`Decisions`]).
-    /// Malformed requests, a run at its connection limit and addresses that
-    /// are not public (outside the allowlist's ranges) are refused before
-    /// it is asked; an allowed name still connects only to an address the
-    /// proxy checked. A flow waiting for a decision holds one of the run's
-    /// connections.
+    /// allow: each run asks it once per host and port, before the name is
+    /// resolved, and remembers the answer for the rest of the run. What
+    /// [`may_reach`](Proxy::may_reach) refuses is never asked about; an
+    /// allowed name still connects only to addresses the proxy checked. A
+    /// flow waiting for a decision holds one of the run's connections.
     ///
     /// ```
     /// use procage_proxy::{Allowlist, Flow, Proxy};
@@ -232,6 +236,19 @@ impl Proxy {
     /// ```
     pub fn with_decider(mut self, decider: impl Decide) -> Proxy {
         self.decider = Some(Arc::new(decider));
+        self
+    }
+
+    /// The same proxy offering its decider loopback, private (RFC 1918) and
+    /// unique local IPv6 addresses too, and `localhost`, instead of refusing
+    /// them unasked. Only as the request's own host: any other name still
+    /// reaches none of them, whoever answers its DNS. Link-local and known
+    /// cloud metadata addresses stay refused. No effect without a decider.
+    ///
+    /// An allowed loopback port is whatever listens there on this host,
+    /// another run's proxy included.
+    pub fn with_local_decisions(mut self) -> Proxy {
+        self.local = true;
         self
     }
 
@@ -252,9 +269,55 @@ impl Proxy {
         &self.allow
     }
 
+    /// What this proxy knows of `host` before it asks or resolves: `Ok`
+    /// when the allowlist names it at `port` (at any port for `None`) or
+    /// the decider is asked, else why it is refused.
+    ///
+    /// It lets a front end (procage's DNS answerer and connect routing on
+    /// Linux tier T1) refuse early what the proxy would refuse; it allows
+    /// nothing by itself.
+    pub fn may_reach(&self, host: &Host, port: Option<u16>) -> Result<(), Reason> {
+        match host {
+            Host::Ip(ip) => {
+                if !self.allow.in_range(*ip)
+                    && !is_public(*ip)
+                    && !(self.offers_local() && is_local(*ip))
+                {
+                    return Err(Reason::Address(*ip));
+                }
+            }
+            // Loopback by definition (RFC 6761): no question about a name
+            // that would be refused for its address after it.
+            Host::Name(name) if is_localhost(name) => {
+                let loopback = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+                if !self.offers_local() && !loopback.iter().any(|&ip| self.allow.in_range(ip)) {
+                    return Err(Reason::Address(loopback[0]));
+                }
+            }
+            Host::Name(_) => {}
+        }
+        if self.decider.is_some() || self.lists(host, port) {
+            Ok(())
+        } else {
+            Err(Reason::NotAllowed)
+        }
+    }
+
+    /// Whether the allowlist allows `host` at `port` (`None`: at any port).
+    fn lists(&self, host: &Host, port: Option<u16>) -> bool {
+        match (host, port) {
+            (Host::Ip(ip), _) => self.allow.in_range(*ip),
+            (Host::Name(name), Some(port)) => self.allow.allows_name(name, port),
+            (Host::Name(name), None) => self.allow.allows_host(name),
+        }
+    }
+
+    fn offers_local(&self) -> bool {
+        self.local && self.decider.is_some()
+    }
+
     /// Serves `listeners` until the returned [`Run`] is dropped or closed,
-    /// calling `on_refusal` for each refused request. A listener for
-    /// [`Protocol::Dns`] is refused (`InvalidInput`).
+    /// calling `on_refusal` for each refused request.
     ///
     /// Each listener gets a thread that blocks in `accept` (the listeners
     /// are set to blocking mode): an idle run never wakes, and a connection
@@ -264,14 +327,8 @@ impl Proxy {
         listeners: Vec<(Protocol, TcpListener)>,
         on_refusal: impl Fn(Refusal) + Send + Sync + RefUnwindSafe + UnwindSafe + 'static,
     ) -> io::Result<Run> {
-        if listeners.iter().any(|(p, _)| *p == Protocol::Dns) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "no listener serves DNS",
-            ));
-        }
         let shared = Arc::new(Shared {
-            decisions: Decisions::new(self.allow.clone(), self.decider.clone(), self.run),
+            decisions: Decisions::default(),
             proxy: self.clone(),
             on_refusal: Box::new(on_refusal),
             stop: AtomicBool::new(false),
@@ -311,7 +368,7 @@ impl Proxy {
     }
 
     /// Decides `host:port` and connects: the decision before any query,
-    /// one resolution, and only to an address that was checked.
+    /// one resolution, and only to addresses that were checked.
     fn open(
         &self,
         decisions: &Decisions,
@@ -319,31 +376,52 @@ impl Proxy {
         port: u16,
         protocol: Protocol,
     ) -> Result<TcpStream, Reason> {
-        let target = match host {
-            Host::Ip(ip) => {
-                // An address outside the ranges must be public before
-                // anyone is asked about it.
-                if !self.allow.in_range(*ip) && !is_public(*ip) {
-                    return Err(Reason::Address(*ip));
-                }
-                decisions.decide(host, port, protocol)?;
-                *ip
-            }
+        self.may_reach(host, Some(port))?;
+        if let Some(decider) = &self.decider
+            && !self.lists(host, Some(port))
+        {
+            decisions.decide(&**decider, host, port, protocol, self.run)?;
+        }
+        let addrs = match host {
+            Host::Ip(ip) => vec![*ip],
             Host::Name(name) => {
-                decisions.decide(host, port, protocol)?;
-                let addrs = self
+                let mut addrs = self
                     .resolver
                     .resolve(name)
                     .map_err(|_| Reason::Unresolved)?;
                 let first = *addrs.first().ok_or(Reason::Unresolved)?;
+                let localhost = self.offers_local() && is_localhost(name);
+                addrs.retain(|&ip| {
+                    self.allow.address_allowed(ip) || localhost && ip.to_canonical().is_loopback()
+                });
+                if addrs.is_empty() {
+                    return Err(Reason::Address(first));
+                }
                 addrs
-                    .into_iter()
-                    .find(|&ip| self.allow.address_allowed(ip))
-                    .ok_or(Reason::Address(first))?
             }
         };
-        TcpStream::connect_timeout(&SocketAddr::new(target, port), self.limits.timeout)
-            .map_err(|_| Reason::Unresolved)
+        connect::connect(&addrs, port, self.limits.timeout).map_err(Reason::Unreachable)
+    }
+}
+
+/// `localhost` and the names below it: loopback by definition (RFC 6761).
+fn is_localhost(name: &str) -> bool {
+    name == "localhost" || name.ends_with(".localhost")
+}
+
+/// Whether [`Proxy::with_local_decisions`] offers `ip`: loopback, RFC 1918
+/// and unique local addresses, without the cloud metadata services that
+/// have a unique local address (AWS, Google Cloud).
+fn is_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private(),
+        IpAddr::V6(a) => {
+            const METADATA: [Ipv6Addr; 2] = [
+                Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
+                Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254),
+            ];
+            a.is_loopback() || a.is_unique_local() && !METADATA.contains(&a)
+        }
     }
 }
 
@@ -373,12 +451,6 @@ impl Run {
             .iter()
             .find(|(p, _)| *p == protocol)
             .map(|(_, a)| *a)
-    }
-
-    /// The run's decisions, to decide a DNS query as the proxy decides a
-    /// connection (procage's DNS answerer does).
-    pub fn decisions(&self) -> Decisions {
-        self.shared.decisions.clone()
     }
 
     /// Connections open right now.
@@ -598,7 +670,6 @@ fn connection(shared: &Shared, id: u64, mut client: TcpStream, protocol: Protoco
         Protocol::Http => http::handshake(shared, &mut client),
         Protocol::Socks5 => socks::handshake(shared, &mut client),
         Protocol::Transparent => transparent::handshake(shared, &mut client),
-        Protocol::Dns => None,
     };
     let Some((mut upstream, pending)) = opened else {
         return;

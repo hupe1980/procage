@@ -613,7 +613,8 @@ class Proxy(unittest.TestCase):
         direct = procage.run(
             c, [PYTHON3, "-c", CONNECT, str(self.upstream.port)], cwd=self.ws, timeout=60, text=True
         )
-        self.assertEqual(direct.returncode, 3, direct.stdout)
+        # Tier T1 relays a direct connect to an allowed address to the proxy.
+        self.assertEqual(direct.returncode, 0 if tier() == "T1" else 3, direct.stdout)
 
     def test_the_runs_proxy_wins_over_the_callers_variables(self) -> None:
         c = self.proxied()
@@ -649,7 +650,7 @@ class Proxy(unittest.TestCase):
                 base.with_proxy(entries)
             self.assertIn(named, str(caught.exception))
 
-    def test_a_decider_answers_each_host_the_list_does_not_allow(self) -> None:
+    def test_a_decider_answers_what_the_list_does_not_allow(self) -> None:
         asked: list[procage.Flow] = []
 
         def decide(flow: procage.Flow) -> bool:
@@ -665,7 +666,7 @@ class Proxy(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
             self.assertIn("upstream-ok", ok.stdout)
             self.assertTrue(ok.receipt["egress_decider"])
-        # Once per host per run: two runs, two decisions.
+        # Once per run: two runs, two decisions.
         self.assertEqual([(f.host, f.port, f.protocol) for f in asked], [("localhost", self.upstream.port, "http")] * 2)
         self.assertNotEqual(asked[0].run, asked[1].run)
         self.assertIn("localhost", repr(asked[0]))
@@ -676,6 +677,20 @@ class Proxy(unittest.TestCase):
         plain = self.proxied()
         if plain is not None:
             self.assertFalse(procage.run(plain, ["/usr/bin/true"], cwd=self.ws).receipt["egress_decider"])
+
+    def test_a_decider_is_offered_local_addresses_only_with_decide_local(self) -> None:
+        doc = json.loads(self.policy.to_json())
+        doc["net"] = {"proxy": []}
+        self.policy = procage.Policy.from_json(json.dumps(doc))
+        for local in (False, True):
+            asked: list[str] = []
+            c = self.proxied(decide=lambda f: asked.append(f.host) is None, decide_local=local)
+            if c is None:
+                return
+            done = self.fetch(c, f"http://127.0.0.1:{self.upstream.port}/")
+            self.assertEqual(done.returncode, 0 if local else 3, done.stdout)
+            self.assertEqual(asked, ["127.0.0.1"] if local else [])
+            self.assertEqual(done.receipt["egress_decider_local"], local)
 
     def test_a_decider_that_fails_denies(self) -> None:
         def raises(flow: procage.Flow) -> bool:

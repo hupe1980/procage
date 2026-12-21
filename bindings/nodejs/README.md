@@ -35,8 +35,9 @@ loopback). `Policy.fromJSON` loads any policy in procage's
 goes through the run's own proxy to those hosts only (the child finds it
 in `HTTP_PROXY` and `HTTPS_PROXY`); only a policy whose network is off
 takes it. `new Cage(policy, { decide: async (flow) => flow.host === "registry.npmjs.org" })`
-asks your function, once per host and run, about each other host; only
-`true` within `decideTimeoutMs` (30 000) allows. `policy.withNewPty()`
+asks your function, once per host, port and run, about each other host;
+only `true` within `decideTimeoutMs` (30 000) allows. `decideLocal: true`
+offers it loopback and private addresses too. `policy.withNewPty()`
 gives each run a terminal of its own.
 Unknown options throw `TypeError`.
 

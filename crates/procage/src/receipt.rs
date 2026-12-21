@@ -167,6 +167,10 @@ pub struct Receipt {
     /// alone does not bound its egress (its violations list the denials).
     #[serde(default)]
     pub egress_decider: bool,
+    /// True when that decider was also offered loopback and private
+    /// addresses (`CageOptions::with_local_decisions`).
+    #[serde(default)]
+    pub egress_decider_local: bool,
     /// The resource limits the run had (the policy's `limits`; `core_bytes`
     /// is always set): each holds per process, `run_memory_bytes` for the
     /// run as a whole.
@@ -432,6 +436,7 @@ pub(crate) struct CageFacts {
     relaxations: Vec<ReceiptRelaxation>,
     waivers: Vec<HardDenyClass>,
     egress_decider: bool,
+    egress_decider_local: bool,
     limits: procage_policy::Rlimits,
 }
 
@@ -439,8 +444,9 @@ impl CageFacts {
     /// These facts for a cage whose `options` may set a decider: one is in
     /// use only for a `Network::Proxy` policy.
     pub(crate) fn with_options(mut self, policy: &Policy, options: &crate::CageOptions) -> Self {
-        self.egress_decider =
-            matches!(policy.net, procage_policy::Network::Proxy(_)) && options.decides();
+        let proxied = matches!(policy.net, procage_policy::Network::Proxy(_));
+        self.egress_decider = proxied && options.decides();
+        self.egress_decider_local = proxied && options.decides_local();
         self
     }
 
@@ -475,6 +481,7 @@ impl CageFacts {
             relaxations,
             waivers: policy.waive.iter().copied().collect(),
             egress_decider: false,
+            egress_decider_local: false,
             limits: policy.limits.clone(),
         }
     }
@@ -551,6 +558,7 @@ impl RunFacts {
             relaxations: c.relaxations.clone(),
             waivers: c.waivers.clone(),
             egress_decider: c.egress_decider,
+            egress_decider_local: c.egress_decider_local,
             limits: c.limits.clone(),
             run_memory: self.run_memory,
             violations: ReceiptViolations {

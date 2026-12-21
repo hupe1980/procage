@@ -9,27 +9,27 @@
 //!   nameserver reaches it. It answers an allowed name with a **run
 //!   address** of its own from `198.18.0.0/15` (benchmarking: no real host
 //!   uses it, and the proxy refuses it), the same for the whole run;
-//!   any other name gets `REFUSED`. With a decider, a name the allowlist
-//!   does not allow is the decider's (port 0, protocol `dns`), through the
-//!   run's own [`Decisions`], so the connect that follows is not asked
-//!   again. No query ever leaves the run;
+//!   any other name does not exist (`NXDOMAIN`; musl takes no other refusal
+//!   and waits for its timeout). With a decider every name gets one: the
+//!   address grants nothing, and the connect to it is decided, at its port.
+//!   No query ever leaves the run;
 //! - the run's supervisor routes a TCP `connect` to a run address (its
-//!   name) or to an address in an allowlisted range (with a decider, any
-//!   public address) to the proxy's transparent listener, followed by a target record (the SOCKS5 address
-//!   form), and the proxy decides it as a `CONNECT`. A connect to a proxy
-//!   listener is performed as asked; any other connect is refused;
+//!   name) or to an address the proxy may reach ([`Proxy::may_reach`]) to
+//!   the proxy's transparent listener, followed by a target record (the
+//!   SOCKS5 address form), and the proxy decides it as a `CONNECT`. A
+//!   connect to a proxy listener is performed as asked; any other connect
+//!   is refused;
 //! - a datagram to any other port meets no socket and fails at once, so
 //!   HTTP/3 clients fall back to TCP.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::fd::OwnedFd;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use procage_policy::Allowlist;
-use procage_policy::net::{Host, canonical, is_public};
-use procage_proxy::{Decisions, Protocol};
+use procage_policy::net::{Host, canonical};
+use procage_proxy::Proxy;
 
 use super::sys;
 
@@ -44,9 +44,6 @@ const RANGE_SIZE: u32 = 1 << 17;
 pub(crate) const MAX_NAMES: usize = 16_384;
 /// The TTL of an answer, in seconds.
 const TTL: u32 = 300;
-/// The most queries a run's DNS waits on a decider for at once; more are
-/// dropped (the client sends again).
-pub(crate) const MAX_PENDING: usize = 64;
 
 /// Whether `ip` is in the range run addresses come from.
 pub(crate) fn is_run_address(ip: Ipv4Addr) -> bool {
@@ -95,14 +92,10 @@ impl Names {
 #[derive(Debug, Clone)]
 pub(crate) struct Route {
     pub(crate) names: Arc<Names>,
-    pub(crate) allow: Arc<Allowlist>,
+    pub(crate) proxy: Proxy,
     /// The proxy's listeners in the run's namespace (HTTP, SOCKS5), which
     /// the child reaches as asked.
     pub(crate) proxy_ports: Vec<u16>,
-    /// Whether a decider answers what the allowlist does not allow: then a
-    /// named run address and a public address go to the proxy, which
-    /// decides them.
-    pub(crate) decides: bool,
 }
 
 /// What becomes of one TCP connect of a routed run.
@@ -118,30 +111,31 @@ pub(crate) enum Routed {
 }
 
 impl Route {
-    /// Decides a TCP connect to `to`.
+    /// Decides a TCP connect to `to`. A loopback address other than the
+    /// proxy's is the caller's host's, as in a request to the proxy: the
+    /// run's own loopback serves nothing else.
     pub(crate) fn decide(&self, to: SocketAddr) -> Routed {
         let (ip, port) = (canonical(to.ip()), to.port());
-        if ip.is_loopback() {
-            return if self.proxy_ports.contains(&port) {
-                Routed::AsAsked
-            } else {
-                Routed::Refuse(SocketAddr::new(ip, port).to_string())
-            };
+        if ip.is_loopback() && self.proxy_ports.contains(&port) {
+            return Routed::AsAsked;
         }
-        match ip {
+        let (host, record) = match ip {
             IpAddr::V4(v4) if is_run_address(v4) => match self.names.name_of(v4) {
-                Some(name) if self.decides || self.allow.allows_name(&name, port) => {
-                    Routed::Relay(record_name(&name, port))
+                Some(name) => {
+                    let record = record_name(&name, port);
+                    (Host::Name(name), record)
                 }
-                Some(name) => Routed::Refuse(format!("{name}:{port}")),
-                None => Routed::Refuse(format!("{v4}:{port} (no name of this run)")),
+                None => return Routed::Refuse(format!("{v4}:{port} (no name of this run)")),
             },
-            _ if !ip.is_unspecified()
-                && (self.allow.in_range(ip) || (self.decides && is_public(ip))) =>
-            {
-                Routed::Relay(record_ip(ip, port))
+            // To the kernel this is loopback, not the address a range holds.
+            _ if ip.is_unspecified() => {
+                return Routed::Refuse(SocketAddr::new(ip, port).to_string());
             }
-            _ => Routed::Refuse(SocketAddr::new(ip, port).to_string()),
+            _ => (Host::Ip(ip), record_ip(ip, port)),
+        };
+        match self.proxy.may_reach(&host, Some(port)) {
+            Ok(()) => Routed::Relay(record),
+            Err(_) => Routed::Refuse(format!("{host}:{port}")),
         }
     }
 }
@@ -187,7 +181,7 @@ pub(crate) fn relay_address(family: i32) -> Vec<u8> {
 pub(crate) enum Reply {
     /// Sends this answer.
     Answer(Vec<u8>),
-    /// Sends this `REFUSED`, and records the name (escaped) and why.
+    /// Sends this refusal, and records the name (escaped) and why.
     Refused(Vec<u8>, String, String),
     /// Sends nothing (not a query).
     Nothing,
@@ -195,18 +189,82 @@ pub(crate) enum Reply {
 
 const NOERROR: u16 = 0;
 const FORMERR: u16 = 1;
+const NXDOMAIN: u16 = 3;
 const NOTIMP: u16 = 4;
 const REFUSED: u16 = 5;
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
 
-/// The run's answer to the datagram `query`: names `decide` allows get
+/// The resolver settings of the host the run shares: a program's resolver
+/// tries the search domains first for a name with fewer dots than `ndots`.
+#[derive(Debug, Default)]
+pub(crate) struct Search {
+    domains: Vec<String>,
+    ndots: usize,
+}
+
+impl Search {
+    /// The settings in `/etc/resolv.conf`; none when it cannot be read.
+    pub(crate) fn of_host() -> Search {
+        Search::parse(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default())
+    }
+
+    fn parse(text: &str) -> Search {
+        let mut search = Search {
+            domains: Vec::new(),
+            ndots: 1,
+        };
+        for line in text.lines() {
+            let mut words = line.split_ascii_whitespace();
+            match words.next() {
+                // The last of either wins.
+                Some("search" | "domain") => {
+                    search.domains = words
+                        .map(|d| d.trim_end_matches('.').to_ascii_lowercase())
+                        .filter(|d| !d.is_empty())
+                        .collect();
+                }
+                Some("options") => {
+                    if let Some(n) = words.filter_map(|w| w.strip_prefix("ndots:")).next_back() {
+                        search.ndots = n.parse().unwrap_or(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        search
+    }
+
+    /// Whether `name` is a name with dots and a search domain that a
+    /// resolver put behind it before trying the name itself. To answer it
+    /// would send the program to a name it did not ask for. One label and a
+    /// search domain (`git.corp.example`) is the name that was meant.
+    fn expanded(&self, name: &str) -> bool {
+        self.domains.iter().any(|domain| {
+            name.strip_suffix(domain.as_str())
+                .and_then(|rest| rest.strip_suffix('.'))
+                .is_some_and(|rest| (1..self.ndots).contains(&rest.matches('.').count()))
+        })
+    }
+}
+
+/// Whether the run's DNS answers `name`; else why not.
+fn answers(proxy: &Proxy, search: &Search, name: &str) -> Result<(), String> {
+    if !proxy.allowlist().allows_host(name) && search.expanded(name) {
+        return Err("a name with a search domain added".into());
+    }
+    proxy
+        .may_reach(&Host::Name(name.into()), None)
+        .map_err(|why| why.to_string())
+}
+
+/// The run's answer to the datagram `query`: names `judge` lets pass get
 /// their run address for `A` and an empty answer for every other type;
-/// other names `REFUSED`, with `decide`'s reason. `decide` is called only
-/// for a well-formed name. Never panics, whatever the bytes.
+/// other names `NXDOMAIN`, with its reason. `judge` is called
+/// only for a well-formed name. Never panics, whatever the bytes.
 pub(crate) fn reply(
     query: &[u8],
-    decide: impl FnOnce(&str) -> Result<(), String>,
+    judge: impl FnOnce(&str) -> Result<(), String>,
     names: &Names,
 ) -> Reply {
     let Some(head) = query.get(..12) else {
@@ -287,14 +345,14 @@ pub(crate) fn reply(
         }
         _ => {
             return Reply::Refused(
-                with_question(REFUSED, None),
+                with_question(NXDOMAIN, None),
                 shown(),
                 "not a host name".into(),
             );
         }
     };
-    if let Err(why) = decide(&host) {
-        return Reply::Refused(with_question(REFUSED, None), shown(), why);
+    if let Err(why) = judge(&host) {
+        return Reply::Refused(with_question(NXDOMAIN, None), shown(), why);
     }
     if kind != TYPE_A {
         return Reply::Answer(with_question(NOERROR, None));
@@ -302,7 +360,7 @@ pub(crate) fn reply(
     match names.address_of(&host) {
         Some(ip) => Reply::Answer(with_question(NOERROR, Some(ip))),
         None => Reply::Refused(
-            with_question(REFUSED, None),
+            with_question(NXDOMAIN, None),
             shown(),
             "too many names".into(),
         ),
@@ -317,49 +375,19 @@ pub(crate) struct Answerer {
 
 impl Answerer {
     /// Serves `socket` (bound to `0.0.0.0:53` in the run's namespace) with
-    /// the run's `decisions` and `names`; `refused` gets each refused name
-    /// and why. With a decider each query is answered on a thread of its
-    /// own (at most [`MAX_PENDING`]), so a slow decision holds only its
-    /// own name; beyond that bound a query is answered at once from the
-    /// allowlist and the run's decisions, and refused if neither knows it.
+    /// what `proxy` may reach and the run's `names`; `refused` gets each
+    /// refused name and why. Nothing here waits for a decider.
     pub(crate) fn start(
         socket: OwnedFd,
-        decisions: Decisions,
+        proxy: Proxy,
+        search: Search,
         names: Arc<Names>,
-        refused: impl Fn(String, String) + Send + Sync + 'static,
+        refused: impl Fn(String, String) + Send + 'static,
     ) -> std::io::Result<Answerer> {
         sys::prepare_dns(&socket).map_err(std::io::Error::from_raw_os_error)?;
         let socket = Arc::new(socket);
         let stop = Arc::new(AtomicBool::new(false));
-        let (s, receive, halt) = (socket.clone(), socket.clone(), stop.clone());
-        let threaded = decisions.has_decider();
-        let pending = Arc::new(AtomicUsize::new(0));
-        // `ask`: whether the decider may be asked; at the bound only the
-        // allowlist and the run's remembered decisions answer.
-        let answer = move |query: &[u8], from: &sys::QueryFrom, ask: bool| {
-            let decide = |name: &str| {
-                let host = Host::Name(name.into());
-                let settled = if ask {
-                    Some(decisions.decide(&host, 0, Protocol::Dns))
-                } else {
-                    decisions.settled(&host, 0, Protocol::Dns)
-                };
-                match settled {
-                    Some(answer) => answer.map_err(|reason| reason.to_string()),
-                    None => Err("no decision: too many pending decisions".into()),
-                }
-            };
-            let answer = match reply(query, decide, &names) {
-                Reply::Answer(a) => a,
-                Reply::Refused(a, name, why) => {
-                    refused(name, why);
-                    a
-                }
-                Reply::Nothing => return,
-            };
-            let _ = sys::send_answer(&s, &answer, from);
-        };
-        let answer = Arc::new(answer);
+        let (serving, halt) = (socket.clone(), stop.clone());
         std::thread::Builder::new()
             .name("procage-dns".into())
             .stack_size(128 * 1024)
@@ -367,29 +395,19 @@ impl Answerer {
                 let mut buf = [0u8; 512];
                 while !halt.load(Ordering::Acquire) {
                     // A timeout or an interrupted receive: check the stop.
-                    let Ok((len, from)) = sys::receive_query(&receive, &mut buf) else {
+                    let Ok((len, from)) = sys::receive_query(&serving, &mut buf) else {
                         continue;
                     };
-                    if !threaded {
-                        answer(&buf[..len], &from, true);
-                        continue;
-                    }
-                    if pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING {
-                        pending.fetch_sub(1, Ordering::AcqRel);
-                        answer(&buf[..len], &from, false);
-                        continue;
-                    }
-                    let query = buf[..len].to_vec();
-                    let (answer, done, undo) = (answer.clone(), pending.clone(), pending.clone());
-                    let spawned = std::thread::Builder::new()
-                        .name("procage-dns-decide".into())
-                        .spawn(move || {
-                            answer(&query, &from, true);
-                            done.fetch_sub(1, Ordering::AcqRel);
-                        });
-                    if spawned.is_err() {
-                        undo.fetch_sub(1, Ordering::AcqRel);
-                    }
+                    let judge = |name: &str| answers(&proxy, &search, name);
+                    let answer = match reply(&buf[..len], judge, &names) {
+                        Reply::Answer(a) => a,
+                        Reply::Refused(a, name, why) => {
+                            refused(name, why);
+                            a
+                        }
+                        Reply::Nothing => continue,
+                    };
+                    let _ = sys::send_answer(&serving, &answer, &from);
                 }
             })?;
         Ok(Answerer { stop, socket })
@@ -407,6 +425,8 @@ impl Drop for Answerer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use procage_policy::Allowlist;
+    use procage_proxy::Flow;
 
     fn query(id: u16, name: &str, kind: u16) -> Vec<u8> {
         let mut q = id.to_be_bytes().to_vec();
@@ -420,6 +440,25 @@ mod tests {
         q.extend_from_slice(&kind.to_be_bytes());
         q.extend_from_slice(&CLASS_IN.to_be_bytes());
         q
+    }
+
+    /// Whether `allow()` names `n`, as [`reply`]'s judge.
+    fn listed(n: &str) -> Result<(), String> {
+        answers(&Proxy::new(allow()), &Search::default(), n)
+    }
+
+    fn route(proxy: Proxy) -> (Arc<Names>, Route) {
+        let names = Arc::new(Names::default());
+        let route = Route {
+            names: names.clone(),
+            proxy,
+            proxy_ports: vec![3128, 1080],
+        };
+        (names, route)
+    }
+
+    fn at(ip: &str, port: u16) -> SocketAddr {
+        SocketAddr::new(ip.parse().unwrap(), port)
     }
 
     fn allow() -> Allowlist {
@@ -441,14 +480,7 @@ mod tests {
 
     #[test]
     fn allowed_names_get_their_own_stable_run_address() {
-        let (a, names) = (allow(), Names::default());
-        let ok = |n: &str| {
-            if a.allows_host(n) {
-                Ok(())
-            } else {
-                Err("not on the allowlist".to_string())
-            }
-        };
+        let (ok, names) = (listed, Names::default());
         let first = answer(reply(&query(7, "Crates.IO", TYPE_A), ok, &names));
         assert_eq!(&first[..2], &7u16.to_be_bytes());
         assert_eq!(first[3] & 0xf, 0, "NOERROR");
@@ -473,14 +505,7 @@ mod tests {
 
     #[test]
     fn other_names_are_refused_and_named() {
-        let (a, names) = (allow(), Names::default());
-        let ok = |n: &str| {
-            if a.allows_host(n) {
-                Ok(())
-            } else {
-                Err("not on the allowlist".to_string())
-            }
-        };
+        let (ok, names) = (listed, Names::default());
         for name in [
             "evil.test",
             "npmjs.org",
@@ -489,7 +514,7 @@ mod tests {
         ] {
             match reply(&query(1, name, TYPE_A), ok, &names) {
                 Reply::Refused(r, shown, _) => {
-                    assert_eq!(r[3] & 0xf, 5, "{name}");
+                    assert_eq!(r[3] & 0xf, 3, "{name}");
                     assert_eq!(shown, name);
                 }
                 other => panic!("{name}: {other:?}"),
@@ -554,16 +579,9 @@ mod tests {
 
     #[test]
     fn connects_are_routed_by_name_or_range_only() {
-        let names = Arc::new(Names::default());
-        let route = Route {
-            names: names.clone(),
-            allow: Arc::new(allow()),
-            proxy_ports: vec![3128, 1080],
-            decides: false,
-        };
+        let (names, route) = route(Proxy::new(allow()));
         let crates = names.address_of("crates.io").unwrap();
         let api = names.address_of("api.example.com").unwrap();
-        let at = |ip: &str, port: u16| SocketAddr::new(ip.parse().unwrap(), port);
         assert_eq!(
             route.decide(SocketAddr::new(crates.into(), 443)),
             Routed::Relay([&[3u8, 9][..], b"crates.io", &443u16.to_be_bytes()].concat())
@@ -605,31 +623,23 @@ mod tests {
     }
 
     #[test]
-    fn a_decided_query_is_answered_or_refused_with_its_reason() {
+    fn a_refused_name_does_not_exist_and_has_its_reason() {
         let names = Names::default();
-        let mut asked = Vec::new();
-        let decide = |n: &str| {
-            asked.push(n.to_string());
-            Err("denied by the caller's decision".to_string())
+        let mut judged = Vec::new();
+        let judge = |n: &str| {
+            judged.push(n.to_string());
+            Err("why".to_string())
         };
-        match reply(&query(1, "Denied.Test.", TYPE_A), decide, &names) {
+        match reply(&query(1, "Other.Test.", TYPE_A), judge, &names) {
             Reply::Refused(r, shown, why) => {
-                assert_eq!(r[3] & 0xf, 5);
-                assert_eq!(shown, "Denied.Test");
-                assert_eq!(why, "denied by the caller's decision");
+                assert_eq!(r[3] & 0xf, 3);
+                assert_eq!((shown.as_str(), why.as_str()), ("Other.Test", "why"));
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(asked, ["denied.test"], "decided as the canonical name");
-        let a = answer(reply(&query(2, "yes.test", TYPE_A), |_| Ok(()), &names));
-        assert_eq!(&a[a.len() - 4..], &[198, 18, 0, 1]);
-        // Malformed or non-name questions never reach the decision.
+        assert_eq!(judged, ["other.test"], "judged as the canonical name");
         for name in ["10.1.2.3", "a%b"] {
-            let r = reply(
-                &query(3, name, TYPE_A),
-                |_| panic!("decided {name}"),
-                &names,
-            );
+            let r = reply(&query(3, name, TYPE_A), |_| panic!("judged {name}"), &names);
             assert!(
                 !matches!(r, Reply::Answer(ref a) if a[3] & 0xf == 0),
                 "{name}"
@@ -638,92 +648,90 @@ mod tests {
     }
 
     #[test]
-    fn pending_decisions_are_bounded_and_listed_names_still_answered() {
-        use std::net::{TcpListener, UdpSocket};
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::{Condvar, Mutex};
-        use std::time::{Duration, Instant};
-        let calls = Arc::new(AtomicUsize::new(0));
-        let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let (c, g) = (calls.clone(), gate.clone());
-        let proxy =
-            procage_proxy::Proxy::new(allow()).with_decider(move |_: &procage_proxy::Flow| {
-                c.fetch_add(1, Ordering::SeqCst);
-                let (open, cv) = &*g;
-                let _ =
-                    cv.wait_timeout_while(open.lock().unwrap(), Duration::from_secs(10), |o| !*o);
-                false
-            });
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let run = proxy
-            .serve(vec![(Protocol::Http, listener)], |_| {})
-            .unwrap();
-        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let at = server.local_addr().unwrap();
-        let refused = Arc::new(Mutex::new(Vec::new()));
-        let r = refused.clone();
-        let _answerer = Answerer::start(
-            OwnedFd::from(server),
-            run.decisions(),
-            Arc::new(Names::default()),
-            move |name, why| r.lock().unwrap().push((name, why)),
-        )
-        .unwrap();
-        let client = UdpSocket::bind("127.0.0.1:0").unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        for i in 0..80u16 {
-            client
-                .send_to(&query(i, &format!("n{i}.test"), TYPE_A), at)
-                .unwrap();
+    fn with_a_decider_every_name_is_answered_and_none_is_asked_about() {
+        let proxy = Proxy::new(allow()).with_decider(|f: &Flow| panic!("asked about {f:?}"));
+        let search = Search::default();
+        for name in ["crates.io", "other.test", "git"] {
+            assert_eq!(answers(&proxy, &search, name), Ok(()), "{name}");
         }
-        let start = Instant::now();
-        while calls.load(Ordering::SeqCst) < MAX_PENDING && start.elapsed() < Duration::from_secs(5)
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // The 16 beyond the bound: refused at once, never asked.
-        let mut buf = [0u8; 512];
-        for _ in 0..16 {
-            let (len, _) = client.recv_from(&mut buf).unwrap();
-            assert_eq!(buf[3] & 0xf, 5, "{:?}", &buf[..len]);
-        }
-        // A listed name is answered at once.
-        client
-            .send_to(&query(100, "crates.io", TYPE_A), at)
-            .unwrap();
-        let (len, _) = client.recv_from(&mut buf).unwrap();
         assert_eq!(
-            (u16::from_be_bytes([buf[0], buf[1]]), buf[3] & 0xf),
-            (100, 0)
+            answers(&proxy, &search, "localhost"),
+            Err("127.0.0.1 is not public".into())
         );
-        assert_eq!(&buf[len - 4..len - 2], &[198, 18]);
-        assert_eq!(calls.load(Ordering::SeqCst), MAX_PENDING);
-        assert!(
-            refused
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|(_, why)| why == "no decision: too many pending decisions")
+    }
+
+    #[test]
+    fn a_search_expansion_does_not_exist() {
+        let cluster = Search::parse(
+            "# comment\nnameserver 10.96.0.10\ndomain old.example\n\
+             search default.svc.cluster.local svc.cluster.local Corp.Example.\n\
+             options timeout:2 ndots:5\n",
         );
-        let (open, cv) = &*gate;
-        *open.lock().unwrap() = true;
-        cv.notify_all();
+        let asks = Proxy::new(Allowlist::new(["db.prod.corp.example"]).unwrap())
+            .with_decider(|_: &Flow| true);
+        for expansion in [
+            "api.example.com.default.svc.cluster.local",
+            "api.example.com.svc.cluster.local",
+            "api.example.com.corp.example",
+        ] {
+            assert!(answers(&asks, &cluster, expansion).is_err(), "{expansion}");
+        }
+        for asked in [
+            "api.example.com",
+            // One label: the expansion is what was meant.
+            "git.corp.example",
+            "corp.example",
+            "notcorp.example",
+            // Listed.
+            "db.prod.corp.example",
+            // As many dots as `ndots`: tried as it is.
+            "a.b.c.d.e.f.corp.example",
+        ] {
+            assert_eq!(answers(&asks, &cluster, asked), Ok(()), "{asked}");
+        }
+        // The default, `ndots:1`: names with a dot are tried as they are.
+        let desk = Search::parse("search corp.example\n");
+        assert_eq!(answers(&asks, &desk, "ci.git.corp.example"), Ok(()));
+        for odd in ["", "search", "options ndots:x", "search .\noptions"] {
+            assert!(!Search::parse(odd).expanded("a.b.c"), "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn with_local_decisions_loopback_and_private_go_to_the_proxy() {
+        let (_, route) = route(
+            Proxy::new(allow())
+                .with_decider(|_: &Flow| false)
+                .with_local_decisions(),
+        );
+        for asked in [
+            at("127.0.0.1", 3000),
+            at("::1", 3000),
+            at("192.168.1.10", 80),
+            at("fd00::1", 443),
+        ] {
+            assert!(matches!(route.decide(asked), Routed::Relay(_)), "{asked}");
+        }
+        assert_eq!(route.decide(at("127.0.0.1", 3128)), Routed::AsAsked);
+        for refused in [
+            at("169.254.169.254", 80),
+            at("fd00:ec2::254", 80),
+            at("0.0.0.0", 3000),
+            at("::", 3000),
+            at("198.18.0.99", 443),
+        ] {
+            assert!(
+                matches!(route.decide(refused), Routed::Refuse(_)),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
     fn with_a_decider_named_and_public_addresses_go_to_the_proxy() {
-        let names = Arc::new(Names::default());
-        let route = Route {
-            names: names.clone(),
-            allow: Arc::new(allow()),
-            proxy_ports: vec![3128, 1080],
-            decides: true,
-        };
+        let (names, route) = route(Proxy::new(allow()).with_decider(|_: &Flow| false));
         let api = names.address_of("api.example.com").unwrap();
         let other = names.address_of("other.test").unwrap();
-        let at = |ip: &str, port: u16| SocketAddr::new(ip.parse().unwrap(), port);
         // Any port of a named run address: the proxy decides the name.
         assert_eq!(
             route.decide(SocketAddr::new(api.into(), 80)),

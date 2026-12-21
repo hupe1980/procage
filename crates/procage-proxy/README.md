@@ -3,7 +3,7 @@
 An egress proxy with a domain allowlist for sandboxed processes and AI
 agents: HTTP `CONNECT`, plain HTTP and SOCKS5. Each request's host is
 parsed once into a canonical value, checked against the allowlist,
-resolved after the check, and connected only at an address it checked
+resolved after the check, and connected only at addresses it checked
 (private, loopback and cloud-metadata addresses need an allowlisted
 range). It never terminates TLS. There is no allow-all.
 
@@ -28,10 +28,11 @@ let run = proxy.serve(vec![(Protocol::Http, listener)], |refusal| {
 // closes the listener and every connection.
 ```
 
-`Proxy::with_decider` asks your code about each host the allowlist does
-not allow, once per host: a canonical bare host (a name or IP literal),
-port and protocol. Anything but an allow denies; addresses that are not
-public stay refused.
+`Proxy::with_decider` asks your code about what the allowlist does
+not allow, once per host and port: a canonical bare host (a name or IP
+literal), port and protocol. Anything but an allow denies; addresses that
+are not public stay refused, unless `with_local_decisions` offers it
+loopback and private ones too.
 
 The allowlist binds host names, not content: an allowed host that serves
 other sites (shared hosting, domain fronting) is reachable with whatever

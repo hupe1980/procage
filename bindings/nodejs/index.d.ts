@@ -130,16 +130,15 @@ export type Relaxation =
   | `waive:${string}`;
 
 /**
- * A flow the allowlist does not allow, offered to `decide`. `host` alone is
- * a stable permission key: lowercase, no trailing dot, A-labels, IPv6
+ * A flow the allowlist does not allow, offered to `decide`. `host` is the
+ * same on every route: lowercase, no trailing dot, A-labels, IPv6
  * without brackets, never with the port.
  */
 export interface Flow {
   readonly host: string;
-  /** 0 for a DNS query. */
   readonly port: number;
-  /** `http` (CONNECT or plain HTTP), `socks5`, `transparent` (Linux T1) or `dns` (Linux T1). */
-  readonly protocol: "http" | "socks5" | "transparent" | "dns";
+  /** `http` (CONNECT or plain HTTP), `socks5` or `transparent` (Linux T1). */
+  readonly protocol: "http" | "socks5" | "transparent";
   /** The run's id (its process id). */
   readonly run: number;
 }
@@ -162,13 +161,19 @@ export interface CageOptions {
    */
   cgroup?: string | URL;
   /**
-   * Asked once per host and run about each flow of a proxied policy its
+   * Asked once per host, port and run about each flow of a proxied policy its
    * allowlist does not allow. Only `true` in time allows; `false`, another
    * value, a throw, a rejection or the timeout denies.
    */
   decide?: (flow: Flow) => boolean | Promise<boolean>;
   /** How long `decide` may take, in milliseconds (30 000). */
   decideTimeoutMs?: number;
+  /**
+   * Offer `decide` loopback, private and unique local addresses and
+   * `localhost` too (off: refused unasked). They are this host's. Another
+   * name that resolves to one stays refused.
+   */
+  decideLocal?: boolean;
 }
 
 export interface SpawnOptions {
@@ -299,6 +304,8 @@ export interface Receipt {
   enforced_as_written?: boolean;
   /** Whether the run's egress proxy asked a decider. */
   egress_decider?: boolean;
+  /** Whether that decider was offered local addresses (`decideLocal`). */
+  egress_decider_local?: boolean;
   violations?: { coverage?: string; reason?: string; complete?: boolean; count?: number; dropped?: number };
   exit?: { code?: number; signal?: number; ended_by_caller?: boolean };
   audit?: Record<string, unknown>;
@@ -349,6 +356,8 @@ export interface RunOptions extends SpawnOptions {
   decide?: CageOptions["decide"];
   /** With a policy: the cage's `decideTimeoutMs`. */
   decideTimeoutMs?: number;
+  /** With a policy: the cage's `decideLocal`. */
+  decideLocal?: boolean;
 }
 
 /** Runs `command` caged to the end. */

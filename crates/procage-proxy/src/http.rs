@@ -130,10 +130,11 @@ fn parse(head: &[u8]) -> Result<Request, (Vec<u8>, String)> {
 }
 
 fn refuse(shared: &Shared, client: &mut TcpStream, host: &[u8], port: u16, reason: Reason) {
-    let status = if matches!(reason, Reason::Malformed(_)) {
-        400
-    } else {
-        403
+    let status = match reason {
+        Reason::Malformed(_) => 400,
+        // Allowed, and the network's fault.
+        Reason::Unresolved | Reason::Unreachable(_) => 502,
+        _ => 403,
     };
     answer(client, status, &reason.to_string());
     shared.refuse(Refusal {
@@ -148,6 +149,7 @@ fn answer(client: &mut TcpStream, status: u16, text: &str) {
     let phrase = match status {
         400 => "Bad Request",
         403 => "Forbidden",
+        502 => "Bad Gateway",
         _ => "Request Header Fields Too Large",
     };
     let body = format!("procage-proxy: {text}\n");

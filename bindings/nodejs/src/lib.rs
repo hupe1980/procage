@@ -247,6 +247,8 @@ pub struct CageOptionsJs {
     pub cgroup: Option<String>,
     /// How long the decider may take, in milliseconds (30 000).
     pub decide_timeout_ms: Option<f64>,
+    /// Offer the decider loopback and private addresses too.
+    pub decide_local: Option<bool>,
 }
 
 /// A flow the egress allowlist does not allow, offered to the cage's
@@ -256,9 +258,9 @@ pub struct CageOptionsJs {
 pub struct FlowJs {
     /// The host: lowercase, no trailing dot, A-labels, IPv6 without brackets.
     pub host: String,
-    /// The port; 0 for a DNS query.
+    /// The port.
     pub port: u16,
-    /// `http`, `socks5`, `transparent` or `dns`.
+    /// `http`, `socks5` or `transparent`.
     pub protocol: String,
     /// The run's id (its process id).
     pub run: u32,
@@ -391,6 +393,7 @@ impl Cage {
             policy_in_receipt: None,
             cgroup: None,
             decide_timeout_ms: None,
+            decide_local: None,
         });
         let lower = common::lower_options(
             o.accept_spawn_snapshot.unwrap_or(false),
@@ -425,6 +428,9 @@ impl Cage {
                 timeout: Duration::from_secs_f64(ms / 1000.0),
                 pending: AtomicUsize::new(0),
             });
+        }
+        if o.decide_local.unwrap_or(false) {
+            options = options.with_local_decisions();
         }
         let names = o.relax.unwrap_or_default();
         let (inner, relaxed) = if names.is_empty() {

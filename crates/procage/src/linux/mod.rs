@@ -724,13 +724,12 @@ impl Cage {
                                 net.route = run_names.as_ref().zip(self.proxied.as_ref()).map(
                                     |(names, p)| transparent::Route {
                                         names: names.clone(),
-                                        allow: Arc::new(p.allowlist().clone()),
+                                        proxy: p.proxy().clone(),
                                         proxy_ports: p
                                             .protocols()
                                             .iter()
                                             .map(|&(_, port)| port)
                                             .collect(),
-                                        decides: p.decides(),
                                     },
                                 );
                             }
@@ -926,8 +925,7 @@ impl Cage {
                     child::Reporting::On { record, .. } => Some(record.clone()),
                     _ => None,
                 };
-                // The DNS socket comes last; the answerer decides through
-                // the run's own decisions, so the proxy serves first.
+                // The DNS socket comes last.
                 let dns = match run_names {
                     Some(names) => match sys::receive(&socket) {
                         Ok(sys::HandOver::Listener { listener, .. }) => Some((names, listener)),
@@ -936,11 +934,12 @@ impl Cage {
                     None => None,
                 };
                 let run = proxied.serve(listeners, record.clone(), inner.pid());
-                if let (Some((names, listener)), Some(run)) = (dns, &run) {
+                if let (Some((names, listener)), Some(_)) = (dns, &run) {
                     let sink = record;
                     let answerer = transparent::Answerer::start(
                         listener,
-                        run.decisions(),
+                        proxied.proxy().clone(),
+                        transparent::Search::of_host(),
                         names,
                         move |name, why| {
                             if let Some(sink) = &sink {

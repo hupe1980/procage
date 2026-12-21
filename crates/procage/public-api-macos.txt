@@ -343,6 +343,7 @@ pub procage::receipt::Receipt::backend: procage::receipt::ReceiptBackend
 pub procage::receipt::Receipt::base: procage_policy::policy::Base
 pub procage::receipt::Receipt::base_revision: core::option::Option<alloc::string::String>
 pub procage::receipt::Receipt::egress_decider: bool
+pub procage::receipt::Receipt::egress_decider_local: bool
 pub procage::receipt::Receipt::enforced_as_written: bool
 pub procage::receipt::Receipt::exit: procage::receipt::ReceiptExit
 pub procage::receipt::Receipt::grants: alloc::vec::Vec<alloc::string::String>
@@ -1313,6 +1314,7 @@ pub fn procage::CageOptions::lower_options(&self) -> &procage_policy::lower::Low
 pub fn procage::CageOptions::with_handoff_audit(self) -> Self
 pub fn procage::CageOptions::with_link_audit(self, procage::audit::LinkAudit) -> Self
 pub fn procage::CageOptions::with_link_exemption(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn procage::CageOptions::with_local_decisions(self) -> Self
 pub fn procage::CageOptions::with_lower(self, procage_policy::lower::LowerOptions) -> Self
 pub fn procage::CageOptions::with_output_limit(self, usize) -> Self
 pub fn procage::CageOptions::with_policy_in_receipt(self) -> Self
@@ -1489,6 +1491,7 @@ pub procage::Receipt::backend: procage::receipt::ReceiptBackend
 pub procage::Receipt::base: procage_policy::policy::Base
 pub procage::Receipt::base_revision: core::option::Option<alloc::string::String>
 pub procage::Receipt::egress_decider: bool
+pub procage::Receipt::egress_decider_local: bool
 pub procage::Receipt::enforced_as_written: bool
 pub procage::Receipt::exit: procage::receipt::ReceiptExit
 pub procage::Receipt::grants: alloc::vec::Vec<alloc::string::String>

@@ -3241,7 +3241,10 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let udp = host_udp.local_addr().unwrap().port();
-    let p = proxied::allowing(policy(), &["allowed.test", "127.0.0.1"]);
+    // Loopback in a range is an allowed destination, so only the control
+    // has one: its echo host listens there.
+    let p = proxied::allowing(policy(), &["allowed.test"]);
+    let ranged = proxied::allowing(policy(), &["allowed.test", "127.0.0.1"]);
     let direct = [
         format!("tcp:127.0.0.1:{forbidden}"),
         format!("tcp:[::1]:{forbidden}"),
@@ -3313,7 +3316,7 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         // Controls: both listeners, blocking and not.
         let socks = proxied::hex(b"allowed.test");
         let control = run_in(
-            &cage,
+            &proxy_cage(&ranged, tier, false),
             &format!("via-http:allowed.test:{port};via-socks:{socks}|{port}"),
             &SpawnArgs::new(),
         );

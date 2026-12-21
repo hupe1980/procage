@@ -35,8 +35,9 @@ fn public_v4(a: Ipv4Addr) -> bool {
         || b0 == 0
         // Shared address space (carrier-grade NAT).
         || (b0 == 100 && (b1 & 0xc0) == 64)
-        // IETF protocol assignments.
+        // IETF protocol assignments, and the retired 6to4 relays.
         || (b0 == 192 && b1 == 0 && b2 == 0)
+        || (b0 == 192 && b1 == 88 && b2 == 99)
         // Benchmarking.
         || (b0 == 198 && (b1 & 0xfe) == 18)
         // Reserved.
@@ -53,17 +54,17 @@ fn public_v6(a: Ipv6Addr) -> bool {
         let [h, l] = [s[6].to_be_bytes(), s[7].to_be_bytes()];
         return public_v4(Ipv4Addr::new(h[0], h[1], l[0], l[1]));
     }
-    !(a.is_unspecified()
-        || a.is_loopback()
-        || a.is_multicast()
-        // Unique local (fc00::/7), with the AWS metadata address fd00:ec2::254.
-        || (s[0] & 0xfe00) == 0xfc00
-        // Link-local.
-        || (s[0] & 0xffc0) == 0xfe80
-        // Documentation.
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
-        // IPv4-compatible (deprecated) and other ::/96 forms.
-        || s[..6] == [0; 6])
+    // Global unicast (2000::/3) is all that is assigned; every special
+    // range outside it (loopback, unique and link-local, multicast, local
+    // NAT64, discard) is not public.
+    (s[0] & 0xe000) == 0x2000
+        // IETF protocol assignments (2001::/23), Teredo and ORCHID included.
+        && !(s[0] == 0x2001 && s[1] < 0x0200)
+        // Documentation (2001:db8::/32, 3fff::/20).
+        && !(s[0] == 0x2001 && s[1] == 0x0db8)
+        && !(s[0] == 0x3fff && s[1] < 0x1000)
+        // 6to4: carries an IPv4 destination.
+        && s[0] != 0x2002
 }
 
 /// A request's host, in its one canonical form.
@@ -633,12 +634,26 @@ mod tests {
             "ff02::1",
             "2001:db8::1",
             "::127.0.0.1",
+            "192.88.99.1",
+            "2002:7f00:1::1",
+            "2002:a9fe:a9fe::1",
+            "64:ff9b:1::7f00:1",
+            "2001:0:7f00:1::1",
+            "2001:20::1",
+            "3fff::1",
+            "fec0::1",
+            "100::1",
+            "5f00::1",
         ] {
             assert!(!is_public(s.parse().unwrap()), "{s}");
         }
         for s in [
             "93.184.215.14",
             "2606:4700::1111",
+            "2001:200::1",
+            "2001:4860:4860::8888",
+            "2a00:1450:4001::1",
+            "3fff:1000::1",
             "::ffff:8.8.8.8",
             "64:ff9b::808:808",
         ] {

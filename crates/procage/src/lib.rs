@@ -218,8 +218,8 @@
 //! of its own (feature `proxy`, on by default; [`proxy`]) and no other route,
 //! on macOS and both Linux tiers. On tier T1 programs that ignore the proxy
 //! variables are routed through it too. A decider
-//! (`CageOptions::with_proxy_decider`) can allow, once per host and run,
-//! hosts the allowlist does not name. Refusals are in the run's violations.
+//! (`CageOptions::with_proxy_decider`) can allow, once per host, port and
+//! run, what the allowlist does not name. Refusals are in the run's violations.
 //!
 //! # Async (tokio)
 //!

@@ -475,7 +475,7 @@ fn recording(
 }
 
 #[test]
-fn a_decider_answers_once_per_host_what_the_list_does_not_allow() {
+fn a_decider_answers_once_what_the_list_does_not_allow() {
     let port = echo();
     let script = Script::default()
         .with("listed.test", &["127.0.0.1"])
@@ -744,48 +744,158 @@ fn a_decision_that_comes_after_the_run_ended_opens_nothing() {
 }
 
 #[test]
-fn a_query_and_the_connection_after_it_are_one_decision() {
-    let port = echo();
-    let script = Script::default().with("q.test", &["127.0.0.1"]);
-    let (decider, asked) = recording(|f| Ok(f.host == "q.test"));
-    let proxy = Proxy::new(Allowlist::new(["127.0.0.1", "port.test:443"]).unwrap())
-        .with_resolver(script)
-        .with_decider(decider);
-    let served = serve(&proxy);
-    let decisions = served.run.decisions();
-    assert!(decisions.has_decider());
-    let q = Host::Name("q.test".into());
-    assert_eq!(decisions.decide(&q, 0, Protocol::Dns), Ok(()));
-    let mut s = served.transparent();
-    s.write_all(&record(3, b"q.test", port)).unwrap();
-    round_trip(&mut s);
-    // A listed name with a port: a query is listed, another port is asked.
-    let p = Host::Name("port.test".into());
-    assert_eq!(decisions.decide(&p, 0, Protocol::Dns), Ok(()));
-    assert_eq!(
-        decisions.decide(&p, 80, Protocol::Transparent),
-        Err(Reason::Denied)
+fn an_allowed_port_opens_no_other_port_of_the_host() {
+    let (web, dot) = (echo(), echo());
+    let script = Script::default().with("dns.test", &["127.0.0.1"]);
+    let (decider, asked) = recording(move |f| Ok(f.port != dot));
+    let served = serve(
+        &Proxy::new(Allowlist::new(["127.0.0.0/8"]).unwrap())
+            .with_resolver(script.clone())
+            .with_decider(decider),
     );
+    let mut s = served.http();
+    assert_eq!(
+        http_connect(&mut s, &format!("dns.test:{web}")),
+        "HTTP/1.1 200 Connection established"
+    );
+    let mut s = served.http();
+    assert_eq!(
+        http_connect(&mut s, &format!("dns.test:{dot}")),
+        "HTTP/1.1 403 Forbidden"
+    );
+    let mut s = served.transparent();
+    s.write_all(&record(3, b"dns.test", dot)).unwrap();
+    assert!(closed_silently(&mut s));
+    // The denied port closes no other.
+    let mut s = served.transparent();
+    s.write_all(&record(3, b"dns.test", web)).unwrap();
+    round_trip(&mut s);
     assert_eq!(
         asked.hosts(),
         vec![
-            ("q.test".into(), 0, Protocol::Dns),
-            ("port.test".into(), 80, Protocol::Transparent),
+            ("dns.test".into(), web, Protocol::Http),
+            ("dns.test".into(), dot, Protocol::Http),
         ]
     );
-    assert_eq!(Protocol::Dns.to_string(), "dns");
+    assert_eq!(script.queries(), 2, "a denied port is never resolved for");
 }
 
 #[test]
-fn no_listener_serves_dns() {
-    let proxy = Proxy::new(Allowlist::new(["a.test"]).unwrap());
-    let err = proxy
-        .serve(
-            vec![(Protocol::Dns, TcpListener::bind("127.0.0.1:0").unwrap())],
-            |_| {},
+fn a_host_is_reached_at_the_first_address_that_accepts() {
+    let port = echo();
+    let script = Script::default()
+        .with("dead-first.test", &["::1", "127.0.0.2", "127.0.0.1"])
+        .with("inward-first.test", &["10.0.0.1", "127.0.0.1"])
+        .with("dead.test", &["::1"]);
+    let served = serve(
+        &Proxy::new(
+            Allowlist::new([
+                "dead-first.test",
+                "inward-first.test",
+                "dead.test",
+                "gone.test",
+                "127.0.0.0/8",
+                "[::1]",
+            ])
+            .unwrap(),
         )
-        .unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        .with_resolver(script),
+    );
+    for name in ["dead-first.test", "inward-first.test"] {
+        let start = Instant::now();
+        let mut s = served.http();
+        assert_eq!(
+            http_connect(&mut s, &format!("{name}:{port}")),
+            "HTTP/1.1 200 Connection established",
+            "{name}"
+        );
+        round_trip(&mut s);
+        assert!(start.elapsed() < Duration::from_secs(2), "{name}");
+    }
+    // A failure of the network is told from a refusal.
+    for (name, reason, code) in [
+        (
+            "dead.test",
+            Reason::Unreachable(std::io::ErrorKind::ConnectionRefused),
+            5,
+        ),
+        ("gone.test", Reason::Unresolved, 4),
+    ] {
+        let mut s = served.http();
+        assert_eq!(
+            http_connect(&mut s, &format!("{name}:{port}")),
+            "HTTP/1.1 502 Bad Gateway"
+        );
+        let mut s = served.socks();
+        assert_eq!(socks_domain(&mut s, name.as_bytes(), port), code);
+        assert_eq!(served.refusals().last().unwrap().reason, reason);
+    }
+}
+
+#[test]
+fn local_addresses_are_offered_only_when_asked_for_as_themselves() {
+    let port = echo();
+    let script = Script::default()
+        .with("localhost", &["::1", "127.0.0.1"])
+        .with("inward.test", &["10.0.0.1", "127.0.0.1"]);
+    let targets = |local: bool| {
+        let (decider, asked) = recording(|f| Ok(f.host != "10.0.0.1"));
+        let mut proxy = Proxy::new(Allowlist::new(Vec::<String>::new()).unwrap())
+            .with_resolver(script.clone())
+            .with_decider(decider);
+        if local {
+            proxy = proxy.with_local_decisions();
+        }
+        let served = serve(&proxy);
+        let codes: Vec<String> = [
+            format!("127.0.0.1:{port}"),
+            format!("localhost:{port}"),
+            "10.0.0.1:443".into(),
+            format!("inward.test:{port}"),
+            "169.254.169.254:80".into(),
+            "[fd00:ec2::254]:80".into(),
+            "0.0.0.0:80".into(),
+            "198.18.0.1:80".into(),
+        ]
+        .iter()
+        .map(|t| http_connect(&mut served.http(), t)[9..12].to_string())
+        .collect();
+        let hosts: Vec<String> = asked.hosts().into_iter().map(|(h, _, _)| h).collect();
+        (codes, hosts)
+    };
+    let (codes, hosts) = targets(false);
+    assert!(codes.iter().all(|c| c == "403"), "{codes:?}");
+    assert_eq!(hosts, ["inward.test"], "no question it could not honour");
+    let (codes, hosts) = targets(true);
+    assert_eq!(
+        codes,
+        ["200", "200", "403", "403", "403", "403", "403", "403"]
+    );
+    assert_eq!(hosts, ["127.0.0.1", "localhost", "10.0.0.1", "inward.test"]);
+}
+
+#[test]
+fn may_reach_says_what_is_refused_unasked() {
+    let name = |n: &str| Host::Name(n.into());
+    let list = || Allowlist::new(["port.test:443", "10.1.0.0/16"]).unwrap();
+    let plain = Proxy::new(list()).with_local_decisions();
+    assert_eq!(plain.may_reach(&name("port.test"), None), Ok(()));
+    assert_eq!(plain.may_reach(&name("port.test"), Some(443)), Ok(()));
+    assert_eq!(
+        plain.may_reach(&name("port.test"), Some(80)),
+        Err(Reason::NotAllowed)
+    );
+    let ip = |s: &str| Host::Ip(s.parse().unwrap());
+    assert_eq!(plain.may_reach(&ip("10.1.2.3"), Some(22)), Ok(()));
+    assert_eq!(
+        plain.may_reach(&ip("127.0.0.1"), Some(22)),
+        Err(Reason::Address("127.0.0.1".parse().unwrap())),
+        "without a decider the option offers nothing"
+    );
+    let asks = Proxy::new(list()).with_decider(|_: &Flow| false);
+    assert_eq!(asks.may_reach(&name("port.test"), Some(80)), Ok(()));
+    assert_eq!(asks.may_reach(&name("any.test"), None), Ok(()));
+    assert!(asks.may_reach(&name("a.localhost"), None).is_err());
 }
 
 /// The cost of a decision (SC-002, SC-003): run with
@@ -826,29 +936,4 @@ fn measure_decisions() {
     println!(
         "median CONNECT: listed, no decider {none:?}; listed, decider {with:?}; decided first time {first:?}; remembered {again:?}"
     );
-    // The decision step alone.
-    let served = serve(&base().with_decider(|_: &Flow| true));
-    let d = served.run.decisions();
-    let hosts: Vec<Host> = (0..10_000)
-        .map(|i| Host::Name(format!("n{i}.test")))
-        .collect();
-    let start = Instant::now();
-    for h in &hosts {
-        d.decide(h, 443, Protocol::Http).unwrap();
-    }
-    let first = start.elapsed() / 10_000;
-    let start = Instant::now();
-    for _ in 0..100 {
-        for h in &hosts[..1000] {
-            d.decide(h, 443, Protocol::Http).unwrap();
-        }
-    }
-    let again = start.elapsed() / 100_000;
-    let listed = Host::Name("listed.test".into());
-    let start = Instant::now();
-    for _ in 0..100_000 {
-        d.decide(&listed, 443, Protocol::Http).unwrap();
-    }
-    let fast = start.elapsed() / 100_000;
-    println!("decision step: listed {fast:?}; first time {first:?}; remembered {again:?}");
 }

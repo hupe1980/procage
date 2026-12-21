@@ -55,16 +55,10 @@ impl Proxied {
         &self.protocols
     }
 
-    /// The allowlist.
+    /// The proxy.
     #[cfg(target_os = "linux")]
-    pub(crate) fn allowlist(&self) -> &procage_policy::Allowlist {
-        self.proxy.allowlist()
-    }
-
-    /// Whether a decider answers what the allowlist does not allow.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn decides(&self) -> bool {
-        self.proxy.has_decider()
+    pub(crate) fn proxy(&self) -> &Proxy {
+        &self.proxy
     }
 
     /// Serves the run's listeners for run `run` (its first process id);

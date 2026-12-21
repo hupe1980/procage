@@ -1,7 +1,7 @@
 //! SOCKS5 (RFC 1928): no authentication, `CONNECT` only, IPv4, domain and
 //! IPv6 addresses.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 
 use crate::{Host, Protocol, Reason, Refusal, Shared, shown};
@@ -10,6 +10,7 @@ use procage_policy::net::canonical;
 const SUCCEEDED: u8 = 0;
 const NOT_ALLOWED: u8 = 2;
 const HOST_UNREACHABLE: u8 = 4;
+const CONNECTION_REFUSED: u8 = 5;
 const COMMAND_NOT_SUPPORTED: u8 = 7;
 const ADDRESS_NOT_SUPPORTED: u8 = 8;
 
@@ -68,7 +69,8 @@ pub(crate) fn handshake(shared: &Shared, client: &mut TcpStream) -> Option<(TcpS
         }
         Err(reason) => {
             let code = match reason {
-                Reason::Unresolved => HOST_UNREACHABLE,
+                Reason::Unreachable(ErrorKind::ConnectionRefused) => CONNECTION_REFUSED,
+                Reason::Unresolved | Reason::Unreachable(_) => HOST_UNREACHABLE,
                 _ => NOT_ALLOWED,
             };
             refuse(client, host.to_string().as_bytes(), code, reason);

@@ -41,8 +41,9 @@ any policy in procage's
 network goes through the run's own proxy to those hosts only (the child
 finds it in `HTTP_PROXY` and `HTTPS_PROXY`); only a policy whose network is
 off takes it. `Cage(policy, decide=lambda flow: flow.host == "pypi.org")`
-asks your callable, once per host and run, about each other host; only
-`True` within `decide_timeout` (30 s) allows. `policy.with_new_pty()` gives
+asks your callable, once per host, port and run, about each other host;
+only `True` within `decide_timeout` (30 s) allows. `decide_local=True`
+offers it loopback and private addresses too. `policy.with_new_pty()` gives
 each run a terminal of its own.
 
 ## Runs

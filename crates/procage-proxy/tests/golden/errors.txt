@@ -16,6 +16,9 @@ Reason::Busy
 Reason::Denied
   plain: denied by the caller's decision
 
+Reason::Unreachable
+  plain: cannot connect: connection refused
+
 Reason::Undecided
   plain: no decision: the decider timed out
 
@@ -37,5 +40,8 @@ Refusal::Busy
 Refusal::Denied
   plain: transparent example.com:443 refused: denied by the caller's decision
 
+Refusal::Unreachable
+  plain: http example.com:443 refused: cannot connect: connection refused
+
 Refusal::Undecided
-  plain: http example.com:443 refused: no decision: the decider timed out
+  plain: socks5 example.com:443 refused: no decision: the decider timed out

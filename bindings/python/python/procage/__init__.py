@@ -164,6 +164,8 @@ class Receipt(TypedDict, total=False):
     """True when `Cage(..., decide=...)` could allow hosts the policy's proxy
     allowlist does not name: the policy digest alone does not bound the
     run's egress."""
+    egress_decider_local: bool
+    """True when it was offered local addresses (`decide_local=True`)."""
     violations: ReceiptViolations
     exit: ReceiptExit
     audit: dict[str, Any]
@@ -246,13 +248,15 @@ class Cage:
     process's cgroup. A policy the host cannot enforce raises
     `CapabilityGapError`.
 
-    `decide` answers, for a `Policy.with_proxy` policy, each host the
+    `decide` answers, for a `Policy.with_proxy` policy, what the
     allowlist does not allow: called with a `Flow` (`host`, `port`,
-    `protocol`, `run`) once per host per run, before the name is resolved,
-    on a thread of its own; only `True` allows. An exception, any other
+    `protocol`, `run`) once per host, port and run, before the name is
+    resolved, on a thread of its own; only `True` allows. An exception, any other
     value, or no answer within `decide_timeout` seconds denies the flow
     (recorded in the violations), and the next flow asks again. Addresses
-    that are not public stay refused whatever it answers.
+    that are not public are refused unasked; `decide_local=True` offers it
+    loopback, private and unique local ones and `localhost` too (this
+    host's), but no other name that resolves to one.
     """
 
     def __init__(
@@ -267,6 +271,7 @@ class Cage:
         cgroup: str | os.PathLike[str] | None = None,
         decide: Callable[[Flow], bool] | None = None,
         decide_timeout: float = 30.0,
+        decide_local: bool = False,
     ) -> None:
         self._native = _native.Cage(
             policy,
@@ -278,6 +283,7 @@ class Cage:
             cgroup=cgroup,
             decide=decide,
             decide_timeout=decide_timeout,
+            decide_local=decide_local,
         )
 
     @property
@@ -689,7 +695,7 @@ class Completed:
 def _prepare(
     policy: Policy | Cage, input: bytes | str | None, spawn: dict[str, Any]
 ) -> tuple[Cage, bytes | None]:
-    cage_options = {k: spawn.pop(k) for k in ("decide", "decide_timeout") if k in spawn}
+    cage_options = {k: spawn.pop(k) for k in ("decide", "decide_timeout", "decide_local") if k in spawn}
     if isinstance(policy, Cage):
         if cage_options:
             raise TypeError("decide applies to a Policy; pass it to Cage() instead")
@@ -744,8 +750,8 @@ def run(
     decodes the output (UTF-8), `check=True` raises
     `subprocess.CalledProcessError` for a non-zero exit, `shell=True` runs
     one command line with `/bin/sh -c`. On a timeout the run is ended and
-    `TimeoutError` raised. `decide` and `decide_timeout` go to `Cage` (with a
-    policy); other keywords go to `Cage.spawn`."""
+    `TimeoutError` raised. `decide`, `decide_timeout` and `decide_local` go to
+    `Cage` (with a policy); other keywords go to `Cage.spawn`."""
     cage, data = _prepare(policy, input, spawn)
     with cage.spawn(args, shell=shell, **spawn) as r:
         try:

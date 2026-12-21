@@ -296,9 +296,9 @@ struct Flow {
     /// The canonical bare host: `registry.npmjs.org`, `192.0.2.1`,
     /// `2001:db8::1`.
     host: String,
-    /// The port; 0 for a DNS query.
+    /// The port.
     port: u16,
-    /// `http`, `socks5`, `transparent` or `dns`.
+    /// `http`, `socks5` or `transparent`.
     protocol: String,
     /// The run (`Run.pid`).
     run: u32,
@@ -391,7 +391,7 @@ struct Cage {
 #[pymethods]
 impl Cage {
     #[new]
-    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, cgroup=None, decide=None, decide_timeout=30.0))]
+    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, cgroup=None, decide=None, decide_timeout=30.0, decide_local=false))]
     #[allow(clippy::too_many_arguments, reason = "the keyword arguments of Cage()")]
     fn new(
         py: Python<'_>,
@@ -404,6 +404,7 @@ impl Cage {
         cgroup: Option<std::path::PathBuf>,
         decide: Option<Py<PyAny>>,
         decide_timeout: f64,
+        decide_local: bool,
     ) -> PyResult<Cage> {
         let lower =
             common::lower_options(accept_spawn_snapshot, &allow).map_err(PolicyError::new_err)?;
@@ -432,6 +433,9 @@ impl Cage {
                 timeout,
                 pending: Arc::new(AtomicUsize::new(0)),
             });
+        }
+        if decide_local {
+            options = options.with_local_decisions();
         }
         let new_pty = common::has_new_pty(&policy.inner);
         let policy = &policy.inner;

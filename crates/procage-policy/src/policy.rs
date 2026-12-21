@@ -144,12 +144,12 @@ pub enum Network {
     /// On Linux tier T1 programs that ignore the proxy variables reach the
     /// same hosts through the same proxy: the run answers its own DNS (an
     /// allowed name gets an address of the run's own from `198.18.0.0/15`,
-    /// any other name `REFUSED`) and its seccomp supervisor routes a
+    /// any other name `NXDOMAIN`) and its seccomp supervisor routes a
     /// connect to such an address, or to an allowlisted range, to the
     /// proxy, which decides it as a `CONNECT`.
     ///
     /// procage's `CageOptions::with_proxy_decider` lets the caller allow,
-    /// per run, hosts the allowlist does not name.
+    /// per run, hosts and ports the allowlist does not name.
     ///
     /// A proxy of the caller's own on a fixed loopback port (for URL-level
     /// rules, a TLS-terminating one) is [`Network::Loopback`] with the

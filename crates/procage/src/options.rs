@@ -41,6 +41,8 @@ pub struct CageOptions {
     pub(crate) proxy_resolver: Option<ProxyResolver>,
     #[cfg(feature = "proxy")]
     pub(crate) proxy_decider: Option<ProxyDecider>,
+    #[cfg(feature = "proxy")]
+    pub(crate) proxy_local: bool,
 }
 
 /// A resolver for the cage's proxy, shared by its clones.
@@ -106,6 +108,8 @@ impl Default for CageOptions {
             proxy_resolver: None,
             #[cfg(feature = "proxy")]
             proxy_decider: None,
+            #[cfg(feature = "proxy")]
+            proxy_local: false,
         }
     }
 }
@@ -221,13 +225,14 @@ impl CageOptions {
     /// These options with `decider` answering, for each run of a
     /// `Network::Proxy` cage, the flows its allowlist does not allow
     /// (feature `proxy`; see [`Decide`](procage_proxy::Decide)): once per
-    /// host per run, before the name is resolved, on a proxy thread. The
-    /// host is the canonical bare host (`registry.npmjs.org`,
+    /// host and port per run, before the name is resolved, on a proxy
+    /// thread. The host is the canonical bare host (`registry.npmjs.org`,
     /// `2001:db8::1`), the same on every route; [`Flow::run`] is
     /// [`Child::id`](crate::Child::id). Addresses that are not public stay
-    /// refused unless the allowlist names their range; a decision that
-    /// fails denies the flow. Ignored for any other network; the receipt
-    /// says when a decider was in use.
+    /// refused unless the allowlist names their range (or
+    /// [`with_local_decisions`](Self::with_local_decisions)); a decision
+    /// that fails denies the flow. Ignored for any other network; the
+    /// receipt says when a decider was in use.
     ///
     /// ```no_run
     /// use procage::proxy::Flow;
@@ -248,6 +253,27 @@ impl CageOptions {
         self
     }
 
+    /// These options offering the proxy decider loopback, private (RFC
+    /// 1918) and unique local IPv6 addresses and `localhost` too, instead of
+    /// refusing them unasked (feature `proxy`). They are the caller's
+    /// host's, on every route. Only as the request's own host: any other
+    /// name still reaches none of them, and link-local and known cloud
+    /// metadata addresses stay refused. The receipt says when it was in use
+    /// ([`Receipt::egress_decider_local`](crate::Receipt::egress_decider_local)).
+    #[cfg(feature = "proxy")]
+    pub fn with_local_decisions(mut self) -> Self {
+        self.proxy_local = true;
+        self
+    }
+
+    /// Whether these options offer a decider local addresses.
+    pub(crate) fn decides_local(&self) -> bool {
+        #[cfg(feature = "proxy")]
+        return self.proxy_local && self.decides();
+        #[cfg(not(feature = "proxy"))]
+        false
+    }
+
     /// Whether these options set a proxy decider.
     pub(crate) fn decides(&self) -> bool {
         #[cfg(feature = "proxy")]
@@ -265,6 +291,9 @@ impl CageOptions {
         }
         if let Some(d) = &self.proxy_decider {
             proxy = proxy.with_decider(d.clone());
+        }
+        if self.proxy_local {
+            proxy = proxy.with_local_decisions();
         }
         proxy
     }

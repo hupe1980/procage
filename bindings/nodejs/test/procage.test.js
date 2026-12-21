@@ -517,7 +517,8 @@ describe("proxy", () => {
         JSON.stringify(refused.violations),
       );
       const direct = await run(c, [process.execPath, "-e", CONNECT, String(port)], { timeout: 60_000 });
-      assert.equal(direct.exitCode, 3, direct.stdout);
+      // Tier T1 relays a direct connect to an allowed address to the proxy.
+      assert.equal(direct.exitCode, tier() === "T1" ? 0 : 3, direct.stdout);
       const overridden = await run(c, [process.execPath, "-e", FETCH, `http://127.0.0.1:${port}/`], {
         timeout: 60_000,
         env: { HTTP_PROXY: "http://127.0.0.1:9" },
@@ -539,7 +540,7 @@ describe("proxy", () => {
     assert.deepEqual(b.policy.net, { proxy: ["127.0.0.1/32", "10.9.9.9/32"] });
   });
 
-  it("a decider answers each host the list does not allow, once per run", async () => {
+  it("a decider answers what the list does not allow, once per run", async () => {
     const asked = [];
     const decide = async (flow) => {
       asked.push(flow);
@@ -567,6 +568,25 @@ describe("proxy", () => {
       assert.equal(asked.length, 2);
       const plain = proxied(policy);
       assert.equal((await run(plain, ["/usr/bin/true"])).receipt.egress_decider, false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a decider is offered local addresses only with decideLocal", async () => {
+    const server = await upstream();
+    const { port } = server.address();
+    const none = withNode(preset(ws)).withProxy([]);
+    try {
+      for (const decideLocal of [false, true]) {
+        const asked = [];
+        const c = proxied(none, { decideLocal, decide: (flow) => asked.push(flow.host) > 0 });
+        if (!c) return;
+        const done = await run(c, [process.execPath, "-e", FETCH, `http://127.0.0.1:${port}/`], { timeout: 60_000 });
+        assert.equal(done.exitCode, decideLocal ? 0 : 3, done.stdout + done.stderr);
+        assert.deepEqual(asked, decideLocal ? ["127.0.0.1"] : []);
+        assert.equal(done.receipt.egress_decider_local, decideLocal);
+      }
     } finally {
       server.close();
     }

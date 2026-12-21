@@ -6,6 +6,46 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+Egress decisions for the exact destination. Breaking: see Changed.
+
+### Added
+
+- `CageOptions::with_local_decisions` (`decide_local` in Python,
+  `decideLocal` in Node.js): offers the proxy decider loopback, private
+  and unique local addresses and `localhost`, refused unasked before.
+  Other names that resolve to one stay refused. Receipts say
+  `egress_decider_local`.
+- The proxy tries a host's next address after 250 ms, or at once when one
+  fails, so a dead address or address family no longer loses the host.
+- `Reason::Unreachable` for an allowed host that does not accept. It and
+  `Reason::Unresolved` answer HTTP 502 instead of 403, and SOCKS5 codes 4
+  and 5.
+- `Proxy::may_reach` and `Proxy::with_local_decisions` in `procage-proxy`.
+
+### Changed
+
+- **A decider is asked once per host and port, not once per host.** An
+  answer for one port opened every port of the host. A decider that goes
+  by host needs no change, but is asked again for another port.
+- **On Linux tier T1 the decider is asked at the connect, with its port,
+  not at the DNS query.** `Protocol::Dns` (`"dns"`), a flow with port 0,
+  `Decisions`, `MAX_DECISIONS` and `Run::decisions` are gone. A denied
+  connection is closed; the name still resolves inside the run.
+- On tier T1 a direct connect to loopback in an allowlisted range reaches
+  the host's loopback, as it did through the proxy variables.
+
+### Fixed
+
+- IPv6 addresses that are not global unicast, and 6to4, Teredo and other
+  special ranges, counted as public, so an allowed name could resolve to
+  one that carries a private IPv4 destination.
+- On tier T1 the run's DNS answers a refused name with `NXDOMAIN`, not
+  `REFUSED`, which musl ignores: a refused name took a musl program 5 s,
+  and an allowlisted one failed where `resolv.conf` sets `ndots` above its
+  dots (Kubernetes).
+- `localhost` was offered to the decider and then refused for its address;
+  it is refused unasked.
+
 ## [0.12.0] - 2026-12-21
 
 One memory limit for a whole run on Linux.

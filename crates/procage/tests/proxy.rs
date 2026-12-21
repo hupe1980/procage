@@ -73,6 +73,7 @@ impl Resolve for Local {
             "allowed.test" | "other.test" | "yes.test" | "no.test" | "panic.test" => {
                 Ok(vec!["127.0.0.1".parse().unwrap()])
             }
+            "localhost" | "v6.test" => Ok(vec!["::1".parse().unwrap()]),
             _ => Err(std::io::Error::other("no such name")),
         }
     }
@@ -373,7 +374,8 @@ fn every_direct_route_fails() {
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let udp = host_udp.local_addr().unwrap().port();
-    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap();
+    // No range holds loopback: on T1 a direct connect into one is relayed.
+    let cage = Cage::with_options(&policy_for(&["allowed.test"]), &options()).unwrap();
     // Linux adds the routes only raw system calls reach.
     #[cfg_attr(target_os = "macos", allow(unused_mut))]
     let mut attempts: Vec<String> = [
@@ -402,6 +404,7 @@ fn every_direct_route_fails() {
     let mut buf = [0u8; 16];
     assert!(host_udp.recv(&mut buf).is_err(), "a datagram left the run");
     // The control: the same echo host through the proxy.
+    let cage = Cage::with_options(&policy_for(&["allowed.test", "127.0.0.1"]), &options()).unwrap();
     let (got, _) = run(&cage, &format!("via-http:allowed.test:{port}"));
     assert_eq!(got, ["ok"]);
 }
@@ -751,7 +754,7 @@ fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
         format!("direct:port.test:{port}"),
         "dns-unconnected:203.0.113.53|allowed.test".into(),
         "udp-answer:192.0.2.1:443".into(),
-        format!("direct:127.0.0.1:{port}"),
+        format!("direct:127.0.0.2:{port}"),
         format!("direct:192.0.2.1:{port}"),
         "direct:198.18.200.1:443".into(),
         format!("direct:[::ffff:198.18.0.1]:{port}"),
@@ -778,7 +781,7 @@ fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
     for refused in [
         "other.test (not on the allowlist)".to_string(),
         format!("port.test:{port}"),
-        format!("127.0.0.1:{port}"),
+        format!("127.0.0.2:{port}"),
         format!("192.0.2.1:{port}"),
         format!("api.allowed.test:{port} (does not resolve)"),
     ] {
@@ -922,7 +925,7 @@ fn run_full(
 }
 
 #[test]
-fn the_caller_decides_each_new_host_once_per_run() {
+fn the_caller_decides_each_new_host_and_port_once_per_run() {
     if !supported() {
         return;
     }
@@ -983,6 +986,69 @@ fn the_caller_decides_each_new_host_once_per_run() {
     assert_ne!(id, second);
 }
 
+/// `localhost` resolves to `::1` here, where only some hosts listen.
+#[test]
+fn local_addresses_are_offered_to_the_decider_only_when_opted_in() {
+    if !supported() {
+        return;
+    }
+    let port = echo();
+    let v6 = TcpListener::bind("[::1]:0").map(|l| {
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = [0u8; 4];
+                let _ = s.read_exact(&mut buf).and_then(|()| s.write_all(&buf));
+            }
+        });
+        port
+    });
+    let steps = [
+        format!("via-http:127.0.0.1:{port}"),
+        format!("via-socks:127.0.0.1:{port}"),
+        format!("via-http:yes.test:{port}"),
+        "via-http:169.254.169.254:80".into(),
+        format!("via-http:localhost:{}", v6.as_ref().unwrap_or(&1)),
+    ];
+    for local in [false, true] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let a = asked.clone();
+        let mut opts = options().with_proxy_decider(move |f: &Flow| {
+            a.lock().unwrap().push(f.host.clone());
+            true
+        });
+        if local {
+            opts = opts.with_local_decisions();
+        }
+        let cage = Cage::with_options(&policy_for(&[]), &opts).unwrap();
+        let (got, _, _, receipt) = run_full(&cage, &steps.join(";"));
+        let v6_got = match (local, &v6) {
+            (false, _) => "403",
+            (true, Ok(_)) => "ok",
+            (true, Err(_)) => "502",
+        };
+        // A name that resolves to loopback never reaches it.
+        assert_eq!(
+            got,
+            if local {
+                ["ok", "ok", "403", "403", v6_got]
+            } else {
+                ["403", "socks-2", "403", "403", v6_got]
+            }
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            if local {
+                &["127.0.0.1", "yes.test", "localhost"][..]
+            } else {
+                &["yes.test"]
+            }
+        );
+        assert!(receipt.egress_decider);
+        assert_eq!(receipt.egress_decider_local, local);
+    }
+}
+
 #[test]
 fn a_decider_is_used_only_by_a_proxy_cage() {
     if !supported() {
@@ -1006,60 +1072,82 @@ fn a_decider_is_used_only_by_a_proxy_cage() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn transparent_egress_decides_at_the_query_and_not_again() {
+fn transparent_egress_decides_at_the_connect_with_its_port() {
     use procage::linux::probe;
     if probe().tier != Some(procage::policy::Tier::T1) {
         println!("not tier T1: no transparent egress here");
         return;
     }
-    let port = echo();
-    let (decide, asked) = decider();
-    let opts = options().with_violations().with_proxy_decider(decide);
+    let (port, other) = (echo(), echo());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let a = asked.clone();
+    let opts = options()
+        .with_violations()
+        .with_proxy_decider(move |f: &Flow| {
+            a.lock().unwrap().push(f.clone());
+            f.host == "yes.test" && f.port != other
+        });
     let cage = Cage::with_options(&policy_for(&["127.0.0.1"]), &opts).unwrap();
     let steps = [
         "resolve:yes.test".to_string(),
         format!("direct:yes.test:{port}"),
-        format!("direct:yes.test:{}", port.wrapping_add(1).max(1)),
+        format!("direct:yes.test:{port}"),
+        format!("direct:yes.test:{other}"),
+        // Resolved only: no question.
         "resolve:no.test".into(),
+        format!("direct:no.test:{port}"),
         "direct:93.184.215.14:443".into(),
         "direct:10.9.9.9:443".into(),
+        // The host's loopback, in the allowlist's range.
+        format!("direct:127.0.0.1:{port}"),
     ];
     let (got, record, id, receipt) = run_full(&cage, &steps.join(";"));
-    assert_eq!(got[0], "198.18.0.1", "{got:?}");
-    assert_eq!(got[1], "ok", "{got:?}");
-    assert_eq!(got[3], "unresolved", "{got:?}");
-    assert_eq!(got[4], "no-echo", "decided and closed: {got:?}");
-    assert_eq!(got[5], "1", "not public: refused at the connect: {got:?}");
+    assert_eq!(
+        got,
+        [
+            "198.18.0.1",
+            "ok",
+            "ok",
+            "no-echo",
+            "198.18.0.2",
+            "no-echo",
+            "no-echo",
+            "1",
+            "ok"
+        ]
+    );
     let flows = asked.lock().unwrap().clone();
-    let yes: Vec<_> = flows.iter().filter(|f| f.host == "yes.test").collect();
+    let want = [
+        ("yes.test", port),
+        ("yes.test", other),
+        ("no.test", port),
+        ("93.184.215.14", 443),
+    ];
     assert_eq!(
-        yes.len(),
-        1,
-        "one decision for the query and its connects: {flows:#?}"
+        flows,
+        want.map(|(host, port)| Flow::new(host, port, Protocol::Transparent, id)),
+        "one question for each host and port, none for a query"
     );
-    assert_eq!(
-        (yes[0].port, yes[0].protocol, yes[0].run),
-        (0, Protocol::Dns, id)
-    );
-    assert!(
-        flows
-            .iter()
-            .any(|f| f.host == "no.test" && f.protocol == Protocol::Dns),
-        "{flows:#?}"
-    );
-    assert!(
-        flows.iter().any(|f| f.host == "93.184.215.14"
-            && f.port == 443
-            && f.protocol == Protocol::Transparent),
-        "an address is decided as itself: {flows:#?}"
-    );
-    assert!(!flows.iter().any(|f| f.host == "10.9.9.9"));
     let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
-    assert!(
-        targets
-            .iter()
-            .any(|t| t == "no.test (denied by the caller's decision)"),
-        "{targets:#?}"
-    );
-    assert!(receipt.egress_decider);
+    let want = format!("yes.test:{other} (denied by the caller's decision)");
+    assert!(targets.contains(&want), "{targets:#?}");
+    assert!(receipt.egress_decider && !receipt.egress_decider_local);
+}
+
+/// A program that ignores the proxy variables reaches the host's loopback
+/// when the caller allows it.
+#[cfg(target_os = "linux")]
+#[test]
+fn transparent_egress_offers_the_host_s_loopback_when_opted_in() {
+    if procage::linux::probe().tier != Some(procage::policy::Tier::T1) {
+        println!("not tier T1: no transparent egress here");
+        return;
+    }
+    let port = echo();
+    let steps = format!("direct:127.0.0.1:{port};direct:yes.test:{port};direct:169.254.169.254:80");
+    let opts = options().with_proxy_decider(|_: &Flow| true);
+    let cage = Cage::with_options(&policy_for(&[]), &opts.clone().with_local_decisions()).unwrap();
+    assert_eq!(run_full(&cage, &steps).0, ["ok", "no-echo", "1"]);
+    let cage = Cage::with_options(&policy_for(&[]), &opts).unwrap();
+    assert_eq!(run_full(&cage, &steps).0, ["1", "no-echo", "1"]);
 }
