@@ -422,3 +422,35 @@ fn a_relative_program_is_resolved_once_where_the_run_starts() {
     let _ = std::fs::remove_dir_all(ws);
     let _ = std::fs::remove_dir_all(other);
 }
+
+/// The program is named and signalled on every system; the run stays the
+/// handle's to end.
+#[test]
+fn the_program_is_signalled_by_its_handle() {
+    use std::io::Read;
+    let ws = workspace("signal-program");
+    let mut child = cage(&readonly(&ws), &options())
+        .spawn(
+            Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
+    let _input = child.take_stdin();
+    assert!(alive(child.program_id().unwrap()));
+    child.signal_program(15).unwrap();
+    let mut out = child.take_stdout().unwrap();
+    assert_eq!(out.read_to_end(&mut Vec::new()).unwrap(), 0);
+    let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(status.and_then(|s| s.signal()), Some(15));
+    assert_eq!(child.program_id(), None);
+    assert_eq!(
+        child.signal_program(15).unwrap_err().raw_os_error(),
+        Some(3)
+    );
+    let receipt = child.receipt().unwrap();
+    assert_eq!(
+        (receipt.exit.signal, receipt.exit.ended_by_caller),
+        (Some(15), false)
+    );
+}

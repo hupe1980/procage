@@ -320,6 +320,21 @@ fn a_handle_dropped_outside_the_runtime_still_ends_the_run() {
 }
 
 #[test]
+fn the_program_is_signalled_through_the_async_handle() {
+    let rt = runtime();
+    for (name, cage) in cages(false) {
+        rt.block_on(async {
+            let mut child = cage.spawn_async(&mut child_command("sleep:30")).unwrap();
+            assert!(testing::alive(child.program_id().unwrap()), "{name}");
+            child.signal_program(9).unwrap();
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(child.wait().await.unwrap().signal(), Some(9), "{name}");
+            assert_eq!(child.program_id(), None, "{name}");
+        });
+    }
+}
+
+#[test]
 fn kill_ends_the_run_and_the_receipt_says_so() {
     let rt = runtime();
     for (name, cage) in cages(false) {

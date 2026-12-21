@@ -1226,7 +1226,9 @@ pub fn procage::AsyncChild::id(&self) -> core::option::Option<u32>
 pub async fn procage::AsyncChild::kill(&mut self) -> core::io::error::Result<()>
 pub async fn procage::AsyncChild::output(self) -> core::io::error::Result<procage::Output>
 pub async fn procage::AsyncChild::output_timeout(self, core::time::Duration) -> core::io::error::Result<procage::Output>
+pub fn procage::AsyncChild::program_id(&mut self) -> core::option::Option<u32>
 pub fn procage::AsyncChild::receipt(&mut self) -> core::option::Option<procage::receipt::Receipt>
+pub fn procage::AsyncChild::signal_program(&mut self, i32) -> core::io::error::Result<()>
 pub fn procage::AsyncChild::take_pty(&mut self) -> core::option::Option<procage::Pty>
 pub fn procage::AsyncChild::take_stderr(&mut self) -> core::option::Option<tokio::process::ChildStderr>
 pub fn procage::AsyncChild::take_stdin(&mut self) -> core::option::Option<tokio::process::ChildStdin>
@@ -1346,6 +1348,8 @@ pub fn procage::Child::as_std(&self) -> &std::process::Child
 pub fn procage::Child::id(&self) -> u32
 pub fn procage::Child::output(self) -> core::io::error::Result<procage::Output>
 pub fn procage::Child::output_timeout(self, core::time::Duration) -> core::io::error::Result<procage::Output>
+pub fn procage::Child::program_id(&mut self) -> core::option::Option<u32>
+pub fn procage::Child::signal_program(&mut self, i32) -> core::io::error::Result<()>
 pub fn procage::Child::take_stderr(&mut self) -> core::option::Option<std::process::ChildStderr>
 pub fn procage::Child::take_stdin(&mut self) -> core::option::Option<std::process::ChildStdin>
 pub fn procage::Child::take_stdout(&mut self) -> core::option::Option<std::process::ChildStdout>

@@ -69,9 +69,20 @@ impl Cage {
 pub struct AsyncChild(Child);
 
 impl AsyncChild {
-    /// The child's process id (`None` once it was waited for).
+    /// The child's process id, as [`Child::id`] (`None` once it was waited
+    /// for).
     pub fn id(&self) -> Option<u32> {
         self.tokio().id()
+    }
+
+    /// The running program's process id, as [`Child::program_id`].
+    pub fn program_id(&mut self) -> Option<u32> {
+        self.0.program_id()
+    }
+
+    /// Sends a signal to the program alone, as [`Child::signal_program`].
+    pub fn signal_program(&mut self, signal: i32) -> io::Result<()> {
+        self.0.signal_program(signal)
     }
 
     /// Waits for the child to exit, as [`Child::wait`].

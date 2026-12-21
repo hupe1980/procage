@@ -85,9 +85,39 @@ impl Cage {
 }
 
 impl Child {
-    /// The child's process id.
+    /// The process id of the child, the process this handle waits for.
+    ///
+    /// It is the program's own, except in a PID namespace (every spawn on
+    /// Linux tier T1 but with `Signals::SameUser`): there it is procage's
+    /// helper, which exits as the program does and passes on the signals it
+    /// can catch. `SIGKILL` to it ends the program too, but `SIGSTOP` stops
+    /// only the helper. To inspect or signal the program itself, use
+    /// [`program_id`](Child::program_id) and
+    /// [`signal_program`](Child::signal_program).
     pub fn id(&self) -> u32 {
         self.std().id()
+    }
+
+    /// The process id of the running program, as the host names it, on every
+    /// tier: for a debugger, a profiler or `/proc`. `None` once it exited,
+    /// or in a PID namespace where the host refuses `pidfd_open`.
+    ///
+    /// The id can be reused once the program exits; to send a signal, use
+    /// [`signal_program`](Child::signal_program).
+    pub fn program_id(&mut self) -> Option<u32> {
+        self.find_program()
+    }
+
+    /// Sends `signal` (`SIGTERM`, `SIGSTOP`, …, by number) to the program
+    /// alone: not to its process group, nor ever to another process that was
+    /// given its id. Unlike [`kill`](Child::kill) it does not end the run:
+    /// other processes of the run go on until the handle is dropped.
+    ///
+    /// Fails with `ESRCH` once the program exited, `EINVAL` for a number
+    /// that is no signal, and [`Unsupported`](io::ErrorKind::Unsupported) in
+    /// a PID namespace where the host refuses `pidfd_open`.
+    pub fn signal_program(&mut self, signal: i32) -> io::Result<()> {
+        self.send_to_program(signal)
     }
 
     /// Waits for the child to exit and gives its status. Closes the child's

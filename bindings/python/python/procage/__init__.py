@@ -470,6 +470,8 @@ class Run:
 
     @property
     def pid(self) -> int:
+        """The child's process id; on Linux tier T1 procage's helper, which
+        passes signals on to the program."""
         return self._native.pid
 
     def _take(self, which: str, mode: str) -> Any:

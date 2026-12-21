@@ -26,14 +26,26 @@ pub(super) enum Reporting {
     On { record: Sink, done: Arc<Done> },
 }
 
+/// Which process the program is.
+#[derive(Debug)]
+pub(super) enum Program {
+    /// The child itself.
+    Child,
+    /// In a PID namespace, where the child is procage's helper: the
+    /// program, by the descriptor it sent.
+    Held(OwnedFd),
+    /// The same, where the kernel refused that descriptor.
+    Unknown,
+}
+
 /// A running caged child: the handle of one run.
 ///
 /// Wait for it ([`Child::wait`], [`Child::wait_timeout`]), take its pipes
 /// ([`Child::take_stdout`]), or collect everything at once
 /// ([`Child::output`]). The run ends when the handle is dropped or
-/// [`Child::kill`] is called, not when the child exits by itself. Ending it kills the child's session and process
-/// group and every descendant that can still be found from the child, then
-/// reaps the child. Under the default
+/// [`Child::kill`] is called, not when the child exits by itself. Ending it
+/// kills the child's session and process group and every descendant that can
+/// still be found from the child, then reaps the child. Under the default
 /// [`Lifetime::Run`](procage_policy::Lifetime::Run) no process of the run can
 /// leave the child's session (`setsid` fails; process groups stay in it), so
 /// the session kill reaches all of them, also after the child exited. With
@@ -48,6 +60,7 @@ pub struct Child {
     /// The child's process file descriptor, where the probe found them
     /// usable: it signals the child and no process that later has its pid.
     pidfd: Option<OwnedFd>,
+    program: Program,
     dropped_env: Vec<String>,
     tmpdir: Option<PathBuf>,
     reporting: Reporting,
@@ -86,6 +99,7 @@ impl Child {
         Self {
             pid,
             pidfd,
+            program: Program::Child,
             inner: Some(inner),
             dropped_env,
             tmpdir,
@@ -103,6 +117,48 @@ impl Child {
 
     pub(super) fn set_group(&mut self, group: Option<super::cgroup::Group>) {
         self.group = group;
+    }
+
+    pub(super) fn set_program(&mut self, program: Program) {
+        self.program = program;
+    }
+
+    /// The program's pid while it runs, where it is known.
+    pub(crate) fn find_program(&mut self) -> Option<u32> {
+        match &self.program {
+            Program::Child => self.inner_mut().running().ok()?.then_some(self.pid),
+            Program::Held(own) => super::signals::pidfd_pid(own)
+                .and_then(|pid| u32::try_from(pid).ok())
+                .filter(|&pid| pid > 0),
+            Program::Unknown => None,
+        }
+    }
+
+    /// Sends `signal` to the program and to no process that later has its
+    /// pid.
+    pub(crate) fn send_to_program(&mut self, signal: i32) -> io::Result<()> {
+        let sent = match &self.program {
+            Program::Child => {
+                // Unreaped, so the pid is still the child's.
+                if !self.inner_mut().running()? {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                match (&self.pidfd, libc::pid_t::try_from(self.pid)) {
+                    (Some(pidfd), _) => sys::pidfd_signal(pidfd, signal),
+                    (None, Ok(pid)) => sys::send_signal(pid, signal),
+                    (None, Err(_)) => Err(libc::ESRCH),
+                }
+            }
+            Program::Held(own) => sys::pidfd_signal(own, signal),
+            Program::Unknown => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this host refuses process file descriptors (pidfd_open), so the program \
+                     in the run's PID namespace cannot be named",
+                ));
+            }
+        };
+        sent.map_err(io::Error::from_raw_os_error)
     }
 
     pub(super) fn set_output_limit(&mut self, bytes: usize) {

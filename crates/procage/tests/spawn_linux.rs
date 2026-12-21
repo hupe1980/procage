@@ -1325,6 +1325,140 @@ fn a_signal_to_the_child_reaches_the_program() {
     }
 }
 
+/// The program is named and signalled itself on every tier, whatever
+/// process `Child::id()` is: stopped, continued and killed, with its pipe
+/// closing while the handle is held.
+#[test]
+fn the_program_is_named_and_signalled_itself() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::process::ExitStatusExt;
+    for tier in tiers() {
+        for signals in [Signals::SelfAndChildren, Signals::SameUser] {
+            let case = format!("{tier}, {signals:?}");
+            let mut p = base();
+            p.process.signals = signals;
+            let cage = match Cage::with_options(&p, &options(tier)) {
+                Ok(cage) => cage,
+                // T2 below ABI 6 where the container refuses pidfd_getfd.
+                Err(e) if tier == Tier::T2 && signals == Signals::SelfAndChildren => {
+                    println!("{case}: not here: {e}");
+                    continue;
+                }
+                Err(e) => panic!("{case}: {e:#}"),
+            };
+            let mut child = cage
+                .spawn(
+                    Command::new("/bin/cat")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped()),
+                )
+                .unwrap();
+            let mut input = child.take_stdin().unwrap();
+            let mut lines = std::io::BufReader::new(child.take_stdout().unwrap()).lines();
+            let mut answers = || {
+                input.write_all(b"probe\n").unwrap();
+                assert_eq!(lines.next().unwrap().unwrap(), "probe", "{case}");
+            };
+            answers();
+            if probe().pidfd_errno.is_some() && tier == Tier::T1 {
+                println!("{case}: no process file descriptors here");
+                continue;
+            }
+            let program = child.program_id().unwrap();
+            let state = || {
+                let stat = std::fs::read_to_string(format!("/proc/{program}/stat")).unwrap();
+                let (name, rest) = stat.rsplit_once(") ").unwrap();
+                assert!(name.ends_with("(cat"), "{case}: {name}");
+                rest.as_bytes()[0]
+            };
+            let namespace = tier == Tier::T1 && signals == Signals::SelfAndChildren;
+            assert_eq!(program != child.id(), namespace, "{case}");
+            child.signal_program(libc_signal("STOP")).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while state() != b'T' {
+                assert!(Instant::now() < deadline, "{case}: never stopped");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(child.program_id(), Some(program), "{case}: still there");
+            child.signal_program(libc_signal("CONT")).unwrap();
+            answers();
+            let odd = child.signal_program(-1).unwrap_err();
+            assert_eq!(odd.kind(), std::io::ErrorKind::InvalidInput, "{case}");
+            child.signal_program(9).unwrap();
+            assert!(lines.next().is_none(), "{case}: the pipe closed");
+            let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(status.and_then(|s| s.signal()), Some(9), "{case}");
+            assert_eq!(child.program_id(), None, "{case}");
+            let gone = child.signal_program(9).unwrap_err();
+            assert_eq!(gone.raw_os_error(), Some(3), "{case}: ESRCH");
+        }
+    }
+}
+
+/// A number a test sends: `SIGSTOP` and `SIGCONT` as Linux has them on the
+/// architectures of the lanes.
+fn libc_signal(name: &str) -> i32 {
+    match name {
+        "STOP" => 19,
+        "CONT" => 18,
+        other => panic!("{other}"),
+    }
+}
+
+/// `SIGKILL` to `Child::id()` ends the program on every tier, and only it:
+/// what it started goes on until the handle ends the run.
+#[test]
+fn killing_the_child_by_its_id_ends_the_program() {
+    use std::os::unix::process::ExitStatusExt;
+    for tier in tiers() {
+        let mut p = base();
+        p.process.fork = true;
+        let cage = Cage::with_options(&child_policy(p), &options(tier)).unwrap();
+        // The background process holds no pipe of the run's.
+        let seconds = if tier == Tier::T1 { "4191" } else { "4192" };
+        let script = format!("sleep {seconds} >/dev/null 2>&1 & echo ready; exec cat");
+        let mut child = cage
+            .spawn(
+                Command::new("/bin/sh")
+                    .args(["-c", &script])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let _input = child.take_stdin();
+        let mut output = child.take_stdout().unwrap();
+        let mut ready = [0u8; 6];
+        output.read_exact(&mut ready).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let sleeper = loop {
+            if let Some(pid) = pids::running(&["sleep", seconds]) {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "{tier}: no sleeper");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(testing::signal_errno("kill", child.id() as i32, 9), 0);
+        let (done, closed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(output.read_to_end(&mut Vec::new()).is_ok()));
+        assert_eq!(
+            closed.recv_timeout(Duration::from_secs(5)),
+            Ok(true),
+            "{tier}: the program's pipe closed"
+        );
+        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(status.and_then(|s| s.signal()), Some(9), "{tier}");
+        // Without process file descriptors the helper's death ends a T1 run.
+        let whole = tier == Tier::T1 && probe().pidfd_errno.is_some();
+        assert_eq!(testing::alive(sleeper), !whole, "{tier}");
+        child.kill().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pids::running(&["sleep", seconds]).is_some() {
+            assert!(Instant::now() < deadline, "{tier}: {sleeper} survived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// Runs uncaged with secret-looking variables in its environment and
 /// reports what a passthrough child sees.
 fn outer_env() -> String {
@@ -2007,7 +2141,9 @@ fn t1_below_abi_6_keeps_signals_within_the_run() {
     drop(child.take_stdin());
     child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    assert!(testing::alive(sleeper), "the run ended with its program");
+    // Without process file descriptors the init cannot watch the caller, so
+    // the run ends with its program.
+    assert_eq!(testing::alive(sleeper), probe().pidfd_errno.is_none());
     drop(child);
     for pid in [sleeper, init] {
         assert!(

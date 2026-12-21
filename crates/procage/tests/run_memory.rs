@@ -235,6 +235,26 @@ fn processes_share_the_limit_and_only_their_run_ends() {
     }
 }
 
+/// A program killed below the limit did not reach it.
+#[test]
+fn a_killed_program_did_not_reach_the_limit() {
+    for tier in tiers() {
+        let mut run = cage(&policy(160), tier)
+            .spawn(&mut sh("exec sleep 60"))
+            .unwrap();
+        run.signal_program(9).unwrap();
+        let out = run.output().unwrap();
+        let exit = out.receipt.exit;
+        assert_eq!(
+            (exit.signal, exit.ended_by_caller),
+            (Some(9), false),
+            "{tier}"
+        );
+        let used = out.receipt.run_memory.expect("a run limit");
+        assert!(!used.limit_reached, "{tier}: {used:?}");
+    }
+}
+
 /// Without a run limit the same pair finishes, the cage makes no cgroup
 /// and the receipt has no run memory.
 #[test]

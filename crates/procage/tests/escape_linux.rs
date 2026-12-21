@@ -1812,6 +1812,12 @@ fn r23_descendants_die_with_the_run() {
     }
 }
 
+/// Without process file descriptors a T1 run's init cannot watch the caller,
+/// so the run ends with its program rather than with the handle.
+fn ends_with_its_program(tier: Tier) -> bool {
+    tier == Tier::T1 && procage::linux::probe().pidfd_errno.is_some()
+}
+
 /// Asserts that `pid` dies within two seconds, killing it otherwise.
 fn assert_dies(pid: u32, what: &str) {
     let gone = gone_within(pid, Duration::from_secs(2));
@@ -1850,7 +1856,7 @@ fn r23_descendants_of_an_exited_child_die_with_the_run() {
         // the result to the pipe the test already closed.
         child.wait().unwrap();
         assert!(
-            testing::alive(pid),
+            testing::alive(pid) || ends_with_its_program(tier),
             "{tier}: the descendant must outlive the child"
         );
         drop(child);
@@ -1869,7 +1875,7 @@ fn r23_descendants_die_when_the_child_was_reaped_elsewhere() {
         let pid = pids[0];
         assert!(testing::reap(child.id()), "{tier}: reaped elsewhere");
         assert!(
-            testing::alive(pid),
+            testing::alive(pid) || ends_with_its_program(tier),
             "{tier}: the descendant must outlive the child"
         );
         drop(child);

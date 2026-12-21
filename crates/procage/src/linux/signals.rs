@@ -576,7 +576,7 @@ fn members(pgrp: libc::pid_t) -> Vec<libc::pid_t> {
 /// The pid a process file descriptor names, from its `fdinfo` (`-1` once
 /// the process was reaped, `0` outside this PID namespace); `None` for a
 /// descriptor that is not one.
-fn pidfd_pid(fd: &OwnedFd) -> Option<libc::pid_t> {
+pub(super) fn pidfd_pid(fd: &OwnedFd) -> Option<libc::pid_t> {
     use std::os::fd::AsRawFd;
     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).ok()?;
     info.lines()

@@ -814,7 +814,7 @@ impl Cage {
             )),
             None => None,
         };
-        let (dropped, removal, proc, mounts, pty, installed) =
+        let (dropped, removal, proc, mounts, pty, introduced, installed) =
             self.prepare(command, args, session, entrance, notify, bridge)?;
         // The link check is the last step before the fork.
         let run_audit = self.audit.before_spawn().map_err(SpawnError::HardLinks)?;
@@ -829,6 +829,7 @@ impl Cage {
             names,
             mounts,
             pty,
+            introduced,
             _installed: installed,
             #[cfg(feature = "proxy")]
             bridge_end,
@@ -893,6 +894,7 @@ impl Cage {
             run_audit,
             mut names,
             pty,
+            introduced,
             group,
             #[cfg(feature = "proxy")]
             bridge_end,
@@ -985,6 +987,12 @@ impl Cage {
         let mut child = Child::new(inner, dropped, tmpdir, reporting, facts, run_audit);
         #[cfg(feature = "proxy")]
         child.set_proxy(proxy_run);
+        if let Some(socket) = introduced {
+            child.set_program(match sys::receive(&socket) {
+                Ok(sys::HandOver::Listener { listener: own, .. }) => child::Program::Held(own),
+                _ => child::Program::Unknown,
+            });
+        }
         child.set_pty(pty);
         child.set_output_limit(self.output_limit);
         child.set_group(group);
@@ -1124,7 +1132,7 @@ impl Cage {
             )]);
         }
         match self.prepare(command, args, session, None, None, None) {
-            Ok((.., mounts, _, _installed)) => match self.audit.before_spawn() {
+            Ok((.., mounts, _, _, _installed)) => match self.audit.before_spawn() {
                 Ok(_) => mounts.decode(command.exec()),
                 Err(found) => SpawnError::HardLinks(found),
             },
@@ -1197,6 +1205,7 @@ impl Cage {
             self.walk_limit,
             allowance.as_ref(),
         )?;
+        let mut introduced = None;
         let isolate = match self.plan.namespaces {
             Some(ns) => {
                 let writable = spawn::writable(&self.plan, &bound)?;
@@ -1220,7 +1229,15 @@ impl Cage {
                 } else {
                     0
                 };
+                let introduce = if pid == 0 {
+                    None
+                } else {
+                    let (ours, childs) = sys::socket_pair().map_err(SpawnError::Io)?;
+                    introduced = Some(ours);
+                    Some(sys::Introduce::new(childs))
+                };
                 Some(sys::Isolate {
+                    introduce,
                     flags: probe::T1_NAMESPACES | net | pid,
                     uid_map: spawn::id_map(uid),
                     gid_map: spawn::id_map(gid),
@@ -1257,7 +1274,7 @@ impl Cage {
         }
         .install(command);
         let proc = bound.values().any(|p| proc_gap(&self.plan, p).is_some());
-        Ok((dropped, removal, proc, mounts, pty, installed))
+        Ok((dropped, removal, proc, mounts, pty, introduced, installed))
     }
 
     /// The paths kept out piecewise on tier T2: hidden rules, and the
@@ -1660,6 +1677,8 @@ pub(crate) struct Launch {
     mounts: Mounts,
     /// The controller of the run's new terminal (`Tty::NewPty`).
     pty: Option<crate::Pty>,
+    /// In a PID namespace: where the program names itself.
+    introduced: Option<std::os::fd::OwnedFd>,
     /// The run's cgroup, with a memory limit for the run.
     group: Option<cgroup::Group>,
     /// Held until the spawn returned.
@@ -1736,13 +1755,15 @@ impl Launch {
 /// What [`Cage::prepare`] made for one spawn: the names dropped from the
 /// environment, the temporary directory's removal, whether a grant reaches
 /// other processes' `/proc` entries, the T1 mount plan, the new terminal's
-/// controller and the child sequence's guard.
+/// controller, where the program in a PID namespace names itself and the
+/// child sequence's guard.
 type Prepared = (
     Vec<String>,
     TmpdirGuard,
     bool,
     Mounts,
     Option<crate::Pty>,
+    Option<std::os::fd::OwnedFd>,
     crate::unix::Installed,
 );
 

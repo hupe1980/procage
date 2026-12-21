@@ -245,6 +245,7 @@ export interface Violation {
 /** A caged command. Kill, close, dispose (`using`) or collect it to end the run. */
 export class Run implements Disposable, AsyncDisposable {
   private constructor();
+  /** The child's process id; on Linux tier T1 procage's helper, which passes signals on to the program. */
   readonly pid: number;
   /** Standard input as a `Writable` (`spawn(..., { stdin: true })`), else `null`; ending it closes the pipe. */
   readonly stdin: Writable | null;

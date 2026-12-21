@@ -585,6 +585,42 @@ pub(crate) struct Isolate {
     pub(crate) uid_map: Vec<u8>,
     pub(crate) gid_map: Vec<u8>,
     pub(crate) mounts: std::sync::Arc<[ChildMount]>,
+    /// With a PID namespace: how the program names itself to the parent.
+    pub(crate) introduce: Option<Introduce>,
+}
+
+/// How the program in a PID namespace names itself to the parent, whose
+/// child is only the waiter: a process file descriptor of its own, sent
+/// before the exec. No pid is looked up, so none can have been reused.
+#[derive(Debug)]
+pub(crate) struct Introduce {
+    socket: OwnedFd,
+    control: Vec<u8>,
+}
+
+impl Introduce {
+    /// Through the child's end `socket`; allocated in the parent.
+    pub(crate) fn new(socket: OwnedFd) -> Introduce {
+        // SAFETY: CMSG_SPACE only computes a size.
+        let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<c_int>() as u32) } as usize;
+        Introduce {
+            socket,
+            control: vec![0; space],
+        }
+    }
+
+    /// Sends the calling process's descriptor; nothing where the kernel
+    /// refuses it, which the parent reads as unknown. System calls only.
+    fn send(&mut self) {
+        // SAFETY: getpid takes nothing; pidfd_open takes integers.
+        let own = unsafe { libc::syscall(libc::SYS_pidfd_open, c_long::from(libc::getpid()), 0) }
+            as c_int;
+        if own >= 0 {
+            let _ = send(self.socket.as_raw_fd(), &[1], &[own], &mut self.control);
+            // SAFETY: closing the descriptor just opened.
+            unsafe { libc::close(own) };
+        }
+    }
 }
 
 /// What the session step does.
@@ -1388,10 +1424,11 @@ fn proc_self_pid() -> Result<libc::pid_t, i32> {
 /// (the init watches it through a process file descriptor): its exit
 /// kills every process left in the namespace. Where the caller cannot be
 /// watched, the init dies with the waiter, ending the run with the
-/// program. Neither the waiter nor the init ever returns; a failure before
-/// the program's process exists is returned by the init (std reports it to
-/// the parent), and the waiter, finding no status, kills itself. System
-/// calls only.
+/// program; where it can, a killed waiter takes the program with it, as a
+/// killed child would be gone without the namespace. Neither the waiter nor
+/// the init ever returns; a failure before the program's process exists is
+/// returned by the init (std reports it to the parent), and the waiter,
+/// finding no status, kills itself. System calls only.
 fn enter_pid_namespace(caller: libc::pid_t, forward: bool) -> Result<(), i32> {
     // SAFETY: pidfd_open with integers; -1 where it is refused.
     let watch = unsafe { libc::syscall(libc::SYS_pidfd_open, c_long::from(caller), 0) } as c_int;
@@ -1480,8 +1517,9 @@ extern "C" fn pass_on(sig: c_int) {
 extern "C" fn on_child(_: c_int) {}
 
 /// The namespace's init: reaps every process the namespace hands it, and
-/// once `program` exited writes its wait status to `report`. It exits when
-/// no process is left, when the caller (`watch`, a process file
+/// once `program` exited writes its wait status to `report`; it kills the
+/// program when the waiter, at the other end, is gone before that. It exits
+/// when no process is left, when the caller (`watch`, a process file
 /// descriptor) exits, or, without `watch`, right after the report.
 fn init(report: c_int, program: libc::pid_t, watch: c_int, mut forwarded: c_int) -> ! {
     close_all_but([report, watch, forwarded]);
@@ -1526,18 +1564,25 @@ fn init(report: c_int, program: libc::pid_t, watch: c_int, mut forwarded: c_int)
             // SAFETY: leave without running any destructor.
             unsafe { libc::_exit(0) }
         }
-        let mut fds = [watch, forwarded].map(|fd| libc::pollfd {
+        // The report's pipe reports an error once nobody can read it.
+        let waiter = if reported { -1 } else { report };
+        let mut fds = [
+            (watch, libc::POLLIN),
+            (forwarded, libc::POLLIN),
+            (waiter, 0),
+        ]
+        .map(|(fd, events)| libc::pollfd {
             fd,
-            events: libc::POLLIN,
+            events,
             revents: 0,
         });
-        // SAFETY: ppoll reads two structs (ignored for a negative
+        // SAFETY: ppoll reads three structs (ignored for a negative
         // descriptor) and a signal mask on this frame; no timeout.
         let n = unsafe {
             libc::syscall(
                 libc::SYS_ppoll,
                 fds.as_mut_ptr(),
-                2 as c_ulong,
+                3 as c_ulong,
                 std::ptr::null::<libc::timespec>(),
                 &raw const none,
                 8usize,
@@ -1547,6 +1592,12 @@ fn init(report: c_int, program: libc::pid_t, watch: c_int, mut forwarded: c_int)
             // The caller is gone: so is the run.
             // SAFETY: leave without running any destructor.
             unsafe { libc::_exit(0) }
+        }
+        if n > 0 && fds[2].revents != 0 {
+            // Not reaped yet, so the pid is the program's.
+            // SAFETY: kill takes integers.
+            unsafe { libc::kill(program, libc::SIGKILL) };
+            reported = true;
         }
         if n > 0 && fds[1].revents != 0 {
             let mut sigs = [0u8; 64];
@@ -1578,8 +1629,8 @@ fn init(report: c_int, program: libc::pid_t, watch: c_int, mut forwarded: c_int)
 /// the init's report and exits as the program did (by the same signal or
 /// with the same code); without a report, by `SIGKILL`. Signals to the
 /// process group (the terminal's, `killpg`) reach the program itself, so
-/// the waiter ignores every signal it can; `SIGKILL` ends it, and the run
-/// with it. When the program leads a group of its own (`forward` is
+/// the waiter ignores every signal it can; `SIGKILL` ends it, and the
+/// program with it. When the program leads a group of its own (`forward` is
 /// open), the waiter passes every signal it can catch on to the init
 /// instead, which sends it to the program's group: `kill(child.id(), sig)`
 /// reaches the program as without a namespace.
@@ -1715,7 +1766,7 @@ impl ChildPlan {
         };
         death(parent)?;
         let t1 = self.isolate.is_some();
-        if let Some(iso) = &self.isolate {
+        if let Some(iso) = &mut self.isolate {
             // SAFETY: unshare with integer flags; the child is
             // single-threaded after fork.
             check_int(unsafe { libc::unshare(iso.flags) })
@@ -1735,6 +1786,9 @@ impl ChildPlan {
                 enter_pid_namespace(parent, forward).map_err(|e| fail(steps::NAMESPACES, e))?;
                 own_pid = Some(proc_self_pid().map_err(|e| fail(steps::NAMESPACES, e))?);
                 parent = 1;
+                if let Some(introduce) = &mut iso.introduce {
+                    introduce.send();
+                }
                 // The program leads its session and group, as without one.
                 // SAFETY: setsid and setpgid are system calls without
                 // pointers.
@@ -1885,7 +1939,7 @@ impl ChildPlan {
         let (installed, spent) = crate::unix::Installed::new();
         // SAFETY: `run` issues only system calls (sigaction, setsid or setpgid, prctl,
         // getppid, unshare, open/write/close on /proc/self, with a PID
-        // namespace readlinkat, pipe2, clone, poll, close_range or close,
+        // namespace readlinkat, pipe2, pidfd_open, sendmsg, clone, poll, close_range or close,
         // wait4, write, read, setrlimit, rt_sigprocmask, kill and _exit, mount, openat2,
         // fstat, open_tree, mount_setattr, fsopen, fsconfig, fsmount,
         // move_mount and close, with a proxy socket/ioctl/bind/listen/sendmsg/close,
@@ -1955,6 +2009,12 @@ pub(crate) fn probe_userns(flags: c_int) -> Result<(), i32> {
 }
 
 // ------------------------------------------------------- signals and limits
+
+/// `kill(pid, signal)`.
+pub(crate) fn send_signal(pid: libc::pid_t, signal: c_int) -> Result<(), i32> {
+    // SAFETY: a system call with integer arguments.
+    check_int(unsafe { libc::kill(pid, signal) })
+}
 
 /// `kill(pid, SIGKILL)`, ignoring errors.
 pub(crate) fn kill(pid: libc::pid_t) {

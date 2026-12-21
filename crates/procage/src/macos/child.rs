@@ -179,6 +179,25 @@ impl Child {
         self.end(waited)
     }
 
+    /// The program's pid while it runs: the child is the program.
+    pub(crate) fn find_program(&mut self) -> Option<u32> {
+        self.inner_mut().running().ok()?.then_some(self.pid)
+    }
+
+    /// Sends `signal` to the program, which is unreaped, so the pid is its
+    /// own.
+    pub(crate) fn send_to_program(&mut self, signal: i32) -> io::Result<()> {
+        let pid = self
+            .find_program()
+            .and_then(|pid| libc::pid_t::try_from(pid).ok());
+        let errno = pid.map_or(libc::ESRCH, |pid| sys::kill_errno(pid, signal));
+        if errno == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(errno))
+        }
+    }
+
     /// The first half of ending the run: kills the descendants still
     /// reachable from a running child, and the child's process group.
     pub(crate) fn signal(&mut self) -> io::Result<()> {
