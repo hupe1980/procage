@@ -12,6 +12,7 @@ Options:
                          Without it: this host, as run would build the cage
   --relax NAME           Accept a relaxation (see procage help run)
   --accept CONSTRUCT     Accept an approximation (see procage help run)
+  --cgroup DIR           The runs' cgroup directory (see procage help run)
   --json                 One JSON document on standard output
   -h, --help             Print this help
 

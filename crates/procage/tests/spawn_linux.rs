@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use procage::linux::{CageExt, CageOptionsExt, probe, testing};
 use procage::policy::{
     AbsPath, Access, Base, Construct, EnvPolicy, Exec, FsRule, FsTarget, GapKind, Grant, GrantName,
-    HardDenyClass, LowerError, LowerOptions, Network, Policy, Signals, Tier,
+    HardDenyClass, LowerError, LowerOptions, Network, Policy, Relax, Relaxation, Signals, Tier,
 };
 use procage::{
     Cage, CageError, CageOptions, Child, GrantError, SpawnArgs, SpawnError, Step, Unsupported,
@@ -1211,6 +1211,44 @@ fn the_data_limit_refuses_large_allocations() {
         assert_eq!(out.receipt.limits.data_bytes, Some(128 << 20), "{tier}");
         let json: serde_json::Value = serde_json::from_str(&out.receipt.to_json()).unwrap();
         assert_eq!(json["limits"]["data_bytes"], 128 << 20, "{tier}");
+    }
+}
+
+/// `limits.run_memory_bytes` is never dropped in silence: without a cgroup
+/// of the caller's to hold it, it is a gap that says what to name, and only
+/// its relaxation gives it up. (`run_memory.rs` tests the limit itself.)
+#[test]
+fn a_run_memory_limit_without_a_cgroup_is_a_gap() {
+    for tier in tiers() {
+        let mut p = child_policy(base());
+        p.limits.run_memory_bytes = Some(256 << 20);
+        for (named, why) in [
+            (None, "with_cgroup"),
+            (Some("/tmp"), "/tmp is not a cgroup v2"),
+            // Read-only in a container, the system's elsewhere.
+            (Some("/sys/fs/cgroup"), "/sys/fs/cgroup"),
+        ] {
+            let mut o = options(tier);
+            if let Some(dir) = named {
+                o = o.with_cgroup(dir);
+            }
+            match Cage::with_options(&p, &o) {
+                Err(CageError::Lower(LowerError::Gaps(gaps))) => {
+                    assert_eq!(gaps.len(), 1, "{tier}: {gaps:?}");
+                    assert_eq!(gaps[0].construct, Construct::LimitRunMemory, "{tier}");
+                    assert!(gaps[0].to_string().contains(why), "{tier}: {}", gaps[0]);
+                }
+                other => panic!("{tier}: {:?}", other.map(|_| ())),
+            }
+            let relax = Relax::new().no_run_memory_limit();
+            let (cage, relaxed) = Cage::fit(&p, &o, &relax).unwrap();
+            assert_eq!(relaxed[0].relaxation, Relaxation::NoRunMemoryLimit);
+            assert!(
+                run_in(&cage, "pid", &SpawnArgs::new())
+                    .parse::<u32>()
+                    .is_ok()
+            );
+        }
     }
 }
 

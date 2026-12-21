@@ -398,6 +398,10 @@
           "description": "Private writable memory per process in bytes (RLIMIT_DATA); Linux only, a gap on macOS",
           "$ref": "#/$defs/limit"
         },
+        "run_memory_bytes": {
+          "description": "Memory of the whole run in bytes; Linux only, in a cgroup v2 directory the caller names; otherwise a gap",
+          "$ref": "#/$defs/limit"
+        },
         "core_bytes": {
           "type": "integer",
           "minimum": 0
@@ -453,6 +457,7 @@
         "linux-layer",
         "hygiene",
         "limit-data",
+        "limit-run-memory",
         "base-system",
         "base-runtime",
         "tty-new-pty",

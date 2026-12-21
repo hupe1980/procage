@@ -58,6 +58,8 @@ pub enum Step {
     /// reporting), or the proxy listeners after bringing up the namespace's
     /// loopback (Linux).
     Listener,
+    /// Entering the run's cgroup (Linux, with `limits.run_memory_bytes`).
+    Cgroup,
 }
 
 impl fmt::Display for Step {
@@ -78,6 +80,7 @@ impl fmt::Display for Step {
             Step::Verify => "verify sandbox",
             Step::Consume => "consume grant token",
             Step::Listener => "hand over a listener",
+            Step::Cgroup => "enter the run's cgroup",
         })
     }
 }

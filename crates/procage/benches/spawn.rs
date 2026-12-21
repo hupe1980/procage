@@ -199,6 +199,19 @@ fn main() {
                 measure(n, || spawn_in(&same)),
             ));
         }
+        // A memory limit for the run (Linux): a cgroup per spawn. It needs a
+        // delegated one: `just linux-cgroup cargo bench -p procage --bench spawn`.
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = std::env::var_os("PROCAGE_TEST_CGROUP") {
+            let mut limited = policy.clone();
+            limited.limits.run_memory_bytes = Some(256 << 20);
+            let limited = Cage::with_options(&limited, &options.clone().with_cgroup(dir))
+                .expect("cage, run memory limit");
+            rows.push((
+                format!("procage, cached cage, run memory limit{label}"),
+                measure(n, || spawn_in(&limited)),
+            ));
+        }
         // A syscall allowlist (Linux): a larger filter per spawn.
         #[cfg(target_os = "linux")]
         {

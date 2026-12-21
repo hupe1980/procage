@@ -245,6 +245,21 @@ describe("policies", () => {
     );
   });
 
+  it("a run memory limit needs a cgroup", async () => {
+    // Never dropped in silence: a gap that says why, and one relaxation.
+    const policy = Policy.fromJSON({ version: 2, base: "system", limits: { run_memory_bytes: 256 * 2 ** 20 } });
+    const why = MACOS ? /macOS has no memory limit/ : /\/tmp is not a cgroup v2 directory/;
+    assert.throws(
+      () => new Cage(policy, { acceptSpawnSnapshot: true, cgroup: new URL("file:///tmp") }),
+      (e) => e instanceof CapabilityGapError && e.gaps[0].construct === "limit-run-memory" && why.test(e.message),
+    );
+    const c = new Cage(policy, { acceptSpawnSnapshot: true, relax: ["no-run-memory-limit"] });
+    assert.equal(c.relaxed.length, 1);
+    const done = await run(c, ["/bin/echo", "ran"]);
+    assert.equal(done.stdout, "ran\n");
+    assert.equal(done.receipt.run_memory, undefined);
+  });
+
   it("the runtime base starts one program", async () => {
     const policy = Policy.fromJSON({ version: 2, base: "runtime", process: { exec: "never" } });
     const c = MACOS ? new Cage(policy) : new Cage(policy, { acceptSpawnSnapshot: true });

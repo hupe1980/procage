@@ -118,7 +118,7 @@ export interface Answer {
   } | null;
 }
 
-/** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit` or `waive:<class>`. */
+/** `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit`, `no-run-memory-limit` or `waive:<class>`. */
 export type Relaxation =
   | "leave-out-protect"
   | "leave-out-hide"
@@ -126,6 +126,7 @@ export type Relaxation =
   | "signals-same-user"
   | "no-loopback"
   | "no-data-limit"
+  | "no-run-memory-limit"
   | `waive:${string}`;
 
 /**
@@ -154,6 +155,12 @@ export interface CageOptions {
   allow?: string[];
   /** Put the policy into each run's receipt (off: the digest only). */
   policyInReceipt?: boolean;
+  /**
+   * Linux: a cgroup v2 directory of yours for the runs' own, which
+   * `limits.run_memory_bytes` needs; a relative path starts at this
+   * process's cgroup.
+   */
+  cgroup?: string | URL;
   /**
    * Asked once per host and run about each flow of a proxied policy its
    * allowlist does not allow. Only `true` in time allows; `false`, another
@@ -282,8 +289,10 @@ export interface Receipt {
   grants?: string[];
   /** Linux: `pid_namespace` says whether the run had a PID namespace of its own. */
   backend?: Record<string, unknown>;
-  /** The resource limits every process of the run had. */
-  limits?: { nproc?: number | null; cpu_seconds?: number | null; fsize_bytes?: number | null; nofile?: number | null; data_bytes?: number | null; core_bytes?: number };
+  /** The run's limits: each holds per process, `run_memory_bytes` for the run as a whole. */
+  limits?: { nproc?: number | null; cpu_seconds?: number | null; fsize_bytes?: number | null; nofile?: number | null; data_bytes?: number | null; run_memory_bytes?: number | null; core_bytes?: number };
+  /** With `limits.run_memory_bytes`: the most the run used, and whether it was ended at its limit. */
+  run_memory?: { peak_bytes?: number; limit_reached: boolean };
   approximations?: Record<string, unknown>[];
   relaxations?: Record<string, unknown>[];
   waivers?: string[];

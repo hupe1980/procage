@@ -243,6 +243,8 @@ pub struct CageOptionsJs {
     pub allow: Option<Vec<String>>,
     /// Put the policy into each run's receipt.
     pub policy_in_receipt: Option<bool>,
+    /// Linux: the cgroup v2 directory the runs' own go below.
+    pub cgroup: Option<String>,
     /// How long the decider may take, in milliseconds (30 000).
     pub decide_timeout_ms: Option<f64>,
 }
@@ -387,6 +389,7 @@ impl Cage {
             accept_spawn_snapshot: None,
             allow: None,
             policy_in_receipt: None,
+            cgroup: None,
             decide_timeout_ms: None,
         });
         let lower = common::lower_options(
@@ -394,7 +397,10 @@ impl Cage {
             &o.allow.unwrap_or_default(),
         )
         .map_err(policy_error)?;
-        let mut options = CageOptions::default().with_lower(lower);
+        let mut options = common::with_cgroup(
+            CageOptions::default().with_lower(lower),
+            o.cgroup.as_deref().map(std::path::Path::new),
+        );
         if o.violations.unwrap_or(false) {
             options = options.with_violations();
         }

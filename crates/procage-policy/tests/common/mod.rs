@@ -234,6 +234,7 @@ pub fn reference_policy(construct: Construct) -> Policy {
             p.tty = Tty::None;
         }
         Construct::LimitData => p.limits.data_bytes = Some(1 << 30),
+        Construct::LimitRunMemory => p.limits.run_memory_bytes = Some(1 << 30),
         Construct::BaseSystem => p.base = Base::System,
         Construct::BaseRuntime => p.base = Base::Runtime,
         Construct::ProcOtherProcesses => p.fs.push(subpath(Access::Read, "/proc")),
@@ -313,12 +314,16 @@ pub fn reference_policies() -> Vec<(String, Policy)> {
     out
 }
 
-/// The reference policies macOS can lower: all but `limit-data`, which
-/// XNU does not enforce (a gap by design).
+/// The reference policies macOS can lower: all but the memory limits, which
+/// XNU does not enforce (gaps by design).
 pub fn macos_reference_policies() -> Vec<(String, Policy)> {
     reference_policies()
         .into_iter()
-        .filter(|(name, _)| name != Construct::LimitData.as_str())
+        .filter(|(name, _)| {
+            ![Construct::LimitData, Construct::LimitRunMemory]
+                .iter()
+                .any(|c| name == c.as_str())
+        })
         .collect()
 }
 

@@ -87,7 +87,7 @@ pub fn parse_relax(name: &str) -> Result<Relaxation, String> {
     Relaxation::from_name(name).ok_or_else(|| {
         format!(
             "unknown relaxation {name} (leave-out-protect, leave-out-hide, no-unix-sockets, \
-             signals-same-user, no-loopback, no-data-limit, waive:CLASS)"
+             signals-same-user, no-loopback, no-data-limit, no-run-memory-limit, waive:CLASS)"
         )
     })
 }
@@ -107,6 +107,8 @@ pub fn parse_accept(name: &str) -> Result<Vec<Construct>, String> {
 pub struct Consent {
     pub relax: Relax,
     pub accept: Vec<Construct>,
+    /// `--cgroup`: where the runs' cgroups go (Linux).
+    pub cgroup: Option<std::ffi::OsString>,
 }
 
 impl Consent {
@@ -114,6 +116,18 @@ impl Consent {
         self.accept
             .iter()
             .fold(LowerOptions::default(), |o, &c| o.allow(c))
+    }
+
+    /// The options of a cage on this host. A cgroup matters on Linux only:
+    /// elsewhere a memory limit for the run is a gap whatever is named.
+    pub fn cage_options(&self) -> procage::CageOptions {
+        let options = procage::CageOptions::default().with_lower(self.lower_options());
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = &self.cgroup {
+            use procage::linux::CageOptionsExt;
+            return options.with_cgroup(dir);
+        }
+        options
     }
 }
 

@@ -229,7 +229,7 @@ export class Policy {
   }
 }
 
-const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "decide", "decideTimeoutMs"];
+const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "cgroup", "decide", "decideTimeoutMs"];
 const SPAWN_OPTIONS = ["shell", "cwd", "env", "grants", "stdin"];
 const RUN_OPTIONS = [
   ...SPAWN_OPTIONS.filter((k) => k !== "stdin"),
@@ -262,7 +262,9 @@ export class Cage {
    * relaxations to fit a host that cannot enforce everything;
    * `acceptSpawnSnapshot` accepts the Linux approximations taken at spawn;
    * `allow` accepts approximations by construct name (`exec-program`);
-   * `policyInReceipt` puts the policy into each run's receipt. A gap throws
+   * `policyInReceipt` puts the policy into each run's receipt; `cgroup` is,
+   * on Linux, a cgroup v2 directory of yours for the runs' own, which
+   * `limits.run_memory_bytes` needs. A gap throws
    * `CapabilityGapError`, naming the option that would accept it; nothing
    * is accepted unless passed. An unknown option throws `TypeError`.
    *
@@ -279,6 +281,7 @@ export class Cage {
       acceptSpawnSnapshot = false,
       allow = [],
       policyInReceipt = false,
+      cgroup,
       decide,
       decideTimeoutMs = 30_000,
     } = options;
@@ -290,7 +293,7 @@ export class Cage {
       () =>
         new native.Cage(
           policy.handle,
-          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, decideTimeoutMs },
+          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup: cgroup == null ? undefined : pathOf(cgroup), decideTimeoutMs },
           decide == null ? undefined : asking(decide),
         ),
     );

@@ -14,7 +14,7 @@ use procage::policy::{
     self as pp, Allowlist, CapabilityGap, Construct, GapKind, HardDenyClass, LowerError,
     LowerOptions, Network, Relax, Relaxation, Target, Tier, Tty,
 };
-use procage::{DeniedBy, Violation, ViolationKind};
+use procage::{CageOptions, DeniedBy, Violation, ViolationKind};
 use serde_json::{Value, json};
 
 /// How the options that accept a gap are spelled.
@@ -83,7 +83,8 @@ pub fn gaps(found: &[CapabilityGap], spelling: Spelling) -> Value {
 
 /// The named relaxations `Cage::fit` accepts ([`Relaxation::name`]):
 /// `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`,
-/// `signals-same-user`, `no-loopback`, `no-data-limit`, `waive:<class>`.
+/// `signals-same-user`, `no-loopback`, `no-data-limit`,
+/// `no-run-memory-limit`, `waive:<class>`.
 pub fn relax(names: &[String]) -> Result<Relax, String> {
     let mut out = Relax::new();
     for name in names {
@@ -119,6 +120,18 @@ pub fn lower_options(
         lower = lower.allow(construct);
     }
     Ok(lower)
+}
+
+/// `options` with the runs' cgroups below `dir`. It matters on Linux only:
+/// elsewhere a memory limit for the run is a gap whatever is named.
+pub fn with_cgroup(options: CageOptions, dir: Option<&std::path::Path>) -> CageOptions {
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = dir {
+        use procage::linux::CageOptionsExt;
+        return options.with_cgroup(dir);
+    }
+    let _ = dir;
+    options
 }
 
 /// The network setting's name, for refusals.

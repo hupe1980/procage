@@ -426,8 +426,8 @@ mod unix;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use receipt::{
     Receipt, ReceiptApproximation, ReceiptAudit, ReceiptBackend, ReceiptCoverage, ReceiptError,
-    ReceiptExit, ReceiptLift, ReceiptPath, ReceiptRelaxation, ReceiptViolations, base_revision,
-    policy_digest,
+    ReceiptExit, ReceiptLift, ReceiptPath, ReceiptRelaxation, ReceiptRunMemory, ReceiptViolations,
+    base_revision, policy_digest,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod violation;

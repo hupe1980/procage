@@ -7,7 +7,7 @@ and in the crate documentation.
 
 ## Release status
 
-This describes procage 0.11.0. The list below states what it does not
+This describes procage 0.12.0. The list below states what it does not
 contain; the catalog states the evidence for every escape class.
 
 Seatbelt is the macOS kernel sandbox. On Linux, Landlock controls files and
@@ -119,7 +119,10 @@ policy grants.
 
 - Bugs in the kernel, XPC services, TCC or Linux security modules.
 - Side channels.
-- Denial of service beyond the resource limits a policy sets.
+- Denial of service beyond the resource limits a policy sets. On Linux
+  `limits.run_memory_bytes` bounds a whole run's memory in a cgroup the
+  caller names; the run cannot write that cgroup or start a process outside
+  it.
 - **Trust handoff beyond the shipped lists**: a program *outside* the
   sandbox later runs or trusts something the sandbox wrote. Every policy
   carries the `trust-handoff` hard-deny class for the known locations. Every
@@ -161,7 +164,9 @@ procage inside it for finer-grained policy.
   PID namespace holds every descendant. On T2 descendants stay in the
   child's session instead (process groups stay inside it), unless the
   policy chooses `Lifetime::Tree`, in which case a descendant that
-  double-forks into a session of its own outlives the run.
+  double-forks into a session of its own outlives the run. A run with a
+  memory limit of its own ends with its cgroup, whatever the tier and
+  lifetime.
 - **Nesting.** Inside another Seatbelt sandbox (for example an AI agent's
   own), applying a second profile fails or has no effect. procage
   reports this as an error up front instead of running uncaged.

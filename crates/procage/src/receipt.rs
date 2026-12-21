@@ -167,9 +167,13 @@ pub struct Receipt {
     /// alone does not bound its egress (its violations list the denials).
     #[serde(default)]
     pub egress_decider: bool,
-    /// The resource limits every process of the run had (the policy's
-    /// `limits`; `core_bytes` is always set).
+    /// The resource limits the run had (the policy's `limits`; `core_bytes`
+    /// is always set): each holds per process, `run_memory_bytes` for the
+    /// run as a whole.
     pub limits: procage_policy::Rlimits,
+    /// The run's memory as a whole, with `limits.run_memory_bytes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_memory: Option<ReceiptRunMemory>,
     /// What the run's violation record held.
     pub violations: ReceiptViolations,
     /// How the run ended.
@@ -345,6 +349,21 @@ pub struct ReceiptViolations {
     pub dropped: u64,
 }
 
+/// The memory of a run that had `limits.run_memory_bytes`, all its
+/// processes together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ReceiptRunMemory {
+    /// The most the run used at any time, in bytes; absent before Linux
+    /// 5.19, which does not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_bytes: Option<u64>,
+    /// True when the run reached its limit and the kernel ended it for
+    /// that. A run ended because the host ran out of memory says `false`.
+    pub limit_reached: bool,
+}
+
 /// How a run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -469,6 +488,8 @@ pub(crate) struct RunFacts {
     pub(crate) grants: Vec<String>,
     /// Approximations only this run's grants made, beyond the cage's.
     approximations: Vec<ReceiptApproximation>,
+    /// What the run used, once it ended (a run with a memory limit).
+    pub(crate) run_memory: Option<ReceiptRunMemory>,
 }
 
 impl RunFacts {
@@ -479,6 +500,7 @@ impl RunFacts {
             cage,
             grants,
             approximations: Vec::new(),
+            run_memory: None,
         }
     }
 
@@ -530,6 +552,7 @@ impl RunFacts {
             waivers: c.waivers.clone(),
             egress_decider: c.egress_decider,
             limits: c.limits.clone(),
+            run_memory: self.run_memory,
             violations: ReceiptViolations {
                 coverage,
                 reason,

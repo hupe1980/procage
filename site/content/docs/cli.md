@@ -59,8 +59,10 @@ Flags add to the policy for one run, and the summary, the `--dry-run` output and
 
 Nothing is weakened unless you name it, as with [`Cage::fit`](@/docs/fitting.md):
 
-- `--relax NAME`: `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit`, or `waive:CLASS` for a [hard-deny class](@/docs/hard-deny.md).
+- `--relax NAME`: `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit`, `no-run-memory-limit`, or `waive:CLASS` for a [hard-deny class](@/docs/hard-deny.md).
 - `--accept CONSTRUCT`: an approximation by construct name, or `spawn-snapshot` for every construct Linux tier T1 enforces through its mount snapshot.
+
+`--cgroup DIR` (Linux) weakens nothing: it names your cgroup v2 directory for the runs' own, which `limits.run_memory_bytes` [needs](@/docs/linux.md#memory-limit-for-the-run). `procage check` and `procage explain` take it too.
 
 When the host cannot enforce the policy, nothing runs: `procage` exits 125 and lists each gap with the argument that would accept it. `--dry-run` prints the effective policy as JSON and runs nothing.
 

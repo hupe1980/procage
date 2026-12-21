@@ -33,6 +33,8 @@ pub struct CageOptions {
     pub(crate) landlock_abi: Option<u8>,
     #[cfg(target_os = "linux")]
     pub(crate) runtime_dirs: Vec<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(crate) cgroup: Option<PathBuf>,
     #[cfg(feature = "proxy")]
     pub(crate) proxy_limits: procage_proxy::Limits,
     #[cfg(feature = "proxy")]
@@ -96,6 +98,8 @@ impl Default for CageOptions {
             landlock_abi: None,
             #[cfg(target_os = "linux")]
             runtime_dirs: Vec::new(),
+            #[cfg(target_os = "linux")]
+            cgroup: None,
             #[cfg(feature = "proxy")]
             proxy_limits: procage_proxy::Limits::default(),
             #[cfg(feature = "proxy")]

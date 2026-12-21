@@ -237,6 +237,11 @@ jobs:
           tool: just
       - run: just linux
       - run: just linux-egress
+      # Both tiers in one lane; the others above keep Ubuntu's setting.
+      - name: The run's memory limit in a delegated cgroup (T1 and T2)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          just linux-cgroup
 
   kernels:
     name: kernel ${{ matrix.kernel }}

@@ -135,6 +135,7 @@ constructs! {
     LinuxLayer => "linux-layer",
     Hygiene => "hygiene",
     LimitData => "limit-data",
+    LimitRunMemory => "limit-run-memory",
     BaseSystem => "base-system",
     BaseRuntime => "base-runtime",
     TtyNewPty => "tty-new-pty",
@@ -368,6 +369,16 @@ impl fmt::Display for CapabilityGap {
                  fail. Leave limits.data_bytes unset on macOS (Cage::fit drops it with \
                  Relax::no_data_limit)",
             )?,
+            GapKind::Unsupported if self.construct == Construct::LimitRunMemory => {
+                f.write_str(if self.target == Target::MacOs {
+                    "not supported: macOS has no memory limit for a group of processes. Leave \
+                     limits.run_memory_bytes unset on macOS (Cage::fit drops it with \
+                     Relax::no_run_memory_limit)"
+                } else {
+                    "not supported here: it needs a cgroup v2 directory delegated to the caller \
+                     (linux::CageOptionsExt::with_cgroup)"
+                })?
+            }
             GapKind::Unsupported => f.write_str("not supported")?,
             GapKind::Unrepresentable(e) => write!(f, "{e}")?,
         }

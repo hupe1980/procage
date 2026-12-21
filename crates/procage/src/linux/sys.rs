@@ -282,6 +282,7 @@ pub(crate) mod steps {
     pub(crate) const SECCOMP: u32 = 11;
     pub(crate) const VERIFY: u32 = 12;
     pub(crate) const LISTENER: u32 = 13;
+    pub(crate) const CGROUP: u32 = 14;
 }
 
 const STEP_MARKER: i32 = 0x5043_0000;
@@ -653,6 +654,8 @@ pub(crate) fn signal_ignored(sig: c_int) -> bool {
 /// Everything the child needs between `fork` and `execve`, prepared in the
 /// parent.
 pub(crate) struct ChildPlan {
+    /// With a memory limit for the run: its cgroup.
+    pub(crate) cgroup: Option<Entrance>,
     pub(crate) session: Session,
     /// The parent's pid, to detect a parent that died before the death
     /// signal was set.
@@ -669,6 +672,70 @@ pub(crate) struct ChildPlan {
     /// With a proxy of the cage's own (T1): the listeners to open in the
     /// child's network namespace and hand to the parent.
     pub(crate) bridge: Option<Bridge>,
+}
+
+/// How the child enters its run's cgroup.
+pub(crate) struct Entrance {
+    procs: OwnedFd,
+    /// The caller is exempt from the OOM killer, which a child inherits: at
+    /// its limit the run would then hang rather than end.
+    exempt: bool,
+}
+
+impl Entrance {
+    /// Through `procs`, the cgroup's `cgroup.procs`.
+    pub(crate) fn new(procs: OwnedFd) -> Entrance {
+        let exempt = std::fs::read_to_string("/proc/self/oom_score_adj")
+            .is_ok_and(|adj| adj.trim() == "-1000");
+        Entrance { procs, exempt }
+    }
+
+    /// Moves the calling process into the cgroup. System calls only.
+    fn enter(&self) -> Result<(), i32> {
+        join_cgroup(&self.procs)?;
+        if self.exempt {
+            write_file(c"/proc/self/oom_score_adj", b"0")?;
+        }
+        Ok(())
+    }
+}
+
+/// Moves the calling process into the cgroup whose `cgroup.procs` is
+/// `procs`. System calls only.
+fn join_cgroup(procs: &OwnedFd) -> Result<(), i32> {
+    // SAFETY: write one byte from a constant to a descriptor we own.
+    let n = unsafe { libc::write(procs.as_raw_fd(), c"0".as_ptr().cast(), 1) };
+    if n == 1 { Ok(()) } else { Err(errno()) }
+}
+
+/// Whether a child of this process can enter the cgroup whose
+/// `cgroup.procs` is `procs`: the errno if a throwaway child could not.
+pub(crate) fn probe_enter(procs: &OwnedFd) -> Result<(), i32> {
+    // SAFETY: the child makes one system call on data that exists and
+    // leaves with _exit; the parent waits for it.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(errno());
+    }
+    if pid == 0 {
+        let code = join_cgroup(procs).err().unwrap_or(0);
+        // SAFETY: leave without running any destructor.
+        unsafe { libc::_exit(code) }
+    }
+    let mut status = 0;
+    // SAFETY: waitpid writes one int on this frame; retried when a signal
+    // interrupts it.
+    while unsafe { libc::waitpid(pid, &raw mut status, 0) } < 0 {
+        match errno() {
+            libc::EINTR => {}
+            e => return Err(e),
+        }
+    }
+    match (libc::WIFEXITED(status), libc::WEXITSTATUS(status)) {
+        (true, 0) => Ok(()),
+        (true, errno) => Err(errno),
+        _ => Err(libc::EIO),
+    }
 }
 
 /// The child's side of the proxy listeners: their ports, its end of the
@@ -1604,6 +1671,10 @@ impl ChildPlan {
     fn run(&mut self) -> std::io::Result<()> {
         let fail =
             |step: u32, errno: i32| std::io::Error::from_raw_os_error(step_code(step, errno));
+        // First, so everything the run allocates counts, its helpers too.
+        if let Some(cgroup) = &self.cgroup {
+            cgroup.enter().map_err(|e| fail(steps::CGROUP, e))?;
+        }
         if self.session.fresh() {
             reset_ignored_signals().map_err(|e| fail(steps::SESSION, e))?;
         }
@@ -2047,6 +2118,34 @@ pub(crate) fn zero_args_call(nr: u32, first: u64) -> Result<i64, i32> {
     // arguments (null pointers fail with EFAULT) and change no state.
     let rc = unsafe { libc::syscall(libc::c_long::from(nr), first, 0u64, 0u64, 0u64, 0u64, 0u64) };
     if rc < 0 { Err(errno()) } else { Ok(rc) }
+}
+
+/// `clone3` with `CLONE_INTO_CGROUP` for the cgroup `dir`, opened without
+/// a right to read it (`O_PATH`): the errno, or `Ok` when a child started
+/// there (for procage's tests).
+pub(crate) fn clone_into_cgroup(dir: &CStr) -> Result<(), i32> {
+    let (cgroup, _) = open_path(dir)?;
+    // `struct clone_args`, 11 fields; the 5th is the exit signal, the last
+    // the cgroup.
+    let mut args = [0u64; 11];
+    args[0] = 0x2_0000_0000;
+    args[4] = libc::SIGCHLD as u64;
+    args[10] = u64::try_from(cgroup.as_raw_fd()).map_err(|_| libc::EBADF)?;
+    // SAFETY: clone3 without a stack, like fork, reading a struct on this
+    // frame; the child leaves at once.
+    let rc = check(unsafe {
+        libc::syscall(
+            libc::SYS_clone3,
+            args.as_ptr(),
+            std::mem::size_of_val(&args),
+        )
+    })?;
+    if rc == 0 {
+        // SAFETY: leave without running any destructor.
+        unsafe { libc::_exit(0) }
+    }
+    libc::pid_t::try_from(rc).map(reap).ok();
+    Ok(())
 }
 
 /// Clears close-on-exec on `fd`.

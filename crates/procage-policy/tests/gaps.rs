@@ -344,6 +344,51 @@ fn the_data_limit_is_a_gap_on_macos_only() {
     );
 }
 
+/// `limits.run_memory_bytes`: a gap on macOS that only
+/// `no-run-memory-limit` answers. On Linux the plan refuses `clone3` with
+/// it whatever is waived: that call can leave the run's cgroup.
+#[test]
+fn the_run_memory_limit_is_a_gap_on_macos_and_refuses_clone3_on_linux() {
+    let mut p = Policy::default();
+    p.process.fork = true;
+    p.waive.insert(HardDenyClass::Namespaces);
+    let refuses_clone3 = |p: &Policy, tier| {
+        let target = Target::Linux {
+            tier,
+            landlock_abi: 6,
+        };
+        let Plan::Linux(plan) = lower(p, target, &LowerOptions::default()).unwrap() else {
+            unreachable!()
+        };
+        plan.seccomp
+            .iter()
+            .any(|r| r.syscall == linux::Syscall::Clone3 && r.action == linux::Action::Enosys)
+    };
+    for tier in [Tier::T1, Tier::T2] {
+        assert!(!refuses_clone3(&p, tier), "waived: {tier}");
+        let mut limited = p.clone();
+        limited.limits.run_memory_bytes = Some(1 << 30);
+        assert!(refuses_clone3(&limited, tier), "limited: {tier}");
+    }
+    p.limits.run_memory_bytes = Some(1 << 30);
+    let Err(LowerError::Gaps(gaps)) = lower(&p, Target::MacOs, &LowerOptions::default()) else {
+        panic!("expected the limit-run-memory gap");
+    };
+    let found: Vec<_> = gaps.iter().map(|g| (g.construct, g.kind.clone())).collect();
+    assert_eq!(found, [(Construct::LimitRunMemory, GapKind::Unsupported)]);
+    for r in Relaxation::all().filter(|r| *r != Relaxation::NoRunMemoryLimit) {
+        assert!(
+            Relax::new().accept(r).apply(&mut p.clone(), &gaps).is_err(),
+            "{r:?}"
+        );
+    }
+    Relax::new()
+        .no_run_memory_limit()
+        .apply(&mut p, &gaps)
+        .unwrap();
+    assert_eq!(p.limits.run_memory_bytes, None);
+}
+
 #[test]
 fn reading_everything_needs_exactly_the_spawn_snapshot() {
     let mut p = Policy::default();

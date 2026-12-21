@@ -8,7 +8,7 @@ use procage::policy::explain::{
     Answer, Change, Context, Decider, Decision, ExplainError, Explainer, Op, Question,
 };
 use procage::policy::{Access, FsRule, Target};
-use procage::{Cage, CageOptions, SpawnArgs};
+use procage::{Cage, SpawnArgs};
 use serde_json::{Value, json};
 
 use crate::args::{Arg, Args, Usage, lossy};
@@ -230,7 +230,7 @@ pub fn main(args: &mut Args) -> i32 {
                 Ok(t) => t,
                 Err(f) => return fail(f),
             };
-            let options = CageOptions::default().with_lower(parsed.consent.lower_options());
+            let options = parsed.consent.cage_options();
             let cage = match Cage::fit(&loaded.policy, &options, &parsed.consent.relax) {
                 Ok((cage, _)) => cage,
                 Err(e) => return fail(Failure::of_error(&e, e.hint())),

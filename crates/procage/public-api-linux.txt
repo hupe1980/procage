@@ -251,11 +251,13 @@ pub fn procage::Cage::landlock_abi(&self) -> u8
 pub fn procage::Cage::plan(&self) -> &procage_policy::linux::LinuxPlan
 pub fn procage::Cage::tier(&self) -> procage_policy::lower::Tier
 pub trait procage::linux::CageOptionsExt: procage::backend::sealed::Sealed
+pub fn procage::linux::CageOptionsExt::with_cgroup(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::linux::CageOptionsExt::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::linux::CageOptionsExt::with_landlock_abi(self, u8) -> Self
 pub fn procage::linux::CageOptionsExt::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::linux::CageOptionsExt::with_tier(self, procage_policy::lower::Tier) -> Self
 impl procage::linux::CageOptionsExt for procage::CageOptions
+pub fn procage::CageOptions::with_cgroup(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::CageOptions::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::CageOptions::with_landlock_abi(self, u8) -> Self
 pub fn procage::CageOptions::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
@@ -383,6 +385,7 @@ pub procage::receipt::Receipt::policy_digest: alloc::string::String
 pub procage::receipt::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>
 pub procage::receipt::Receipt::procage: alloc::string::String
 pub procage::receipt::Receipt::relaxations: alloc::vec::Vec<procage::receipt::ReceiptRelaxation>
+pub procage::receipt::Receipt::run_memory: core::option::Option<procage::receipt::ReceiptRunMemory>
 pub procage::receipt::Receipt::version: u32
 pub procage::receipt::Receipt::violations: procage::receipt::ReceiptViolations
 pub procage::receipt::Receipt::waivers: alloc::vec::Vec<procage_policy::policy::HardDenyClass>
@@ -540,6 +543,31 @@ impl core::marker::Unpin for procage::receipt::ReceiptRelaxation
 impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRelaxation
 impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRelaxation
 impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRelaxation
+#[non_exhaustive] pub struct procage::receipt::ReceiptRunMemory
+pub procage::receipt::ReceiptRunMemory::limit_reached: bool
+pub procage::receipt::ReceiptRunMemory::peak_bytes: core::option::Option<u64>
+impl core::clone::Clone for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptRunMemory
+impl core::cmp::PartialEq for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptRunMemory
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptRunMemory
+impl serde_core::ser::Serialize for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptRunMemory
+impl core::marker::Freeze for procage::receipt::ReceiptRunMemory
+impl core::marker::Move for procage::receipt::ReceiptRunMemory
+impl core::marker::Send for procage::receipt::ReceiptRunMemory
+impl core::marker::Sync for procage::receipt::ReceiptRunMemory
+impl core::marker::Unpin for procage::receipt::ReceiptRunMemory
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRunMemory
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRunMemory
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRunMemory
 #[non_exhaustive] pub struct procage::receipt::ReceiptViolations
 pub procage::receipt::ReceiptViolations::complete: bool
 pub procage::receipt::ReceiptViolations::count: core::option::Option<usize>
@@ -1104,6 +1132,7 @@ impl !core::panic::unwind_safe::UnwindSafe for procage::SpawnError
 #[non_exhaustive] pub enum procage::Step
 pub procage::Step::Apply
 pub procage::Step::Capabilities
+pub procage::Step::Cgroup
 pub procage::Step::Consume
 pub procage::Step::Fds
 pub procage::Step::IdMap
@@ -1332,6 +1361,7 @@ pub fn procage::CageOptions::default() -> Self
 impl core::fmt::Debug for procage::CageOptions
 pub fn procage::CageOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl procage::linux::CageOptionsExt for procage::CageOptions
+pub fn procage::CageOptions::with_cgroup(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::CageOptions::with_home(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::CageOptions::with_landlock_abi(self, u8) -> Self
 pub fn procage::CageOptions::with_runtime_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
@@ -1505,6 +1535,7 @@ pub procage::Receipt::policy_digest: alloc::string::String
 pub procage::Receipt::preset: core::option::Option<procage_policy::policy::PresetTag>
 pub procage::Receipt::procage: alloc::string::String
 pub procage::Receipt::relaxations: alloc::vec::Vec<procage::receipt::ReceiptRelaxation>
+pub procage::Receipt::run_memory: core::option::Option<procage::receipt::ReceiptRunMemory>
 pub procage::Receipt::version: u32
 pub procage::Receipt::violations: procage::receipt::ReceiptViolations
 pub procage::Receipt::waivers: alloc::vec::Vec<procage_policy::policy::HardDenyClass>
@@ -1662,6 +1693,31 @@ impl core::marker::Unpin for procage::receipt::ReceiptRelaxation
 impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRelaxation
 impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRelaxation
 impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRelaxation
+#[non_exhaustive] pub struct procage::ReceiptRunMemory
+pub procage::ReceiptRunMemory::limit_reached: bool
+pub procage::ReceiptRunMemory::peak_bytes: core::option::Option<u64>
+impl core::clone::Clone for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::clone(&self) -> Self
+impl core::cmp::Eq for procage::receipt::ReceiptRunMemory
+impl core::cmp::PartialEq for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::eq(&self, &Self) -> bool
+impl core::fmt::Debug for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for procage::receipt::ReceiptRunMemory
+impl core::marker::StructuralPartialEq for procage::receipt::ReceiptRunMemory
+impl serde_core::ser::Serialize for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for procage::receipt::ReceiptRunMemory
+pub fn procage::receipt::ReceiptRunMemory::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for procage::receipt::ReceiptRunMemory
+impl core::marker::Freeze for procage::receipt::ReceiptRunMemory
+impl core::marker::Move for procage::receipt::ReceiptRunMemory
+impl core::marker::Send for procage::receipt::ReceiptRunMemory
+impl core::marker::Sync for procage::receipt::ReceiptRunMemory
+impl core::marker::Unpin for procage::receipt::ReceiptRunMemory
+impl core::marker::UnsafeUnpin for procage::receipt::ReceiptRunMemory
+impl core::panic::unwind_safe::RefUnwindSafe for procage::receipt::ReceiptRunMemory
+impl core::panic::unwind_safe::UnwindSafe for procage::receipt::ReceiptRunMemory
 #[non_exhaustive] pub struct procage::ReceiptViolations
 pub procage::ReceiptViolations::complete: bool
 pub procage::ReceiptViolations::count: core::option::Option<usize>

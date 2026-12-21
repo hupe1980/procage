@@ -1481,6 +1481,7 @@ pub procage_policy::lower::Construct::IpcUnixSockets
 pub procage_policy::lower::Construct::LifetimeRun
 pub procage_policy::lower::Construct::LifetimeTree
 pub procage_policy::lower::Construct::LimitData
+pub procage_policy::lower::Construct::LimitRunMemory
 pub procage_policy::lower::Construct::LinuxLayer
 pub procage_policy::lower::Construct::NetAll
 pub procage_policy::lower::Construct::NetIp
@@ -1650,6 +1651,7 @@ pub procage_policy::lower::Relaxation::LeaveOutHide
 pub procage_policy::lower::Relaxation::LeaveOutProtect
 pub procage_policy::lower::Relaxation::NoDataLimit
 pub procage_policy::lower::Relaxation::NoLoopback
+pub procage_policy::lower::Relaxation::NoRunMemoryLimit
 pub procage_policy::lower::Relaxation::NoUnixSockets
 pub procage_policy::lower::Relaxation::SignalsSameUser
 pub procage_policy::lower::Relaxation::Waive(procage_policy::policy::HardDenyClass)
@@ -1956,6 +1958,7 @@ pub fn procage_policy::Relax::leave_out_protect(self) -> Self
 pub fn procage_policy::Relax::new() -> Self
 pub fn procage_policy::Relax::no_data_limit(self) -> Self
 pub fn procage_policy::Relax::no_loopback(self) -> Self
+pub fn procage_policy::Relax::no_run_memory_limit(self) -> Self
 pub fn procage_policy::Relax::no_unix_sockets(self) -> Self
 pub fn procage_policy::Relax::signals_same_user(self) -> Self
 pub fn procage_policy::Relax::waive(self, procage_policy::policy::HardDenyClass) -> Self
@@ -3215,6 +3218,7 @@ pub procage_policy::policy::Rlimits::data_bytes: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::fsize_bytes: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::nofile: core::option::Option<u64>
 pub procage_policy::policy::Rlimits::nproc: core::option::Option<u64>
+pub procage_policy::policy::Rlimits::run_memory_bytes: core::option::Option<u64>
 impl core::clone::Clone for procage_policy::policy::Rlimits
 pub fn procage_policy::policy::Rlimits::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::policy::Rlimits
@@ -3967,6 +3971,7 @@ pub procage_policy::Construct::IpcUnixSockets
 pub procage_policy::Construct::LifetimeRun
 pub procage_policy::Construct::LifetimeTree
 pub procage_policy::Construct::LimitData
+pub procage_policy::Construct::LimitRunMemory
 pub procage_policy::Construct::LinuxLayer
 pub procage_policy::Construct::NetAll
 pub procage_policy::Construct::NetIp
@@ -4558,6 +4563,7 @@ pub procage_policy::Relaxation::LeaveOutHide
 pub procage_policy::Relaxation::LeaveOutProtect
 pub procage_policy::Relaxation::NoDataLimit
 pub procage_policy::Relaxation::NoLoopback
+pub procage_policy::Relaxation::NoRunMemoryLimit
 pub procage_policy::Relaxation::NoUnixSockets
 pub procage_policy::Relaxation::SignalsSameUser
 pub procage_policy::Relaxation::Waive(procage_policy::policy::HardDenyClass)
@@ -5394,6 +5400,7 @@ pub fn procage_policy::Relax::leave_out_protect(self) -> Self
 pub fn procage_policy::Relax::new() -> Self
 pub fn procage_policy::Relax::no_data_limit(self) -> Self
 pub fn procage_policy::Relax::no_loopback(self) -> Self
+pub fn procage_policy::Relax::no_run_memory_limit(self) -> Self
 pub fn procage_policy::Relax::no_unix_sockets(self) -> Self
 pub fn procage_policy::Relax::signals_same_user(self) -> Self
 pub fn procage_policy::Relax::waive(self, procage_policy::policy::HardDenyClass) -> Self
@@ -5448,6 +5455,7 @@ pub procage_policy::Rlimits::data_bytes: core::option::Option<u64>
 pub procage_policy::Rlimits::fsize_bytes: core::option::Option<u64>
 pub procage_policy::Rlimits::nofile: core::option::Option<u64>
 pub procage_policy::Rlimits::nproc: core::option::Option<u64>
+pub procage_policy::Rlimits::run_memory_bytes: core::option::Option<u64>
 impl core::clone::Clone for procage_policy::policy::Rlimits
 pub fn procage_policy::policy::Rlimits::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::policy::Rlimits

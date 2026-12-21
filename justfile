@@ -19,7 +19,7 @@ default:
 ci: fmt-check lint test doc package-docs deny msrv no-std features semver api planning-paths workflows formula versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
-ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-t1 linux-no-pidfd
+ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-cgroup linux-t1 linux-no-pidfd
 
 fmt:
     cargo fmt --all
@@ -382,6 +382,15 @@ kf-linux tier="T2":
         -e PROCAGE_KF_EXPECT_TIER={{tier}} \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         cargo test --locked -p procage-kernel-facts --test kernel_facts
+
+# The run's memory limit in a delegated cgroup, on both tiers. Privileged only
+# to set the delegation up; the tests run as an unprivileged user.
+linux-cgroup *ARGS:
+    @echo "==> gate: linux-cgroup"
+    docker run --rm --privileged --cgroupns=private -e PROCAGE_EXPECT_TIER=T1 \
+        -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
+        -v "$PWD":/src:ro -w /src {{rust_image}} \
+        .github/cgroup-lane.sh {{ARGS}}
 
 # Linux facts with seccomp and AppArmor unconfined, so user namespaces work (tier T1).
 kf-linux-t1 tier="T1":

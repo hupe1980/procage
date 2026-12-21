@@ -790,6 +790,15 @@ pub(super) fn lower(
     if policy.limits.data_bytes.is_some() {
         ledger.outcome(Construct::LimitData, Outcome::Exact, None, "");
     }
+    if policy.limits.run_memory_bytes.is_some() {
+        ledger.outcome(Construct::LimitRunMemory, Outcome::Exact, None, "");
+        // `clone3` can start a process in another cgroup (`CLONE_INTO_CGROUP`)
+        // through a descriptor Landlock does not check, so it stays refused
+        // where the `namespaces` class is waived.
+        if policy.waive.contains(&HardDenyClass::Namespaces) && policy.process.fork {
+            seccomp.push(enosys(Syscall::Clone3));
+        }
+    }
     let base_from = landlock.rules.len();
     match policy.base {
         Base::None => {}

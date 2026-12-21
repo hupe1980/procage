@@ -2,7 +2,7 @@
 //! enforce it as written; if not, what accepts or lifts each gap.
 
 use procage::policy::{CapabilityGap, GapKind, LowerError, Plan, Policy, Relaxed, Target};
-use procage::{Cage, CageError, CageOptions};
+use procage::{Cage, CageError};
 use serde_json::{Value, json};
 
 use crate::args::{Arg, Args, Usage};
@@ -46,7 +46,7 @@ fn parse(args: &mut Args) -> Result<CheckArgs, Usage> {
     Ok(out)
 }
 
-/// `--relax` and `--accept`; `false` for any other flag.
+/// `--relax`, `--accept` and `--cgroup`; `false` for any other flag.
 pub fn consent_flag(
     args: &mut Args,
     name: &str,
@@ -64,6 +64,12 @@ pub fn consent_flag(
             consent
                 .accept
                 .extend(target::parse_accept(&v).map_err(|m| args.usage(m))?);
+        }
+        "--cgroup" => {
+            if consent.cgroup.is_some() {
+                return Err(args.usage("--cgroup is given twice"));
+            }
+            consent.cgroup = Some(args.value(name, inline)?);
         }
         _ => return Ok(false),
     }
@@ -105,6 +111,10 @@ fn reason(gap: &CapabilityGap) -> String {
         .replace(
             "(Cage::fit with Relax::waive; lifts the protection everywhere)",
             "(lifts the protection everywhere)",
+        )
+        .replace(
+            "(linux::CageOptionsExt::with_cgroup)",
+            "named with --cgroup DIR",
         );
     let api = |t: &str| t.contains("::") || t.contains("Python") || t.contains("allow it by name");
     // Parentheses that name an API.
@@ -232,7 +242,7 @@ pub fn main(args: &mut Args) -> i32 {
             Err(Unfit::Other(e)) => Answer::Refused(Failure::of_error(&e, None)),
         },
         (Some(t), true) => {
-            let options = CageOptions::default().with_lower(parsed.consent.lower_options());
+            let options = parsed.consent.cage_options();
             match Cage::fit(policy, &options, &parsed.consent.relax) {
                 Ok((_cage, relaxed)) => Answer::Enforceable {
                     plan: target::fit(policy, t, &parsed.consent)

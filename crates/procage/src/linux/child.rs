@@ -38,7 +38,8 @@ pub(super) enum Reporting {
 /// leave the child's session (`setsid` fails; process groups stay in it), so
 /// the session kill reaches all of them, also after the child exited. With
 /// `Lifetime::Tree`, a descendant whose parent exits in a session of its own
-/// is out of reach. [`Child::detach`] gives up that control.
+/// is out of reach, unless the run has a cgroup (`limits.run_memory_bytes`),
+/// which ends whole. [`Child::detach`] gives up that control.
 #[derive(Debug)]
 pub struct Child {
     inner: Option<Proc>,
@@ -63,6 +64,8 @@ pub struct Child {
     pty: Option<crate::Pty>,
     /// The most bytes of each stream `output` keeps.
     output_limit: usize,
+    /// The run's cgroup, until the run ended.
+    group: Option<super::cgroup::Group>,
 }
 
 impl Child {
@@ -94,7 +97,12 @@ impl Child {
             proxy: None,
             pty: None,
             output_limit: crate::options::OUTPUT_LIMIT,
+            group: None,
         }
+    }
+
+    pub(super) fn set_group(&mut self, group: Option<super::cgroup::Group>) {
+        self.group = group;
     }
 
     pub(super) fn set_output_limit(&mut self, bytes: usize) {
@@ -209,6 +217,11 @@ impl Child {
         let pid =
             libc::pid_t::try_from(self.pid).map_err(|_| io::Error::other("pid out of range"))?;
         let running = self.inner_mut().running()?;
+        self.killed |= running;
+        // The run's cgroup holds every process of it, wherever it went.
+        if self.group.as_ref().is_some_and(super::cgroup::Group::kill) {
+            return Ok(());
+        }
         let pidfds = self.pidfd.is_some();
         if running {
             // Found before the child dies (its children are reparented when
@@ -234,7 +247,6 @@ impl Child {
         if running || !sys::alive(pid) {
             kill_session_with(pid, pidfds);
         }
-        self.killed |= running;
         Ok(())
     }
 
@@ -243,6 +255,12 @@ impl Child {
         // The run's connections close with it, before its record does.
         #[cfg(feature = "proxy")]
         drop(self.proxy.take());
+        // Read once the last process is gone; then the cgroup goes too.
+        if waited.is_ok()
+            && let Some(group) = self.group.take()
+        {
+            self.receipt.run_memory = Some(group.usage());
+        }
         // No process of the run is left: the listener hangs up at once.
         if let Reporting::On { done, .. } = &self.reporting {
             done.wait(Duration::from_secs(2));
@@ -255,7 +273,8 @@ impl Child {
     }
 
     /// Gives up lifetime control: the child keeps running after this handle
-    /// is gone. The private temporary directory, if any, is left in place.
+    /// is gone. The private temporary directory and the run's cgroup (with
+    /// its limit), if any, are left in place.
     pub fn detach(self) -> std::process::Child {
         match self.release() {
             Proc::Std(c) => c,
@@ -266,6 +285,9 @@ impl Child {
 
     pub(crate) fn release(mut self) -> Proc {
         self.tmpdir = None;
+        if let Some(group) = self.group.take() {
+            group.keep();
+        }
         self.inner
             .take()
             .unwrap_or_else(|| unreachable!("present until drop or detach"))

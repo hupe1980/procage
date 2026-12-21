@@ -1,6 +1,6 @@
 +++
 title = "Linux backend and tiers"
-description = "How procage sandboxes Linux processes with Landlock, seccomp and namespaces: tiers T1 and T2, a PID namespace per run, syscall allowlists, networking."
+description = "How procage sandboxes Linux processes with Landlock, seccomp and namespaces: tiers T1 and T2, a PID namespace per run, syscall allowlists, cgroup memory limits."
 weight = 60
 
 [extra]
@@ -167,11 +167,38 @@ restrict_self(&SyscallSet::renderer(), OnRefusal::KillProcess)?;
 
 Every thread of the process changes at once or none does; the filter is irreversible, stacks on any the process already has, and sets `no_new_privs`. The process keeps exactly the set, `exit`, `exit_group` and `rt_sigreturn`; `OnRefusal::Enosys` answers other calls with `ENOSYS`, `OnRefusal::KillProcess` ends the process with `SIGSYS`. Errors: `RestrictError::UnsupportedArch` (neither x86_64 nor aarch64), `NoNewPrivs` and `Filter` (the kernel refused, with its error), `Thread { tid }` (a thread could not be synchronised, for example one with a filter of its own).
 
+## Memory limit for the run
+
+`limits.run_memory_bytes` is one budget for every process of a run together. The kernel holds such a limit only in a cgroup, so name a cgroup v2 directory you may write:
+
+```rust
+use procage::linux::CageOptionsExt;
+
+policy.limits.run_memory_bytes = Some(512 << 20);
+let cage = Cage::with_options(&policy, &CageOptions::default().with_cgroup(".."))?;
+```
+
+Each run gets a cgroup of its own there, entered before the program starts and removed with the run. A run that needs more is ended whole (`SIGKILL`); runs beside it and your process go on. The [receipt](@/docs/receipts.md) says so (`run_memory.limit_reached`) and gives the most the run used. Swap is off for the run. The limit counts what the kernel charges to the run: private and shared memory, files in memory file systems, page cache (reclaimed first) and kernel memory. It works on both tiers and adds 0.1 to 0.2 ms per spawn.
+
+**Where the directory comes from.** In a systemd service (systemd 254 or later), these two lines give the service a subtree of its own and put it in a cgroup below it, so the directory is `..`:
+
+```ini
+[Service]
+Delegate=memory
+DelegateSubgroup=host
+```
+
+A relative path starts at your process's own cgroup. Elsewhere, create the subtree yourself: you need write access to the directory, its `cgroup.procs` and its `cgroup.subtree_control`, the memory controller must reach it, and your process must run in a cgroup *below* it, because a cgroup that limits its children holds no process itself. procage turns the controller on inside the directory and touches nothing else.
+
+**When it cannot hold,** making the cage fails with the gap `limit-run-memory` and the reason: no directory named, no cgroup v2, cgroups mounted read-only (a container's default), your process in the wrong cgroup, or a write rule that reaches the cgroup file system, with which the run could lift its own limit. `Cage::exec` cannot hold it either: nobody would end the run. `Relax::no_run_memory_limit()` drops the limit by name.
+
+While the limit is set, `clone3` fails with `ENOSYS` even with the `namespaces` class waived: it can start a process in another cgroup. C libraries fall back to `clone`.
+
 ## Limits
 
 - No private `/proc` (Docker refuses mounting a fresh one, and T1's PID namespace leaves the host's in place): reaching other processes' `/proc` entries is an [approximation](#reading-everything-except-secrets). On T2 there is no PID namespace: below Landlock ABI 6 the run's [seccomp supervisor](#signals-below-landlock-abi-6), which needs `pidfd_getfd`, keeps signals within the run.
 - On T2 with `Lifetime::Tree`, a descendant that double-forks into a session of its own outlives the run; on T2 a caller that dies takes only the child with it.
-- `limits.data_bytes` limits each process (`RLIMIT_DATA`), not the run: a program that forks may use it once per process. A limit for the whole run needs a cgroup, which procage does not create.
+- `limits.data_bytes` limits each process (`RLIMIT_DATA`), not the run: a program that forks may use it once per process. [`limits.run_memory_bytes`](#memory-limit-for-the-run) limits the run, given a cgroup.
 - Loopback networking is TCP only: UDP sockets are refused. Programs that ignore the proxy variables reach the network only on T1. Loopback networking, and proxy-only networking on T2 (which needs a [proxy of the cage's own](@/docs/proxy.md)), need [`pidfd_getfd`](#loopback-and-proxy-only-networking): a gap where the parent may not take the child's descriptors.
 - Protect, and hide inside a writable tree, are gaps on T2; glob rules are gaps on both tiers.
 - Below Landlock ABI 2 no file moves or links between directories (`EXDEV`). From ABI 2 they do within the writable trees and the run's `TMPDIR`; Landlock refuses a move that would give a file a right it lacks, or take it out of a read-only tree.
@@ -187,6 +214,7 @@ Every thread of the process changes at once or none does; the filter is irrevers
 | `with_landlock_abi(u8)` | Behave as on an older kernel (`procage::linux::CageOptionsExt`) |
 | `with_home(path)` | One more home directory for the data-driven classes (`procage::linux::CageOptionsExt`) |
 | `with_runtime_dir(path)` | One more runtime directory for the socket classes (`procage::linux::CageOptionsExt`) |
+| `with_cgroup(path)` | The directory for the runs' cgroups, for a [memory limit for the run](#memory-limit-for-the-run) (`procage::linux::CageOptionsExt`) |
 | `with_walk_limit(usize)` | Entries one spawn may visit looking for class paths under writable trees |
 | `with_violations()` | [Violation reports](@/docs/violations.md) |
 | `with_link_audit(LinkAudit)`, `with_link_exemption(path)`, `with_handoff_audit()` | [Audits](@/docs/audits.md) |

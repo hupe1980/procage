@@ -576,6 +576,9 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
     if policy.limits.data_bytes.is_some() {
         ledger.outcome(Construct::LimitData, Outcome::Unsupported, None, "");
     }
+    if policy.limits.run_memory_bytes.is_some() {
+        ledger.outcome(Construct::LimitRunMemory, Outcome::Unsupported, None, "");
+    }
     // Under `Never` and `Program` the base keeps reading and mapping its code
     // but executes nothing: only the spawn's program runs.
     let program_only = policy.process.exec.program_only();

@@ -391,7 +391,7 @@ struct Cage {
 #[pymethods]
 impl Cage {
     #[new]
-    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, decide=None, decide_timeout=30.0))]
+    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, cgroup=None, decide=None, decide_timeout=30.0))]
     #[allow(clippy::too_many_arguments, reason = "the keyword arguments of Cage()")]
     fn new(
         py: Python<'_>,
@@ -401,12 +401,14 @@ impl Cage {
         accept_spawn_snapshot: bool,
         allow: Vec<String>,
         policy_in_receipt: bool,
+        cgroup: Option<std::path::PathBuf>,
         decide: Option<Py<PyAny>>,
         decide_timeout: f64,
     ) -> PyResult<Cage> {
         let lower =
             common::lower_options(accept_spawn_snapshot, &allow).map_err(PolicyError::new_err)?;
-        let mut options = CageOptions::default().with_lower(lower);
+        let mut options =
+            common::with_cgroup(CageOptions::default().with_lower(lower), cgroup.as_deref());
         if violations {
             options = options.with_violations();
         }

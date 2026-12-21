@@ -15,7 +15,7 @@
       "runtimePlatform": ["macOS", "Linux"],
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "author": { "@type": "Person", "name": {{ config.extra.author | json_encode() | safe }}, "url": "https://github.com/hupe1980" },
-      "keywords": "sandbox, process sandbox, child process, subprocess, macOS Seatbelt, sandbox-exec alternative, Landlock, seccomp, syscall allowlist, Linux namespaces, PID namespace, Rust, Python, Node.js, AI agent, MCP",
+      "keywords": "sandbox, process sandbox, child process, subprocess, macOS Seatbelt, sandbox-exec alternative, Landlock, seccomp, syscall allowlist, Linux namespaces, PID namespace, cgroup memory limit, Rust, Python, Node.js, AI agent, MCP",
       "sameAs": [{{ config.extra.crate | json_encode() | safe }}, {{ config.extra.docs_rs | json_encode() | safe }}, {{ config.extra.pypi | json_encode() | safe }}, {{ config.extra.npm | json_encode() | safe }}] },
     { "@type": "SoftwareApplication",
       "name": "procage",
@@ -91,7 +91,7 @@
       </article>
       <article class="card">
         <h3>Lifetime and hygiene</h3>
-        <p>Inherited descriptors closed, secret-looking variables dropped, the terminal out of reach, memory capped, every process of the run killed when it ends.</p>
+        <p>Inherited descriptors closed, secret-looking variables dropped, the terminal out of reach, memory capped per process or per run (Linux), every process of the run killed when it ends.</p>
         <a href="{{ get_url(path='@/docs/lifetime-and-hygiene.md') }}">Lifetime and hygiene</a>
       </article>
       <article class="card">

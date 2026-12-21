@@ -32,6 +32,9 @@ pub enum Relaxation {
     /// `limit-data`: no limit on the processes' private memory
     /// (`limits.data_bytes` is dropped).
     NoDataLimit,
+    /// `limit-run-memory`: no limit on the run's memory
+    /// (`limits.run_memory_bytes` is dropped).
+    NoRunMemoryLimit,
 }
 
 impl Relaxation {
@@ -45,6 +48,7 @@ impl Relaxation {
             Relaxation::SignalsSameUser => Construct::SignalsSelfAndChildren,
             Relaxation::NoLoopback => Construct::NetLoopback,
             Relaxation::NoDataLimit => Construct::LimitData,
+            Relaxation::NoRunMemoryLimit => Construct::LimitRunMemory,
         }
     }
 
@@ -57,6 +61,7 @@ impl Relaxation {
             Relaxation::SignalsSameUser,
             Relaxation::NoLoopback,
             Relaxation::NoDataLimit,
+            Relaxation::NoRunMemoryLimit,
         ]
         .into_iter()
         .chain(HardDenyClass::ALL.iter().map(|c| Relaxation::Waive(*c)))
@@ -64,7 +69,8 @@ impl Relaxation {
 
     /// The name the CLI and the bindings use: `leave-out-protect`,
     /// `leave-out-hide`, `no-unix-sockets`, `signals-same-user`,
-    /// `no-loopback`, `no-data-limit`, `waive:<class>`.
+    /// `no-loopback`, `no-data-limit`, `no-run-memory-limit`,
+    /// `waive:<class>`.
     pub fn name(self) -> String {
         match self {
             Relaxation::LeaveOutProtect => "leave-out-protect".into(),
@@ -73,6 +79,7 @@ impl Relaxation {
             Relaxation::SignalsSameUser => "signals-same-user".into(),
             Relaxation::NoLoopback => "no-loopback".into(),
             Relaxation::NoDataLimit => "no-data-limit".into(),
+            Relaxation::NoRunMemoryLimit => "no-run-memory-limit".into(),
             Relaxation::Waive(class) => alloc::format!("waive:{class}"),
         }
     }
@@ -103,6 +110,7 @@ impl fmt::Display for Relaxation {
             Relaxation::SignalsSameUser => f.write_str("signals reach every process of the user"),
             Relaxation::NoLoopback => f.write_str("there is no network, not even loopback"),
             Relaxation::NoDataLimit => f.write_str("the processes' private memory is not limited"),
+            Relaxation::NoRunMemoryLimit => f.write_str("the run's memory is not limited"),
         }
     }
 }
@@ -159,6 +167,11 @@ impl Relax {
     /// Accepts no memory limit where the host cannot enforce one (macOS).
     pub fn no_data_limit(self) -> Self {
         self.accept(Relaxation::NoDataLimit)
+    }
+
+    /// Accepts no limit on the run's memory where the host has none.
+    pub fn no_run_memory_limit(self) -> Self {
+        self.accept(Relaxation::NoRunMemoryLimit)
     }
 
     /// The accepted relaxations.
@@ -250,6 +263,7 @@ fn relax_one(policy: &mut Policy, gap: &CapabilityGap, r: Relaxation) -> bool {
             true
         }
         Relaxation::NoDataLimit => policy.limits.data_bytes.take().is_some(),
+        Relaxation::NoRunMemoryLimit => policy.limits.run_memory_bytes.take().is_some(),
     }
 }
 

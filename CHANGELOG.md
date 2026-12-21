@@ -6,6 +6,21 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-21
+
+One memory limit for a whole run on Linux.
+
+### Added
+
+- `Rlimits::run_memory_bytes`: one memory limit for all processes of a run
+  (Linux, both tiers), in a cgroup v2 directory named with
+  `linux::CageOptionsExt::with_cgroup`, `--cgroup` or the packages'
+  `cgroup`. A run past it is ended whole; runs beside it go on. Where it
+  cannot hold it is the gap `limit-run-memory` with the reason, dropped
+  only by `Relax::no_run_memory_limit()` (`no-run-memory-limit`).
+- `Receipt::run_memory`: the most such a run used, and whether it was ended
+  at its limit.
+
 ## [0.11.0] - 2026-12-21
 
 Least privilege for one known program: a runtime base, syscall
@@ -721,7 +736,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/hupe1980/procage/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hupe1980/procage/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/hupe1980/procage/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hupe1980/procage/compare/v0.8.0...v0.9.0

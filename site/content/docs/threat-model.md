@@ -30,7 +30,7 @@ The parent process and the policy it passes; the kernel; the OS sandbox faciliti
 
 In scope: escapes caused by misconfiguration, the known escape classes, leaks through inherited state (file descriptors, environment, the controlling terminal, Mach ports), persistence, and descendants that outlive the run.
 
-Out of scope: bugs in the kernel, XPC services, TCC or Linux security modules; side channels; denial of service beyond the resource limits; and **trust handoff beyond the shipped lists**: when a program outside the sandbox later runs or trusts something the sandbox wrote, procage covers the known locations with its [hard-deny classes](@/docs/hard-deny.md), and every other location is the calling harness's job.
+Out of scope: bugs in the kernel, XPC services, TCC or Linux security modules; side channels; denial of service beyond the resource limits the policy sets; and **trust handoff beyond the shipped lists**: when a program outside the sandbox later runs or trusts something the sandbox wrote, procage covers the known locations with its [hard-deny classes](@/docs/hard-deny.md), and every other location is the calling harness's job.
 
 ## How strong an OS sandbox is
 

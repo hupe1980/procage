@@ -42,6 +42,7 @@ just test-outside  # the kernel facts, from a terminal outside any sandbox
 just escape        # the macOS escape suite
 just linux         # the Linux backend's tests in Docker, tier T2 (Docker's defaults)
 just linux-egress  # the same with CAP_SYS_PTRACE: loopback and proxy-only networking on T2
+just linux-cgroup  # the memory limit for a run in a delegated cgroup, both tiers (a privileged container)
 just linux-t1      # the same with seccomp and AppArmor unconfined, tier T1
 just linux-no-pidfd # the Linux tests where seccomp refuses process file descriptors
 just kf-linux      # the Linux kernel facts in Docker (T2); kf-linux-t1 for T1
@@ -66,7 +67,7 @@ just bench         # the spawn benchmark (indicative)
 | with a proxy | 1.56 ms | 1.10 ms | (not measured: needs `CAP_SYS_PTRACE`) |
 | `sandbox-exec -p` (same profile) | 11.1 ms | | |
 
-Tier T1 runs every spawn in a [PID namespace](@/docs/linux.md#pid-namespace), which costs about 0.2 ms: on 2026-12-20 the cached cage's overhead was 1.17 ms with it and 0.95 ms with `Signals::SameUser` (none). A run's first proxied connection is answered within 0.1–0.2 ms. `Cage::explain` takes about 0.56 ms per question on macOS.
+Tier T1 runs every spawn in a [PID namespace](@/docs/linux.md#pid-namespace), which costs about 0.2 ms (`Signals::SameUser` runs without one). A [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) adds 0.1 to 0.2 ms. A run's first proxied connection is answered within 0.1–0.2 ms. `Cage::explain` takes about 0.56 ms per question on macOS.
 
 ## Where they have run
 

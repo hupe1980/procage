@@ -216,6 +216,22 @@ class Policies(unittest.TestCase):
         self.assertTrue(hinted, caught.exception.gaps)
         self.assertIn("accepts it", str(caught.exception))
 
+    def test_a_run_memory_limit_needs_a_cgroup(self) -> None:
+        # Never dropped in silence: a gap that says why, and one relaxation.
+        doc = {"version": 2, "base": "system", "limits": {"run_memory_bytes": 256 << 20}}
+        policy = procage.Policy.from_json(json.dumps(doc))
+        with self.assertRaises(procage.CapabilityGapError) as caught:
+            procage.Cage(policy, accept_spawn_snapshot=True, cgroup=Path("/tmp"))
+        (gap,) = caught.exception.gaps
+        self.assertEqual(gap["construct"], "limit-run-memory")
+        why = "macOS has no memory limit" if MACOS else "/tmp is not a cgroup v2 directory"
+        self.assertIn(why, str(caught.exception))
+        c = procage.Cage(policy, accept_spawn_snapshot=True, relax=["no-run-memory-limit"])
+        self.assertEqual(len(c.relaxed), 1)
+        done = procage.run(c, ["/bin/echo", "ran"], timeout=60)
+        self.assertEqual(done.stdout, b"ran\n")
+        self.assertNotIn("run_memory", done.receipt)
+
     def test_the_runtime_base_starts_one_program(self) -> None:
         doc = {"version": 2, "base": "runtime", "process": {"exec": "never"}}
         policy = procage.Policy.from_json(json.dumps(doc))

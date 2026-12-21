@@ -44,6 +44,7 @@ Each relaxation has exactly one effect. Nothing else can be relaxed.
 | `no_loopback()` | `net-loopback` | No network at all (stricter) |
 | `signals_same_user()` | `signals-self-and-children` | Signals reach every process of the user |
 | `no_data_limit()` | `limit-data` (macOS) | The processes' private memory is not limited |
+| `no_run_memory_limit()` | `limit-run-memory` (macOS; Linux without a [usable cgroup](@/docs/linux.md#memory-limit-for-the-run)) | The run's memory as a whole is not limited |
 
 `Relax::accept(Relaxation::…)` does the same with the enum.
 

@@ -420,3 +420,47 @@ fn denials_are_escaped_and_suggestions_marked() {
     assert!(err.contains("suggestion: allow writing"), "{err}");
     assert_eq!(std::fs::read(&p).unwrap(), before);
 }
+
+/// `limits.run_memory_bytes` needs `--cgroup` on Linux and is not there on
+/// macOS: the refusal says so, and only the relaxation gives it up. With a
+/// cgroup of the caller's (`PROCAGE_TEST_CGROUP`) the report names the run
+/// that reached the limit.
+#[test]
+fn a_run_memory_limit_names_its_option_and_its_end() {
+    let ws = Ws::new("run-memory");
+    let mut policy: Value = serde_json::from_slice(&std::fs::read(&ws.policy).unwrap()).unwrap();
+    policy["limits"]["run_memory_bytes"] = json!(64 << 20);
+    std::fs::write(&ws.policy, policy.to_string()).unwrap();
+
+    let out = ws.run(&[], &["true"]);
+    assert_eq!(out.status.code(), Some(125), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    let wanted = if cfg!(target_os = "macos") {
+        "macOS has no memory limit"
+    } else {
+        "named with --cgroup DIR"
+    };
+    assert!(
+        err.contains(wanted) && err.contains("--relax no-run-memory-limit"),
+        "{err}"
+    );
+    assert!(!err.contains("CageOptionsExt"), "{err}");
+    let out = ws.run(&["--relax", "no-run-memory-limit"], &["true"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let Some(dir) = std::env::var_os("PROCAGE_TEST_CGROUP") else {
+        return;
+    };
+    let dir = dir.to_str().unwrap();
+    let out = ws.run(&["--cgroup", dir], &["true"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The shell doubles a variable until the run's memory is used up.
+    let grow = "x=0123456789abcdef; while :; do x=$x$x; done";
+    let out = ws.run(&["--cgroup", dir], &["sh", "-c", grow]);
+    assert_eq!(out.status.code(), Some(128 + 9), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("reached its memory limit of 67108864 bytes"),
+        "{err}"
+    );
+}

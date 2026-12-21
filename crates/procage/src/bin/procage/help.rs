@@ -51,13 +51,17 @@ Consent (nothing is weakened unless named):
   --relax NAME           Accept a relaxation where the host cannot enforce:
                          leave-out-protect, leave-out-hide, no-unix-sockets,
                          signals-same-user, no-loopback, no-data-limit,
-                         waive:CLASS
+                         no-run-memory-limit, waive:CLASS
   --accept CONSTRUCT     Accept an approximation by construct name, or
                          spawn-snapshot for every spawn-snapshot construct
 
 Run:
   -C, --cwd DIR          The command's directory (default: the policy's
                          workdir, else this directory)
+  --cgroup DIR           Linux: your cgroup v2 directory for the run's own,
+                         which limits.run_memory_bytes needs; a relative
+                         path starts at this process's cgroup (.. in a
+                         systemd service with DelegateSubgroup=)
   --no-violations        Do not record denials
   --receipt FILE         Write the run's receipt (JSON) to FILE
   --report FILE          Write the run report (JSON) to FILE
@@ -100,6 +104,7 @@ Options:
                          Without it: this host, as run would build the cage
   --relax NAME           Accept a relaxation (see procage help run)
   --accept CONSTRUCT     Accept an approximation (see procage help run)
+  --cgroup DIR           The runs' cgroup directory (see procage help run)
   --json                 One JSON document on standard output
   -h, --help             Print this help
 
@@ -126,6 +131,7 @@ Options:
   --grant NAME=PATH      Bind a grant as a spawn would
   --relax NAME           Accept a relaxation (see procage help run)
   --accept CONSTRUCT     Accept an approximation (see procage help run)
+  --cgroup DIR           The runs' cgroup directory (see procage help run)
   --json                 One JSON document on standard output
   -h, --help             Print this help
 

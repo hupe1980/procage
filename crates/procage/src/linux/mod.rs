@@ -1,6 +1,7 @@
 //! The Linux backend (Landlock, seccomp, namespaces); documented in the
 //! public [`crate::linux`] module.
 
+mod cgroup;
 mod child;
 mod classes;
 mod probe;
@@ -88,6 +89,33 @@ pub trait CageOptionsExt: sealed::Sealed {
     /// ```
     #[must_use]
     fn with_landlock_abi(self, abi: u8) -> Self;
+    /// These options with the runs' cgroups below `dir`, a cgroup v2
+    /// directory that is the caller's to manage: what
+    /// [`limits.run_memory_bytes`](procage_policy::Rlimits::run_memory_bytes)
+    /// needs. Without that limit the option does nothing.
+    ///
+    /// A relative path starts at the caller's own cgroup. A systemd service
+    /// with `Delegate=yes` and `DelegateSubgroup=host` runs in a cgroup
+    /// below its own, so there `..` is the right directory. `dir` must hold
+    /// no process itself, and the caller must be in the same delegated
+    /// subtree. procage turns the memory controller on for the children of
+    /// `dir` and removes each run's cgroup with the run.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use procage::linux::CageOptionsExt;
+    /// use procage::{Cage, CageOptions, policy::presets};
+    ///
+    /// let mut policy = presets::minimal();
+    /// policy.limits.run_memory_bytes = Some(512 << 20);
+    /// let cage = Cage::with_options(&policy, &CageOptions::default().with_cgroup(".."))?;
+    /// let out = cage.output(&mut std::process::Command::new("/bin/true"))?;
+    /// assert!(!out.receipt.run_memory.unwrap().limit_reached);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    fn with_cgroup(self, dir: impl AsRef<Path>) -> Self;
 }
 
 impl CageOptionsExt for CageOptions {
@@ -108,6 +136,11 @@ impl CageOptionsExt for CageOptions {
 
     fn with_landlock_abi(mut self, abi: u8) -> Self {
         self.landlock_abi = Some(abi);
+        self
+    }
+
+    fn with_cgroup(mut self, dir: impl AsRef<Path>) -> Self {
+        self.cgroup = Some(dir.as_ref().to_path_buf());
         self
     }
 }
@@ -206,6 +239,8 @@ pub struct Cage {
     workdir: Option<PathBuf>,
     /// The most bytes of each stream `output` keeps.
     output_limit: usize,
+    /// With `limits.run_memory_bytes`: where the runs' cgroups are made.
+    cgroup: Option<Arc<cgroup::Parent>>,
 }
 
 impl Cage {
@@ -445,6 +480,14 @@ impl Cage {
             && policy.process.signals == procage_policy::Signals::SelfAndChildren;
         let homes = classes::homes(&options.homes);
         let rules = spawn::rule_paths(&plan);
+        let cgroup = match policy.limits.run_memory_bytes {
+            Some(limit) => Some(Arc::new(
+                run_cgroups(limit, options.cgroup.as_deref(), &rules).map_err(|why| {
+                    CageError::Lower(LowerError::Gaps(vec![run_memory_gap(target, why)]))
+                })?,
+            )),
+            None => None,
+        };
         classes::home_gaps(&mut plan, &rules, &homes, &options.lower, target)?;
         proc_links(&mut plan, &rules, &options.lower.allow_degrade, target)?;
         let runtime = services::runtime_dirs(&options.runtime_dirs);
@@ -501,6 +544,7 @@ impl Cage {
             proxied,
             workdir: policy.workdir.as_ref().map(crate::unix::path_of),
             output_limit: options.output_limit,
+            cgroup,
         })
     }
 
@@ -756,8 +800,23 @@ impl Cage {
         };
         #[cfg(not(feature = "proxy"))]
         let bridge = None;
+        // Dropped, and so removed, when a later step fails.
+        let group = match &self.cgroup {
+            Some(parent) => Some(
+                parent
+                    .group()
+                    .map_err(|why| SpawnError::Gaps(vec![run_memory_gap(self.target(), why)]))?,
+            ),
+            None => None,
+        };
+        let entrance = match &group {
+            Some(group) => Some(sys::Entrance::new(
+                group.entrance().map_err(SpawnError::Io)?,
+            )),
+            None => None,
+        };
         let (dropped, removal, proc, mounts, pty, installed) =
-            self.prepare(command, args, session, notify, bridge)?;
+            self.prepare(command, args, session, entrance, notify, bridge)?;
         // The link check is the last step before the fork.
         let run_audit = self.audit.before_spawn().map_err(SpawnError::HardLinks)?;
         let names = args.grants.iter().map(|(n, _)| n.clone()).collect();
@@ -779,6 +838,7 @@ impl Cage {
             #[cfg(feature = "proxy")]
             run_names,
             keep,
+            group,
             net: self
                 .net
                 .as_ref()
@@ -834,6 +894,7 @@ impl Cage {
             run_audit,
             mut names,
             pty,
+            group,
             #[cfg(feature = "proxy")]
             bridge_end,
             #[cfg(feature = "proxy")]
@@ -927,6 +988,7 @@ impl Cage {
         child.set_proxy(proxy_run);
         child.set_pty(pty);
         child.set_output_limit(self.output_limit);
+        child.set_group(group);
         child
     }
 
@@ -1026,6 +1088,13 @@ impl Cage {
                 "Cage::exec leaves no parent to keep signals within the run".into(),
             )]);
         }
+        // No parent is left to end the run at its limit's cgroup.
+        if self.cgroup.is_some() {
+            return SpawnError::Gaps(vec![run_memory_gap(
+                self.target(),
+                "Cage::exec leaves no parent to remove the run's cgroup".into(),
+            )]);
+        }
         // The calling process cannot enter a PID namespace: only its
         // children would.
         if self.exec_signals_gap {
@@ -1055,7 +1124,7 @@ impl Cage {
                 "Cage::exec leaves no parent to supervise the exec".into(),
             )]);
         }
-        match self.prepare(command, args, session, None, None) {
+        match self.prepare(command, args, session, None, None, None) {
             Ok((.., mounts, _, _installed)) => match self.audit.before_spawn() {
                 Ok(_) => mounts.decode(command.exec()),
                 Err(found) => SpawnError::HardLinks(found),
@@ -1074,6 +1143,7 @@ impl Cage {
         command: &mut Command,
         args: &SpawnArgs<'_>,
         session: sys::Session,
+        cgroup: Option<sys::Entrance>,
         notify: Option<sys::Notify>,
         bridge: Option<sys::Bridge>,
     ) -> Result<Prepared, SpawnError> {
@@ -1169,6 +1239,7 @@ impl Cage {
         };
         let mounts = Mounts(isolate.as_ref().map(|iso| iso.mounts.clone()));
         let installed = sys::ChildPlan {
+            cgroup,
             session,
             parent,
             isolate,
@@ -1275,13 +1346,18 @@ impl Cage {
     }
 
     /// Resolves each binding: declared, existing, reaching other processes'
-    /// `/proc` entries only with `proc-other-processes` accepted, and on T2
-    /// not reaching a hard-deny class.
+    /// `/proc` entries only with `proc-other-processes` accepted, on T2 not
+    /// reaching a hard-deny class, and with a run limit not writing cgroups.
     fn bind(
         &self,
         grants: &[(String, PathBuf)],
         declared: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, PathBuf>, SpawnError> {
+        let cgroups = match &self.cgroup {
+            Some(_) => cgroup::mounts()
+                .map_err(|why| SpawnError::Gaps(vec![run_memory_gap(self.target(), why)]))?,
+            None => Vec::new(),
+        };
         let mut out = BTreeMap::new();
         for (name, path) in grants {
             if !declared.contains(name.as_str()) {
@@ -1301,24 +1377,30 @@ impl Cage {
             {
                 return Err(SpawnError::Gaps(vec![gap]));
             }
+            let writes = self.plan.landlock.rules.iter().any(|r| {
+                matches!(&r.target, RuleTarget::Grant(g) if g.as_str() == name)
+                    && r.access
+                        .intersect(procage_policy::linux::AccessFs::WRITE_FILE)
+                        != procage_policy::linux::AccessFs::NONE
+            });
+            if writes && cgroup::reached_by(&resolved, &cgroups) {
+                return Err(SpawnError::Gaps(vec![run_memory_gap(
+                    self.target(),
+                    writes_cgroups(&resolved),
+                )]));
+            }
             // The run's own temporary directory is procage's, created empty
             // for this spawn: the lowering accounted for it (the policy or
             // the options accept `grant-tmpdir`, or the class is waived).
-            if self.plan.tier == Tier::T2 && name != TMPDIR_GRANT {
-                let writes = self.plan.landlock.rules.iter().any(|r| {
-                    matches!(&r.target, RuleTarget::Grant(g) if g.as_str() == name)
-                        && r.access
-                            .intersect(procage_policy::linux::AccessFs::WRITE_FILE)
-                            != procage_policy::linux::AccessFs::NONE
-                });
-                if let Some(class) =
+            if self.plan.tier == Tier::T2
+                && name != TMPDIR_GRANT
+                && let Some(class) =
                     classes::grant_reaches(&self.plan.classes, &self.homes, &resolved, writes)
-                {
-                    return Err(SpawnError::Grant(GrantError::CoversClass {
-                        name: name.clone(),
-                        class,
-                    }));
-                }
+            {
+                return Err(SpawnError::Grant(GrantError::CoversClass {
+                    name: name.clone(),
+                    class,
+                }));
             }
             out.insert(name.clone(), resolved);
         }
@@ -1389,6 +1471,44 @@ fn unsupervisable() -> Option<String> {
 fn signals_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
     procage_policy::CapabilityGap::new(
         Construct::SignalsSelfAndChildren,
+        target,
+        procage_policy::GapKind::Unsupported,
+        Some(why),
+    )
+}
+
+/// Where the runs' cgroups go for `limits.run_memory_bytes`, or why this
+/// host or policy cannot hold the limit.
+fn run_cgroups(
+    limit: u64,
+    named: Option<&Path>,
+    rules: &[(PathBuf, bool)],
+) -> Result<cgroup::Parent, String> {
+    let named = named.ok_or("no cgroup is named")?;
+    let mounts = cgroup::mounts()?;
+    if let Some((path, _)) = rules
+        .iter()
+        .find(|(path, writes)| *writes && cgroup::reached_by(path, &mounts))
+    {
+        return Err(writes_cgroups(path));
+    }
+    cgroup::Parent::open(named, limit)
+}
+
+/// Why a write rule or grant on `path` leaves a run limit without effect.
+fn writes_cgroups(path: &Path) -> String {
+    format!(
+        "the run may write {}, which reaches the cgroup file system, so it could lift its \
+         own limit",
+        path.display()
+    )
+}
+
+/// The gap of `limits.run_memory_bytes` where this host, policy or entry
+/// point cannot hold it.
+fn run_memory_gap(target: Target, why: String) -> procage_policy::CapabilityGap {
+    procage_policy::CapabilityGap::new(
+        Construct::LimitRunMemory,
         target,
         procage_policy::GapKind::Unsupported,
         Some(why),
@@ -1541,6 +1661,8 @@ pub(crate) struct Launch {
     mounts: Mounts,
     /// The controller of the run's new terminal (`Tty::NewPty`).
     pty: Option<crate::Pty>,
+    /// The run's cgroup, with a memory limit for the run.
+    group: Option<cgroup::Group>,
     /// Held until the spawn returned.
     _installed: crate::unix::Installed,
     /// The parent's end of the proxy listeners' socket pair (T1).
@@ -1705,6 +1827,14 @@ pub mod testing {
             0
         };
         sys::zero_args_call(nr, first)
+    }
+
+    /// Whether the calling process can start a child in the cgroup `dir`
+    /// with `clone3`: the errno if not.
+    pub fn clone_into_cgroup(dir: &std::path::Path) -> Result<(), i32> {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|_| libc::EINVAL)?;
+        sys::clone_into_cgroup(&dir)
     }
 
     /// Whether `fd` is open in the calling process.

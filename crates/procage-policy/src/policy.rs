@@ -355,6 +355,15 @@ pub struct Rlimits {
     /// and Go reserve address space) does not count. Linux only: macOS does
     /// not enforce it, so there it is the gap `limit-data`.
     pub data_bytes: Option<u64>,
+    /// Memory of all processes of the run together, in bytes: what they
+    /// allocate, shared memory, the files they write to a tmpfs, and the
+    /// kernel's memory for them. The run is ended when it cannot stay
+    /// below. Linux only, in a cgroup the caller names (`procage`'s
+    /// `CageOptionsExt::with_cgroup`); anywhere else it is the gap
+    /// `limit-run-memory`.
+    // Left out when unset, so older policies keep their digests.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub run_memory_bytes: Option<u64>,
     /// Core dump size in bytes (0 by default: no core dumps).
     pub core_bytes: u64,
 }

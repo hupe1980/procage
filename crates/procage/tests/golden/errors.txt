@@ -43,6 +43,9 @@ Step::Consume
 Step::Listener
   plain: hand over a listener
 
+Step::Cgroup
+  plain: enter the run's cgroup
+
 Unsupported::Symbol
   plain: libsandbox symbol `sandbox_compile_string` is missing on macOS build 25G342
   hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too

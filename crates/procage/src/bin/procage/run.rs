@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use procage::policy::explain::{Decision, Op};
 use procage::policy::{AbsPath, Access, Allowlist, FsRule, LowerError, Network, Policy};
-use procage::{Cage, CageError, CageOptions, Receipt, SpawnArgs, SpawnError, Violations};
+use procage::{Cage, CageError, Receipt, SpawnArgs, SpawnError, Violations};
 use serde_json::{Value, json};
 
 use crate::args::{Arg, Args, Usage, lossy};
@@ -63,7 +63,9 @@ fn parse(args: &mut Args) -> Result<RunArgs, Usage> {
                 )));
             }
             Arg::Flag(name, inline) => {
-                if out.policy.flag(args, &name, inline.clone())? {
+                if out.policy.flag(args, &name, inline.clone())?
+                    || crate::check::consent_flag(args, &name, inline.clone(), &mut out.consent)?
+                {
                     continue;
                 }
                 match name.as_str() {
@@ -71,17 +73,6 @@ fn parse(args: &mut Args) -> Result<RunArgs, Usage> {
                     "--read" => out.read.push(args.value(&name, inline)?),
                     "--write" => out.write.push(args.value(&name, inline)?),
                     "--allow-host" => out.hosts.push(args.text(&name, inline)?),
-                    "--relax" => {
-                        let v = args.text(&name, inline)?;
-                        let r = target::parse_relax(&v).map_err(|m| args.usage(m))?;
-                        out.consent.relax = out.consent.relax.clone().accept(r);
-                    }
-                    "--accept" => {
-                        let v = args.text(&name, inline)?;
-                        out.consent
-                            .accept
-                            .extend(target::parse_accept(&v).map_err(|m| args.usage(m))?);
-                    }
                     "--no-violations" => {
                         args.no_value(&name, inline)?;
                         out.no_violations = true;
@@ -250,7 +241,7 @@ pub fn main(args: &mut Args) -> i32 {
     if let Err(e) = sys::catch(tx) {
         return fail(Failure::new(format!("cannot catch signals: {e}")));
     }
-    let mut options = CageOptions::default().with_lower(parsed.consent.lower_options());
+    let mut options = parsed.consent.cage_options();
     if !parsed.no_violations {
         options = options.with_violations();
     }
@@ -552,6 +543,17 @@ fn summary(
         None => "no receipt".into(),
     };
     line(&mut s, format!("{label}: {ended}; {state}"));
+    if let Some(r) = &outcome.receipt
+        && r.run_memory.is_some_and(|m| m.limit_reached)
+        && let Some(limit) = r.limits.run_memory_bytes
+    {
+        line(
+            &mut s,
+            format!(
+                "the run reached its memory limit of {limit} bytes (limits.run_memory_bytes) and was ended"
+            ),
+        );
+    }
     if !added.is_empty() {
         line(&mut s, format!("added by flags: {}", added_text(added)));
     }

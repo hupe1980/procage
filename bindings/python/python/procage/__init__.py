@@ -131,6 +131,12 @@ class ReceiptExit(TypedDict, total=False):
     ended_by_caller: bool
 
 
+class ReceiptRunMemory(TypedDict, total=False):
+    peak_bytes: int
+    """Linux 5.19 and later."""
+    limit_reached: bool
+
+
 class Receipt(TypedDict, total=False):
     """How a run was caged (procage's receipt, version 1)."""
 
@@ -145,7 +151,11 @@ class Receipt(TypedDict, total=False):
     backend: dict[str, Any]
     """On Linux `pid_namespace` says whether the run had a PID namespace."""
     limits: dict[str, Any]
-    """The resource limits every process of the run had."""
+    """The run's limits: each holds per process, `run_memory_bytes` for the
+    run as a whole."""
+    run_memory: ReceiptRunMemory
+    """With `limits.run_memory_bytes`: the most the run used, and whether it
+    was ended at its limit."""
     approximations: list[dict[str, Any]]
     relaxations: list[dict[str, Any]]
     waivers: list[str]
@@ -225,12 +235,16 @@ class Cage:
     `Run.violation_stream`). `relax` names relaxations to fit a host that
     cannot enforce everything: `leave-out-protect`, `leave-out-hide`,
     `no-unix-sockets`, `signals-same-user`, `no-loopback`,
-    `no-data-limit` or `waive:<class>`; the ones applied are in `relaxed`.
+    `no-data-limit`, `no-run-memory-limit` or `waive:<class>`; the ones
+    applied are in `relaxed`.
     `accept_spawn_snapshot=True` accepts the Linux approximations taken
     from the file system at spawn; `allow` accepts approximations by
     construct name (`exec-program`). `policy_in_receipt=True` puts the
-    policy into each run's receipt (its digest is always there). A policy
-    the host cannot enforce raises `CapabilityGapError`.
+    policy into each run's receipt (its digest is always there). `cgroup`
+    is, on Linux, a cgroup v2 directory of yours for the runs' own, which
+    `limits.run_memory_bytes` needs; a relative path starts at this
+    process's cgroup. A policy the host cannot enforce raises
+    `CapabilityGapError`.
 
     `decide` answers, for a `Policy.with_proxy` policy, each host the
     allowlist does not allow: called with a `Flow` (`host`, `port`,
@@ -250,6 +264,7 @@ class Cage:
         accept_spawn_snapshot: bool = False,
         allow: Sequence[str] = (),
         policy_in_receipt: bool = False,
+        cgroup: str | os.PathLike[str] | None = None,
         decide: Callable[[Flow], bool] | None = None,
         decide_timeout: float = 30.0,
     ) -> None:
@@ -260,6 +275,7 @@ class Cage:
             accept_spawn_snapshot=accept_spawn_snapshot,
             allow=list(allow),
             policy_in_receipt=policy_in_receipt,
+            cgroup=cgroup,
             decide=decide,
             decide_timeout=decide_timeout,
         )

@@ -42,6 +42,8 @@ child.kill()?; // or just drop `child`
 
 `Child` does not dereference to `std::process::Child`: no `kill` or `wait` of the direct child alone can bypass the run. Dropping a `Child` never blocks without a bound: a killed child still not reaped after five seconds is reaped on a thread of its own.
 
+With a [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) the run has a cgroup of its own, and ending it ends every process in that cgroup, on both tiers and under both lifetimes. `Child::detach` leaves the cgroup and its limit in place; a later cage removes it once it is empty and your process has gone.
+
 ## File descriptors
 
 A descriptor opened before the sandbox was applied reads or writes past every path rule. procage marks every inherited descriptor close-on-exec in the child, so it receives only standard input, output and error, even when the caller forgot `O_CLOEXEC`. `Cage::spawn_with` with `SpawnArgs::new().fd(fd)` hands chosen descriptors over at the same numbers, close-on-exec or not; every other descriptor numbered 3 or higher is closed.
@@ -82,4 +84,4 @@ You do not bind it; `Child::tmpdir()` returns the path. The `agent_readonly`, `a
 
 ## Resource limits
 
-`policy.limits` (`Rlimits`) sets `nproc`, `cpu_seconds`, `fsize_bytes` and `nofile` when given, and `core_bytes`, which is 0 by default: no core dumps.
+`policy.limits` (`Rlimits`) sets `nproc`, `cpu_seconds`, `fsize_bytes`, `nofile` and, on Linux, `data_bytes` per process when given, `run_memory_bytes` for [the run as a whole](@/docs/linux.md#memory-limit-for-the-run), and `core_bytes`, which is 0 by default: no core dumps.

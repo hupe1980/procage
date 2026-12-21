@@ -190,6 +190,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         Verify => [Step::Verify],
         Consume => [Step::Consume],
         Listener => [Step::Listener],
+        Cgroup => [Step::Cgroup],
     )
 }
 

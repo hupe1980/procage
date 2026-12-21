@@ -84,6 +84,7 @@ class Cage:
         accept_spawn_snapshot: bool = False,
         allow: list[str] = ...,
         policy_in_receipt: bool = False,
+        cgroup: str | os.PathLike[str] | None = None,
         decide: Callable[[Flow], object] | None = None,
         decide_timeout: float = 30.0,
     ) -> None: ...

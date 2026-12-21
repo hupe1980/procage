@@ -590,6 +590,7 @@ fn step_of(code: u32) -> Option<Step> {
         SECCOMP => Step::Seccomp,
         VERIFY => Step::Verify,
         LISTENER => Step::Listener,
+        CGROUP => Step::Cgroup,
         _ => return None,
     })
 }
