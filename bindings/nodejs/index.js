@@ -596,8 +596,10 @@ export async function run(policyOrCage, command, options = {}) {
   }
   const r = await cage.spawn(command, { ...spawn, stdin: input != null });
   const onAbort = () => r.kill();
-  signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    // It may have aborted during the spawn, before there was a run to end.
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", onAbort, { once: true });
     const out = await r.output({ input, timeout });
     signal?.throwIfAborted();
     const decode = (b) => (encoding === "buffer" ? b : b.toString(encoding));

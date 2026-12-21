@@ -21,6 +21,11 @@ One memory limit for a whole run on Linux.
 - `Receipt::run_memory`: the most such a run used, and whether it was ended
   at its limit.
 
+### Fixed
+
+- Node.js: `run` with a `signal` aborted while the spawn was under way
+  ignored the abort and ran to its end; it now ends the run and rejects.
+
 ## [0.11.0] - 2026-12-21
 
 Least privilege for one known program: a runtime base, syscall

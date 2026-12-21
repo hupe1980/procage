@@ -357,6 +357,22 @@ class Concurrency(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 3.5)
         self.assertEqual([d.stdout for d in done], [f"{i}\n" for i in range(4)])
 
+    def test_cancelling_during_the_spawn_ends_the_run(self) -> None:
+        import asyncio
+
+        async def cancel() -> None:
+            task = asyncio.ensure_future(
+                procage.run_async(self.cage, "exec sleep 4192", shell=True, cwd=self.ws)
+            )
+            await asyncio.sleep(0)  # the spawn is under way on a worker thread
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(1)  # the loop lives on; the run must not
+            self.assertFalse(sleeping(4192))
+
+        asyncio.run(cancel())
+
     def test_cancelling_run_async_ends_the_run(self) -> None:
         import asyncio
 

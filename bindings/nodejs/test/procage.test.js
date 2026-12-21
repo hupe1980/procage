@@ -335,6 +335,14 @@ describe("lifetime", () => {
     assert.ok(await becomes(4182, false));
   });
 
+  it("aborting during the spawn ends the run", async () => {
+    const ac = new AbortController();
+    const done = run(c, "exec sleep 4183", { shell: true, signal: ac.signal });
+    ac.abort(); // the spawn is under way on its own thread
+    await assert.rejects(done, (e) => e.name === "AbortError");
+    assert.ok(await becomes(4183, false));
+  });
+
   it("disposal ends the run", async () => {
     // What `await using r = await c.spawn(...)` calls at the end of the
     // block (the syntax needs Node 24; the method works from 22).
