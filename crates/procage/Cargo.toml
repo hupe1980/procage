@@ -48,6 +48,13 @@ name = "soak"
 path = "tests/soak.rs"
 required-features = ["proxy"]
 
+# The memory limit of a whole run fails without a delegated cgroup, so it
+# runs only when named: `just linux-cgroup`.
+[[test]]
+name = "run_memory"
+path = "tests/run_memory.rs"
+test = false
+
 # The async handle; needs the feature.
 [[test]]
 name = "tokio"
