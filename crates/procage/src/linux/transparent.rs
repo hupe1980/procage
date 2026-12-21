@@ -260,7 +260,7 @@ fn answers(proxy: &Proxy, search: &Search, name: &str) -> Result<(), String> {
 
 /// The run's answer to the datagram `query`: names `judge` lets pass get
 /// their run address for `A` and an empty answer for every other type;
-/// other names `NXDOMAIN`, with its reason. `judge` is called
+/// other names get `NXDOMAIN`, with the reason returned. `judge` is called
 /// only for a well-formed name. Never panics, whatever the bytes.
 pub(crate) fn reply(
     query: &[u8],

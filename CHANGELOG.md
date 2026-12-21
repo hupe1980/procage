@@ -6,7 +6,10 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
-Egress decisions for the exact destination. Breaking: see Changed.
+## [0.13.0] - 2026-12-21
+
+Egress decisions for the exact destination, and the program of a run
+named apart from its helper. Breaking: see Changed.
 
 ### Added
 
@@ -21,6 +24,10 @@ Egress decisions for the exact destination. Breaking: see Changed.
   `Reason::Unresolved` answer HTTP 502 instead of 403, and SOCKS5 codes 4
   and 5.
 - `Proxy::may_reach` and `Proxy::with_local_decisions` in `procage-proxy`.
+- `Child::program_id` and `Child::signal_program` (`AsyncChild` too): the
+  host pid of the program itself, and a signal to it alone that never
+  reaches a process with a reused pid. On tier T1 `Child::id()` is
+  procage's helper outside the run's PID namespace, which its docs now say.
 
 ### Changed
 
@@ -43,6 +50,8 @@ Egress decisions for the exact destination. Breaking: see Changed.
   `REFUSED`, which musl ignores: a refused name took a musl program 5 s,
   and an allowlisted one failed where `resolv.conf` sets `ndots` above its
   dots (Kubernetes).
+- On tier T1 `SIGKILL` to `Child::id()` ends the program, as on T2; it
+  went on until the handle ended the run.
 - `localhost` was offered to the decider and then refused for its address;
   it is refused unasked.
 
@@ -781,7 +790,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/hupe1980/procage/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/procage/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hupe1980/procage/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/hupe1980/procage/compare/v0.9.0...v0.10.0

@@ -153,11 +153,11 @@ kernel facts and all suites on each of these runners.
 
 | Runner | Release | Arch | Tier | Measured |
 |---|---|---|---|---|
-| `macos-26` | macOS 26.6.2 (25G83) | arm64 | — | 2026-11-03 |
-| `xcode-27` | macOS 27.0.1 (26A434) | arm64 | — | 2026-11-03 |
-| `ubuntu-24.04` | Ubuntu 24.04.5, Linux 7.0.0-1017-azure | x86_64 | T2 as shipped, T1 with the sysctl | 2026-11-03 |
-| `ubuntu-24.04-arm` | Ubuntu 24.04.5, Linux 7.0.0-1017-azure | aarch64 | T2 as shipped, T1 with the sysctl | 2026-11-03 |
-| `ubuntu-26.04` | Ubuntu 26.04.1, Linux 7.0.0-1017-azure | x86_64 | T2 as shipped, T1 with the sysctl | 2026-11-03 |
+| `macos-26` | macOS 26.7.3 (25G342) | arm64 | — | 2026-12-21 |
+| `xcode-27` | macOS 27.0.1 (26A434) | arm64 | — | 2026-12-21 |
+| `ubuntu-24.04` | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | x86_64 | T2 as shipped, T1 with the sysctl | 2026-12-21 |
+| `ubuntu-24.04-arm` | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | aarch64 | T2 as shipped, T1 with the sysctl | 2026-12-21 |
+| `ubuntu-26.04` | Ubuntu 26.04.1, Linux 7.0.0-1024-azure | x86_64 | T2 as shipped, T1 with the sysctl | 2026-12-21 |
 
 T1 needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, the
 setting Ubuntu documents; the tests run as an ordinary user. CI also boots

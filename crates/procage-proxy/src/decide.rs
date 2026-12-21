@@ -50,7 +50,8 @@ impl Flow {
 /// The caller's decision for a flow the allowlist does not allow.
 ///
 /// Called on the proxy thread of that flow, before the host is resolved; it
-/// may block, which holds only the flows waiting for this host and port. Any closure `Fn(&Flow) -> bool` is a
+/// may block, which holds only the flows waiting for this host and port. Any
+/// closure `Fn(&Flow) -> bool` is a
 /// `Decide`. The bounds are those of [`Resolve`](crate::Resolve): wrap state
 /// that is not unwind safe in `AssertUnwindSafe`.
 pub trait Decide: Send + Sync + RefUnwindSafe + UnwindSafe + 'static {

@@ -8,8 +8,8 @@
 //! connects to. An allowed name is resolved once, after the check, and the
 //! proxy connects only to addresses it checked, racing them when there are
 //! several: an address that is not public (loopback, private, link-local,
-//! cloud metadata, …) needs an allowlisted range. After the reply it relays bytes unchanged; it never
-//! terminates TLS and sees no content.
+//! cloud metadata, …) needs an allowlisted range. After the reply it relays
+//! bytes unchanged; it never terminates TLS and sees no content.
 //!
 //! ```no_run
 //! use std::net::TcpListener;

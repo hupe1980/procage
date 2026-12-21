@@ -7,7 +7,7 @@ and in the crate documentation.
 
 ## Release status
 
-This describes procage 0.12.0. The list below states what it does not
+This describes procage 0.13.0. The list below states what it does not
 contain; the catalog states the evidence for every escape class.
 
 Seatbelt is the macOS kernel sandbox. On Linux, Landlock controls files and
@@ -32,12 +32,11 @@ range, a malformed request, the connection limit), and a decision that
 fails denies. Only a caller that opts in has it asked about loopback and
 private addresses, and then only as the request's own host: a name that
 resolves to one stays refused. An allowed loopback port is the host's,
-whatever listens there. On tier T1 the child mounts only the objects the cage planned,
-by descriptor, and refuses a spawn whose mount path was replaced by a link
-or another directory (R-33); on macOS an allow on a case-sensitive volume
-is refused (R-37). `Cage::exec` lets a
-helper become the caged command; the lifetime then belongs to whoever
-started the helper.
+whatever listens there. On tier T1 the child mounts only the objects the
+cage planned, by descriptor, and refuses a spawn whose mount path was
+replaced by a link or another directory (R-33); on macOS an allow on a
+case-sensitive volume is refused (R-37). `Cage::exec` lets a helper become
+the caged command; the lifetime then belongs to whoever started the helper.
 
 It does **not**:
 
