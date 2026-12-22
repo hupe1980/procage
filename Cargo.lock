@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "procage"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "boon",
  "futures-core",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "procage-bindings"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "procage",
  "procage-policy",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "procage-kernel-facts"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "libc",
  "procage-policy",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "procage-node"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "procage-policy"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -616,14 +616,14 @@ dependencies = [
 
 [[package]]
 name = "procage-proxy"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "procage-policy",
 ]
 
 [[package]]
 name = "procage-py"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "procage",
  "procage-bindings",

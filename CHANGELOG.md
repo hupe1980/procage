@@ -6,6 +6,8 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 Faster one-shot runs on macOS, and every child proves its profile is
 enforced. Breaking: see Removed.
 
@@ -814,7 +816,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/hupe1980/procage/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hupe1980/procage/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/procage/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hupe1980/procage/compare/v0.10.0...v0.11.0
