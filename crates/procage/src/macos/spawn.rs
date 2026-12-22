@@ -80,14 +80,36 @@ pub(super) fn program_token(
         })
 }
 
-/// Turns a spawn error carrying a step code into [`SpawnError::Apply`].
+/// Turns a spawn error carrying a step code into [`SpawnError::Apply`], or
+/// for the canary into [`Unsupported::ApplyMethod`].
 pub(super) fn decode(error: io::Error) -> SpawnError {
-    if let Some((step, errno)) = error.raw_os_error().and_then(sys::decode_step)
-        && let Some(step) = step_of(step)
-    {
-        return SpawnError::Apply { step, errno };
+    match error.raw_os_error().and_then(sys::decode_step) {
+        Some((sys::steps::CANARY, errno)) => {
+            SpawnError::Unsupported(crate::Unsupported::ApplyMethod {
+                os_build: sys::os_build(),
+                detail: canary_detail(errno),
+            })
+        }
+        Some((step, errno)) => match step_of(step) {
+            Some(step) => SpawnError::Apply { step, errno },
+            None => SpawnError::Io(error),
+        },
+        None => SpawnError::Io(error),
     }
-    SpawnError::Io(error)
+}
+
+/// What the child saw when it opened the canary: it opened (errno 0), or
+/// failed otherwise than with `EPERM`.
+fn canary_detail(errno: i32) -> String {
+    let canary = sys::canary().to_string_lossy();
+    if errno == 0 {
+        format!("the profile was applied but {canary} could be opened")
+    } else {
+        format!(
+            "the profile was applied but opening {canary} failed with {}, not EPERM",
+            io::Error::from_raw_os_error(errno)
+        )
+    }
 }
 
 /// The step a child's failure code names.
@@ -115,5 +137,47 @@ fn spawn_error(e: CageError) -> SpawnError {
             path,
         },
         other => SpawnError::Io(std::io::Error::other(other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_canary_step_is_unsupported_and_says_what_was_seen() {
+        let opened = decode(io::Error::from_raw_os_error(sys::step_code(
+            sys::steps::CANARY,
+            0,
+        )));
+        match opened {
+            SpawnError::Unsupported(crate::Unsupported::ApplyMethod { detail, .. }) => {
+                assert_eq!(
+                    detail,
+                    "the profile was applied but /private/var/empty could be opened"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let absent = decode(io::Error::from_raw_os_error(sys::step_code(
+            sys::steps::CANARY,
+            libc::ENOENT,
+        )));
+        assert!(
+            matches!(&absent, SpawnError::Unsupported(crate::Unsupported::ApplyMethod { detail, .. })
+                if detail.contains("failed with") && detail.contains("not EPERM")),
+            "{absent:?}"
+        );
+        let apply = decode(io::Error::from_raw_os_error(sys::step_code(
+            sys::steps::APPLY,
+            1,
+        )));
+        assert!(matches!(
+            apply,
+            SpawnError::Apply {
+                step: Step::Apply,
+                errno: 1
+            }
+        ));
     }
 }

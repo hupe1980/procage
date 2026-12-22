@@ -67,6 +67,8 @@ just bench         # the spawn benchmark (indicative)
 | with a proxy | 1.56 ms | 1.10 ms | (not measured: needs `CAP_SYS_PTRACE`) |
 | `sandbox-exec -p` (same profile) | 11.1 ms | | |
 
+Ending a forking run on macOS (`end a run`), which searches the user's processes for the run's marker: 1.9 ms with an idle child, 2.4 ms with ten descendants. A one-shot `procage run` with violation reporting, in a fresh process: about 38 ms on macOS, mostly the profile compile and the start of `log stream`; 21 ms with `--no-violations`.
+
 Tier T1 runs every spawn in a [PID namespace](@/docs/linux.md#pid-namespace), which costs about 0.2 ms (`Signals::SameUser` runs without one). A [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) adds 0.1 to 0.2 ms. A run's first proxied connection is answered within 0.1–0.2 ms. `Cage::explain` takes about 0.56 ms per question on macOS.
 
 ## Where they have run

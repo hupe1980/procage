@@ -96,11 +96,14 @@ pub enum Unsupported {
         /// `kern.osversion`.
         os_build: String,
     },
-    /// The in-child apply method failed its probe on this release (macOS).
+    /// The child applied its profile, but the kernel did not enforce it on
+    /// this release: the path every profile denies last
+    /// ([`APPLY_CANARY`](procage_policy::APPLY_CANARY)) was not refused
+    /// with `EPERM` (macOS). The program did not run.
     ApplyMethod {
         /// `kern.osversion`.
         os_build: String,
-        /// What the probe observed.
+        /// What the child observed.
         detail: String,
     },
     /// The query that finds a run's processes by their sandbox failed its
@@ -157,7 +160,7 @@ impl fmt::Display for Unsupported {
             ),
             Unsupported::ApplyMethod { os_build, detail } => write!(
                 f,
-                "the in-child apply method failed its probe on macOS build {os_build}: {detail}"
+                "the in-child enforcement check failed on macOS build {os_build}: {detail}"
             ),
             Unsupported::RunMarker { os_build, detail } => write!(
                 f,

@@ -176,6 +176,7 @@ impl Libsandbox {
         sbpl: &str,
         params: &[(String, String)],
     ) -> Result<Vec<u8>, Option<String>> {
+        LIBSANDBOX_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source =
             CString::new(sbpl).map_err(|_| Some("profile contains a NUL byte".to_string()))?;
         let owned = params
@@ -389,7 +390,7 @@ pub(crate) fn is_group_leader() -> bool {
 }
 
 /// Opens `path` read-only and closes it again; `Err` carries errno. A system
-/// call, used by the probe's canary.
+/// call, used by the child's apply canary.
 pub(crate) fn open_readonly(path: &CStr) -> Result<(), i32> {
     // SAFETY: `path` is NUL-terminated; the descriptor is closed at once.
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
@@ -490,6 +491,33 @@ pub(crate) struct ChildPlan {
     pub(crate) keep: Vec<c_int>,
     /// Buffer for `proc_pidinfo(PROC_PIDLISTFDS)`, allocated in the parent.
     pub(crate) fd_buffer: Vec<libc::proc_fdinfo>,
+    /// The path the profile denies last ([`canary`]).
+    pub(crate) canary: &'static CStr,
+}
+
+/// Calls of [`Libsandbox::compile`] in this process (every profile: cages,
+/// the violation fence), for procage's tests.
+pub(crate) static LIBSANDBOX_COMPILES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The apply canary, [`procage_policy::APPLY_CANARY`]: every profile denies
+/// reading it with its last rule, and every child opens it after applying
+/// the profile, before anything else may run.
+pub(crate) const APPLY_CANARY: &CStr = c"/private/var/empty";
+
+static CANARY_OVERRIDE: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+
+/// The canary later children open: [`APPLY_CANARY`] unless a test replaced it.
+pub(crate) fn canary() -> &'static CStr {
+    CANARY_OVERRIDE
+        .get()
+        .map_or(APPLY_CANARY, CString::as_c_str)
+}
+
+/// Replaces the canary for this process's later spawns, once (procage's
+/// tests: a canary the profile does not deny). `false` if already replaced.
+pub(crate) fn replace_canary(path: CString) -> bool {
+    CANARY_OVERRIDE.set(path).is_ok()
 }
 
 /// Step numbers of [`ChildPlan::run`]; they match `super::Step`.
@@ -500,6 +528,8 @@ pub(crate) mod steps {
     pub(crate) const VERIFY: u32 = 4;
     pub(crate) const CONSUME: u32 = 5;
     pub(crate) const FDS: u32 = 6;
+    /// Opening the apply canary; errno 0 when it opened.
+    pub(crate) const CANARY: u32 = 7;
 }
 
 /// `fcntl(fd, F_SETFD, flags)`.
@@ -642,19 +672,28 @@ pub(crate) fn descendants(pid: libc::pid_t) -> Vec<libc::pid_t> {
     found
 }
 
-/// Every process id the kernel lists. `Err` carries errno.
-pub(crate) fn all_pids() -> Result<Vec<libc::pid_t>, i32> {
+/// `PROC_UID_ONLY` of `<sys/proc_info.h>`: `proc_listpids` lists the
+/// processes whose effective uid is the argument (libc binds the function,
+/// not the constant).
+const PROC_UID_ONLY: u32 = 4;
+
+/// The ids of the processes running with the caller's effective uid, as
+/// [`live_of_user`] compares (`pbi_uid`). `Err` carries errno.
+pub(crate) fn user_pids() -> Result<Vec<libc::pid_t>, i32> {
+    // SAFETY: geteuid is a system call without arguments.
+    let uid = unsafe { libc::geteuid() };
     let mut buf = vec![0 as libc::pid_t; 1024];
     loop {
         let bytes = c_int::try_from(std::mem::size_of_val(buf.as_slice())).unwrap_or(c_int::MAX);
-        // SAFETY: proc_listallpids writes at most `bytes` bytes into `buf`.
-        let n = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) };
+        // SAFETY: proc_listpids writes at most `bytes` bytes into `buf`.
+        let n = unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, buf.as_mut_ptr().cast(), bytes) };
         let Ok(n) = usize::try_from(n) else {
             return Err(errno());
         };
-        // The call returns the number of pids; a full buffer may be cut short.
-        if n < buf.len() {
-            buf.truncate(n);
+        // The call returns the bytes it wrote; a full buffer may be cut short.
+        let count = n / std::mem::size_of::<libc::pid_t>();
+        if count < buf.len() {
+            buf.truncate(count);
             return Ok(buf);
         }
         buf.resize(buf.len() * 2, 0);
@@ -967,6 +1006,14 @@ impl ChildPlan {
             .apply(&self.bytecode)
             .map_err(|e| fail(steps::APPLY, e))?;
         self.ops.verify().map_err(|e| fail(steps::VERIFY, e))?;
+        // Evidence that the kernel enforces the profile: its last rule
+        // denies the canary, which exists, so only an enforced profile
+        // makes the open fail with EPERM.
+        match open_readonly(self.canary) {
+            Err(libc::EPERM) => {}
+            Err(errno) => return Err(fail(steps::CANARY, errno)),
+            Ok(()) => return Err(fail(steps::CANARY, 0)),
+        }
         for token in &self.tokens {
             self.ops
                 .consume(token)
@@ -984,7 +1031,8 @@ impl ChildPlan {
         let (installed, spent) = crate::unix::Installed::new();
         // SAFETY: `run` issues only system calls (sigaction, setsid or setpgid,
         // setrlimit, proc_info through proc_pidinfo, fcntl, getdtablesize,
-        // __mac_syscall, getpid) and the libsandbox functions sandbox_check
+        // __mac_syscall, getpid, open and close of the static canary) and
+        // the libsandbox functions sandbox_check
         // and sandbox_extension_consume, which issue system calls without
         // allocating or locking (verified by disassembly on 26.6.2 and by
         // the multithreaded spawn test). Everything it reads was allocated
@@ -994,32 +1042,6 @@ impl ChildPlan {
             command.pre_exec(move || if spent() { Ok(()) } else { plan.run() });
         }
         installed
-    }
-}
-
-/// Runs `check` in the child before `execve` and turns `Ok(true)` into the
-/// probe marker, so the child never executes. Used by the apply-method probe.
-pub(crate) fn install_probe(
-    command: &mut std::process::Command,
-    ops: ChildOps,
-    bytecode: std::sync::Arc<[u8]>,
-) {
-    use std::os::unix::process::CommandExt;
-    let canary = c"/private/etc/hosts";
-    // SAFETY: as for `ChildPlan::install`; the canary `open` is a system call
-    // on a static string.
-    unsafe {
-        command.pre_exec(move || {
-            let fail =
-                |step: u32, errno: i32| std::io::Error::from_raw_os_error(step_code(step, errno));
-            ops.apply(&bytecode).map_err(|e| fail(steps::APPLY, e))?;
-            ops.verify().map_err(|e| fail(steps::VERIFY, e))?;
-            match open_readonly(canary) {
-                Err(libc::EPERM) => Err(fail(PROBE_OK, 0)),
-                Err(e) => Err(fail(PROBE_CANARY, e)),
-                Ok(()) => Err(fail(PROBE_CANARY, 0)),
-            }
-        });
     }
 }
 
@@ -1062,11 +1084,6 @@ pub(crate) fn inherit_only_stdio(command: &mut std::process::Command) {
             .pre_exec(move || mark_fds(&mut buf, &[]).map_err(std::io::Error::from_raw_os_error));
     }
 }
-
-/// Probe step: everything held.
-pub(crate) const PROBE_OK: u32 = 0xe;
-/// Probe step: the canary was not denied with EPERM.
-pub(crate) const PROBE_CANARY: u32 = 0xd;
 
 /// Loops `dlopen`/`dlsym`/`dlclose` until `stop` is set, to contend for
 /// dyld's locks while another thread forks (for the multithreaded test).
@@ -1287,6 +1304,17 @@ pub(crate) fn tiocsti_errno(fd: c_int, byte: u8) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_canary_is_the_one_every_profile_denies() {
+        assert_eq!(APPLY_CANARY.to_str(), Ok(procage_policy::APPLY_CANARY));
+    }
+
+    #[test]
+    fn the_caller_is_among_its_users_processes() {
+        let pids = user_pids().unwrap();
+        assert!(pids.contains(&std::process::id().cast_signed()));
+    }
 
     /// A descriptor another thread has not yet marked close-on-exec stays
     /// out of the child. The child itself says whether it holds it (other

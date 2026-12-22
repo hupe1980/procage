@@ -2054,6 +2054,7 @@ impl core::marker::Unpin for procage_policy::lower::UnknownConstruct
 impl core::marker::UnsafeUnpin for procage_policy::lower::UnknownConstruct
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::lower::UnknownConstruct
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::lower::UnknownConstruct
+pub const procage_policy::lower::APPLY_CANARY: &str
 pub const procage_policy::lower::PROGRAM_EXTENSION_CLASS: &str
 pub const procage_policy::lower::PROXY_HTTP_PARAM: &str
 pub const procage_policy::lower::PROXY_HTTP_PORT: u16
@@ -5554,6 +5555,7 @@ impl core::marker::Unpin for procage_policy::name::Tag
 impl core::marker::UnsafeUnpin for procage_policy::name::Tag
 impl core::panic::unwind_safe::RefUnwindSafe for procage_policy::name::Tag
 impl core::panic::unwind_safe::UnwindSafe for procage_policy::name::Tag
+pub const procage_policy::APPLY_CANARY: &str
 pub const procage_policy::PROGRAM_EXTENSION_CLASS: &str
 pub const procage_policy::PROXY_HTTP_PARAM: &str
 pub const procage_policy::PROXY_HTTP_PORT: u16

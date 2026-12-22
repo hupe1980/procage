@@ -42,8 +42,12 @@ const LOG: &str = "/usr/bin/log";
 const READY: Duration = Duration::from_secs(2);
 /// How long a fence may take.
 const FENCE: Duration = Duration::from_secs(1);
-/// How long to wait for one fence before making another.
+/// How long to wait for one fence before making another, at most.
 const RESEND: Duration = Duration::from_millis(100);
+/// The first wait while the stream starts: it connects within about 10 ms
+/// (macOS 27), and a fence made before that is never delivered, so fences
+/// follow each other quickly at first, each wait twice the last.
+const STARTING: Duration = Duration::from_millis(5);
 
 /// `$1` is the predicate. `log` reads nothing; the subshell reads the pipe
 /// from this process (fd 3, since an asynchronous list's standard input is
@@ -167,17 +171,14 @@ impl Monitor {
                 let _ = child.wait();
             })
             .map_err(|e| format!("cannot start the reader thread: {e}"))?;
-        let deadline = Instant::now() + READY;
-        while Instant::now() < deadline {
-            if let Some(seen) = self.ping(generation, Duration::from_millis(50)) {
-                if seen {
-                    let mut state = self.state();
-                    if state.generation == generation && state.status == Status::Starting {
-                        state.status = Status::Ready;
-                    }
+        if let Some(seen) = self.ping(generation, READY, STARTING) {
+            if seen {
+                let mut state = self.state();
+                if state.generation == generation && state.status == Status::Starting {
+                    state.status = Status::Ready;
                 }
-                return Ok(());
             }
+            return Ok(());
         }
         self.state().stdin = None;
         Err(format!(
@@ -189,16 +190,17 @@ impl Monitor {
     /// Makes fences and waits up to `timeout` for one's denial: `Some(true)`
     /// seen, `Some(false)` the helper went down or no fence could be made,
     /// `None` timed out. The system drops an occasional report (macOS 27:
-    /// about one in 2,000), a fence's too, so a fresh fence follows every
-    /// [`RESEND`]; any fence made after the run ended proves its denials
-    /// arrived.
-    fn ping(&self, generation: u64, timeout: Duration) -> Option<bool> {
+    /// about one in 2,000), a fence's too, so a fresh fence follows after
+    /// `first_wait`, then after twice as long each time, up to [`RESEND`];
+    /// any fence made after the run ended proves its denials arrived.
+    fn ping(&self, generation: u64, timeout: Duration, first_wait: Duration) -> Option<bool> {
         let Some(first) = make_fence() else {
             return Some(false);
         };
         let mut fences = vec![first];
         let deadline = Instant::now() + timeout;
-        let mut resend = Instant::now() + RESEND;
+        let mut wait_next = first_wait.min(RESEND);
+        let mut resend = Instant::now() + wait_next;
         let mut state = self.state();
         let result = loop {
             if fences.iter().any(|n| state.seen.contains(n)) {
@@ -214,7 +216,8 @@ impl Monitor {
             if now >= resend {
                 drop(state);
                 fences.extend(make_fence());
-                resend = Instant::now() + RESEND;
+                wait_next = (wait_next * 2).min(RESEND);
+                resend = Instant::now() + wait_next;
                 state = self.state();
                 continue;
             }
@@ -274,8 +277,16 @@ fn fence_bytecode() -> Result<Arc<[u8]>, String> {
         .clone()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Fences this thread made (tests).
+    static FENCES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Forks a fence and reaps it; its pid, or `None` when it could not run.
 fn make_fence() -> Option<u32> {
+    #[cfg(test)]
+    FENCES_MADE.with(|n| n.set(n.get() + 1));
     let lib = super::libsandbox().ok()?;
     let bytecode = fence_bytecode().ok()?;
     let mut command = Command::new("/usr/bin/true");
@@ -338,6 +349,19 @@ fn read(generation: u64, stdout: std::process::ChildStdout, mut stderr: std::pro
     m.changed.notify_all();
 }
 
+/// Starts the helper on a thread of its own unless it is ready or starting,
+/// so a cage that reports violations has it running by its first spawn.
+/// A start that fails is retried at the first spawn, which reports why.
+pub(crate) fn warm() {
+    if matches!(monitor().state().status, Status::Idle) {
+        let _ = std::thread::Builder::new()
+            .name("procage-violations-start".into())
+            .spawn(|| {
+                monitor().ensure();
+            });
+    }
+}
+
 /// Registers the run `marker`, starting the helper when needed. Returns the
 /// run's record; when reporting is unavailable it says why and is not
 /// registered.
@@ -368,7 +392,7 @@ pub(crate) fn fence() -> bool {
         }
         state.generation
     };
-    m.ping(generation, FENCE) == Some(true)
+    m.ping(generation, FENCE, RESEND) == Some(true)
 }
 
 /// Ends the helper (for tests): the reader sees the stream end.
@@ -379,6 +403,39 @@ pub(crate) fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn silent() -> Monitor {
+        Monitor {
+            state: Mutex::new(State {
+                status: Status::Ready,
+                generation: 1,
+                stdin: None,
+                sinks: HashMap::new(),
+                seen: HashSet::new(),
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// While the stream starts, fences follow after 5 ms and then twice as
+    /// long each time, up to `RESEND`: within 400 ms, the fences at 0, 5,
+    /// 15, 35, 75, 155, 255 and 355 ms.
+    #[test]
+    fn starting_fences_back_off() {
+        FENCES_MADE.with(|n| n.set(0));
+        assert_eq!(silent().ping(1, Duration::from_millis(400), STARTING), None);
+        let made = FENCES_MADE.with(std::cell::Cell::get);
+        assert!((7..=9).contains(&made), "{made} fences");
+        // Over the whole start (2 s), at most 25.
+        let mut wait = STARTING;
+        let (mut at, mut fences) = (Duration::ZERO, 1);
+        while at + wait < READY {
+            at += wait;
+            fences += 1;
+            wait = (wait * 2).min(RESEND);
+        }
+        assert!(fences <= 25, "{fences}");
+    }
 
     /// A helper that never delivers the fence makes the wait time
     /// out after its limit instead of blocking.
@@ -395,7 +452,7 @@ mod tests {
             changed: Condvar::new(),
         };
         let start = Instant::now();
-        assert_eq!(silent.ping(1, Duration::from_millis(200)), None);
+        assert_eq!(silent.ping(1, Duration::from_millis(200), RESEND), None);
         let took = start.elapsed();
         assert!(
             took >= Duration::from_millis(200) && took < Duration::from_secs(2),

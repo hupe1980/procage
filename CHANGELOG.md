@@ -6,6 +6,30 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+Faster one-shot runs on macOS, and every child proves its profile is
+enforced. Breaking: see Removed.
+
+### Changed
+
+- **Every macOS child checks that the kernel enforces its profile.** Each
+  profile ends with a quiet deny of `/private/var/empty`
+  (`procage_policy::APPLY_CANARY`); the child opens it after applying the
+  profile and runs its program only when the open fails with `EPERM`.
+  Otherwise the spawn (or `Cage::exec`) fails with
+  `Unsupported::ApplyMethod`. This replaces the once-per-process probe, its
+  second compile and its extra child: one-shot runs are ~6 ms faster.
+- **Ending a forking run on macOS is ~30 % faster.** The marker search
+  lists only the caller's processes and asks less of each.
+- **Violation reporting starts sooner on macOS.** A reporting cage starts
+  the `log stream` helper when it is created, and the start no longer
+  waits out a lost first fence. `procage run` with reporting: 88 → 38 ms.
+
+### Removed
+
+- `procage::macos::probe()` and `procage::macos::ApplyMethod`. Delete the
+  call: there is nothing to check in advance, every spawn checks itself.
+
+
 ## [0.13.0] - 2026-12-21
 
 Egress decisions for the exact destination, and the program of a run

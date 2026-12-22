@@ -303,9 +303,7 @@ pub fn end_session(pid: u32) {
 pub mod macos {
     #[doc(hidden)]
     pub use crate::backend::testing;
-    pub use crate::backend::{
-        ApplyMethod, CageExt, CageOptionsExt, PathRewrite, is_sandboxed, probe,
-    };
+    pub use crate::backend::{CageExt, CageOptionsExt, PathRewrite, is_sandboxed};
 }
 
 /// What only Linux has: the host probe ([`probe`](linux::probe())), the

@@ -21,9 +21,10 @@ pub(crate) type Tagged = (Rule, Decider);
 
 /// The rules of a profile before rendering, in blocks of one effect each
 /// (the marker block excepted), in profile order: quiet denies, allows,
-/// denies inside allowed trees, the hard-deny tier, the run marker.
+/// denies inside allowed trees, the hard-deny tier, the run marker, the
+/// apply canary.
 pub(crate) struct Emitted {
-    pub(crate) blocks: [Vec<Tagged>; 5],
+    pub(crate) blocks: [Vec<Tagged>; 6],
     grants: Vec<GrantSlot>,
     degradations: Vec<super::Degradation>,
     /// The proxy addresses' parameters with the policy's ports.
@@ -710,9 +711,21 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
         }
     }
 
+    // The apply canary, last of all: whatever the policy allowed, reading it
+    // is denied, quietly (no run should record a denial it did not cause).
+    let canary = vec![(
+        Rule::new(
+            Effect::Deny,
+            &["file-read*"],
+            vec![Filter::Literal(super::APPLY_CANARY.as_bytes().to_vec())],
+        )
+        .quietly(),
+        Decider::Setting("apply-check"),
+    )];
+
     let degradations = ledger.finish()?;
     Ok(Emitted {
-        blocks: [quiet, allow, within, hard, marker],
+        blocks: [quiet, allow, within, hard, marker, canary],
         grants,
         degradations,
         proxy_params,
@@ -721,7 +734,7 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
 
 pub(super) fn lower(policy: &Policy, options: &LowerOptions) -> Result<SeatbeltPlan, LowerError> {
     let Emitted {
-        blocks: [quiet, allow, within, hard, marker],
+        blocks: [quiet, allow, within, hard, marker, canary],
         grants,
         degradations,
         proxy_params,
@@ -745,17 +758,19 @@ pub(super) fn lower(policy: &Policy, options: &LowerOptions) -> Result<SeatbeltP
         rules.extend(block);
     }
     rules.extend(marker);
+    let canary = strip(canary);
     let mut merged = false;
-    if rules.len() > options.max_rules {
+    if rules.len() + canary.len() > options.max_rules {
         rules = sbpl::merge_adjacent(rules, sbpl::MAX_MERGED_FILTERS);
         merged = true;
-        if rules.len() > options.max_rules {
+        if rules.len() + canary.len() > options.max_rules {
             return Err(LowerError::LimitExceeded {
                 limit: options.max_rules,
-                rules: rules.len(),
+                rules: rules.len() + canary.len(),
             });
         }
     }
+    rules.extend(canary);
 
     // Every value was checked by `push` or comes from a validated name, so
     // rendering cannot fail; a failure here is still reported, never ignored.

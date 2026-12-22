@@ -648,6 +648,13 @@ pub const RUN_PREFIX_PARAM: &str = "procage-run-prefix";
 /// allowing it marks the process as one of the run's.
 pub const RUN_MARKER_PARAM: &str = "procage-run-marker";
 
+/// The path every macOS profile denies reading with its last rule, quietly.
+/// Each child opens it after applying the profile and runs its program only
+/// when the open fails with `EPERM`: evidence that the kernel enforces the
+/// profile, on every spawn. It exists on every macOS (a denied path that
+/// does not exist fails with `ENOENT` either way) and no program reads it.
+pub const APPLY_CANARY: &str = "/private/var/empty";
+
 /// The sandbox-extension class of a run's own terminal device
 /// (`Tty::NewPty`): each spawn issues it for its device. Grant classes are
 /// `procage.<name>` without a dot in the name, so none can equal it.

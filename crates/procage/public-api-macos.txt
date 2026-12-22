@@ -175,26 +175,6 @@ pub const procage::hygiene::DROPPED_SUFFIXES: &[&str]
 pub fn procage::hygiene::dropped_by_default(&std::ffi::os_str::OsStr) -> bool
 pub fn procage::hygiene::environment(impl core::iter::traits::collect::IntoIterator<Item = (std::ffi::os_str::OsString, std::ffi::os_str::OsString)>, &procage_policy::policy::EnvPolicy, &[(std::ffi::os_str::OsString, core::option::Option<std::ffi::os_str::OsString>)]) -> procage::hygiene::EnvDecision
 pub mod procage::macos
-#[non_exhaustive] pub enum procage::macos::ApplyMethod
-pub procage::macos::ApplyMethod::PathA
-impl core::clone::Clone for procage::macos::ApplyMethod
-pub fn procage::macos::ApplyMethod::clone(&self) -> Self
-impl core::cmp::Eq for procage::macos::ApplyMethod
-impl core::cmp::PartialEq for procage::macos::ApplyMethod
-pub fn procage::macos::ApplyMethod::eq(&self, &Self) -> bool
-impl core::fmt::Debug for procage::macos::ApplyMethod
-pub fn procage::macos::ApplyMethod::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for procage::macos::ApplyMethod
-impl core::marker::StructuralPartialEq for procage::macos::ApplyMethod
-impl core::marker::Forget for procage::macos::ApplyMethod
-impl core::marker::Freeze for procage::macos::ApplyMethod
-impl core::marker::Move for procage::macos::ApplyMethod
-impl core::marker::Send for procage::macos::ApplyMethod
-impl core::marker::Sync for procage::macos::ApplyMethod
-impl core::marker::Unpin for procage::macos::ApplyMethod
-impl core::marker::UnsafeUnpin for procage::macos::ApplyMethod
-impl core::panic::unwind_safe::RefUnwindSafe for procage::macos::ApplyMethod
-impl core::panic::unwind_safe::UnwindSafe for procage::macos::ApplyMethod
 #[non_exhaustive] pub struct procage::macos::PathRewrite
 pub procage::macos::PathRewrite::from: alloc::string::String
 pub procage::macos::PathRewrite::to: alloc::string::String
@@ -230,7 +210,6 @@ pub fn procage::macos::CageOptionsExt::with_compile_limit(self, usize) -> Self
 impl procage::macos::CageOptionsExt for procage::CageOptions
 pub fn procage::CageOptions::with_compile_limit(self, usize) -> Self
 pub fn procage::macos::is_sandboxed() -> core::result::Result<bool, procage::Unsupported>
-pub fn procage::macos::probe() -> core::result::Result<procage::macos::ApplyMethod, procage::Unsupported>
 pub mod procage::receipt
 #[non_exhaustive] pub enum procage::receipt::ReceiptBackend
 pub procage::receipt::ReceiptBackend::Linux

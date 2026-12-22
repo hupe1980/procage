@@ -41,3 +41,4 @@
 (deny system-fcntl (fcntl-command 80 110))
 (deny mach-lookup (global-name-prefix (param "procage-run-prefix")))
 (allow mach-lookup (global-name (param "procage-run-marker")))
+(deny file-read* (literal "/private/var/empty") (with no-report))

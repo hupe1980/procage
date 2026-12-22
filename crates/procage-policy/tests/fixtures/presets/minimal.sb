@@ -35,3 +35,4 @@
 (deny signal (target others))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny system-fcntl (fcntl-command 80 110))
+(deny file-read* (literal "/private/var/empty") (with no-report))

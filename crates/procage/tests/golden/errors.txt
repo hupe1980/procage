@@ -51,7 +51,7 @@ Unsupported::Symbol
   hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
 
 Unsupported::ApplyMethod
-  plain: the in-child apply method failed its probe on macOS build 25G342: probe exited 1
+  plain: the in-child enforcement check failed on macOS build 25G342: the profile was applied but /private/var/empty could be opened
   hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
 
 Unsupported::RunMarker

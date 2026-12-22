@@ -143,7 +143,9 @@ fn a_glob_becomes_one_anchored_escaped_pattern() {
     ));
     let plan = seatbelt_plan(&q, &LowerOptions::default());
     assert!(plan.profile.contains(r#"(regex "^/work/a\\.txt$")"#));
-    assert!(!plan.profile.contains("(literal"));
+    // The only literal is the apply canary every profile ends with.
+    assert_eq!(plan.profile.matches("(literal").count(), 1);
+    assert!(plan.profile.contains(r#"(literal "/private/var/empty")"#));
 }
 
 /// Removes the regex syntax the glob compiler adds, leaving the escaped

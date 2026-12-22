@@ -1,6 +1,6 @@
 //! Fixed precedence: allows, then deny-within-allow, then the hard-deny tier,
-//! then (with fork) the run-marker block last; independent of rule order;
-//! waivers by name and recorded.
+//! then (with fork) the run-marker block, then the apply canary last;
+//! independent of rule order; waivers by name and recorded.
 
 mod common;
 
@@ -20,10 +20,15 @@ const MARKER: [&str; 2] = [
     "(allow mach-lookup (global-name (param \"procage-run-marker\")))",
 ];
 
-/// The rule lines before the run-marker block, which must be exactly the
-/// last two lines when the plan has one, and absent otherwise.
+/// The apply canary, the last line of every profile.
+const CANARY: &str = "(deny file-read* (literal \"/private/var/empty\") (with no-report))";
+
+/// The rule lines before the run-marker block and the canary: the canary
+/// must be the last line, and the marker block exactly the two before it
+/// when the plan has one, and absent otherwise.
 fn without_marker(plan: &SeatbeltPlan) -> Vec<&str> {
     let mut lines = rules(&plan.profile);
+    assert_eq!(lines.pop(), Some(CANARY), "{}", plan.profile);
     if plan.run_marker {
         let tail = lines.split_off(lines.len() - 2);
         assert_eq!(tail, MARKER, "{}", plan.profile);

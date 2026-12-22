@@ -164,28 +164,54 @@ pub(crate) fn probe(lib: &sys::Libsandbox) -> Result<(), Unsupported> {
 /// marker.
 pub(crate) fn members(lib: &sys::Libsandbox, run: &Run) -> io::Result<Vec<libc::pid_t>> {
     let mut found = Vec::new();
-    for pid in sys::all_pids().map_err(io::Error::from_raw_os_error)? {
-        if pid <= 0 || !sys::live_of_user(pid) {
+    // Only the caller's effective uid: a process of another user cannot be
+    // signalled anyway (a set-user-id program is out of reach, as documented).
+    for pid in sys::user_pids().map_err(io::Error::from_raw_os_error)? {
+        if pid <= 0 {
             continue;
         }
-        // The probe first: a process another run has just forked may apply
-        // its sandbox between the two checks, and unsandboxed it allows the
-        // marker too. A process is only ever sandboxed later, never
-        // unsandboxed, so a denied probe means the marker check sees the
-        // same sandbox (a concurrent run's fresh child was killed otherwise).
-        let probe = lib.allows_lookup(pid, &run.probe);
-        let marker = lib.allows_lookup(pid, &run.marker);
-        match (marker, probe) {
-            (Ok(true), Ok(false)) => found.push(pid),
-            (Ok(_), Ok(_)) => {}
-            // It exited between the listing and the check.
-            _ if !sys::live_of_user(pid) => {}
-            (Err(errno), _) | (_, Err(errno)) => {
-                return Err(io::Error::from_raw_os_error(errno));
-            }
+        let is = member(
+            || lib.allows_lookup(pid, &run.probe),
+            || lib.allows_lookup(pid, &run.marker),
+            || sys::live_of_user(pid),
+        );
+        if is.map_err(io::Error::from_raw_os_error)? {
+            found.push(pid);
         }
     }
     Ok(found)
+}
+
+/// Whether one process is a member of the run, from its sandbox's answers
+/// for the probe name and the marker, asked in that order and only as far
+/// as needed. `Err` carries the errno of a query that failed for a process
+/// that is still alive.
+///
+/// The probe first: a process another run has just forked may apply its
+/// sandbox between the two queries, and unsandboxed it allows the marker
+/// too. A process is only ever sandboxed later, never unsandboxed, so a
+/// denied probe means the marker query sees the same sandbox. A process
+/// that allows the probe name (unsandboxed, or a sandbox that allows every
+/// lookup) is never a member and is asked nothing more. Liveness is checked
+/// only for a candidate (a zombie carrying the marker is no member: killing
+/// it again would never empty the scan) and for a failed query (the process
+/// exited between the listing and the query).
+fn member(
+    probe: impl FnOnce() -> Result<bool, i32>,
+    marker: impl FnOnce() -> Result<bool, i32>,
+    alive: impl FnOnce() -> bool,
+) -> Result<bool, i32> {
+    let answer = match probe() {
+        Ok(true) => return Ok(false),
+        Ok(false) => marker(),
+        Err(errno) => Err(errno),
+    };
+    match answer {
+        Ok(false) => Ok(false),
+        Ok(true) => Ok(alive()),
+        Err(_) if !alive() => Ok(false),
+        Err(errno) => Err(errno),
+    }
 }
 
 /// Kills what `scan` finds until a scan finds nothing, for at most `rounds`
@@ -243,6 +269,41 @@ mod tests {
         assert_ne!(d.slot, b_slot);
         c.free();
         d.free();
+    }
+
+    /// The decision table of one process, with the queries each row asks.
+    #[test]
+    fn membership_asks_only_what_it_needs() {
+        use std::cell::Cell;
+        type Answer = Result<bool, i32>;
+        // probe, marker, alive => member, [marker asked, alive asked]
+        let rows: [(Answer, Answer, bool, Answer, [bool; 2]); 9] = [
+            (Ok(true), Ok(true), true, Ok(false), [false, false]),
+            (Ok(false), Ok(true), true, Ok(true), [true, true]),
+            (Ok(false), Ok(true), false, Ok(false), [true, true]),
+            (Ok(false), Ok(false), true, Ok(false), [true, false]),
+            (Ok(false), Err(3), false, Ok(false), [true, true]),
+            (Ok(false), Err(3), true, Err(3), [true, true]),
+            (Err(3), Ok(true), false, Ok(false), [false, true]),
+            (Err(5), Ok(true), true, Err(5), [false, true]),
+            (Ok(true), Err(3), true, Ok(false), [false, false]),
+        ];
+        for (i, (probe, marker, alive, want, asked)) in rows.into_iter().enumerate() {
+            let (m, a) = (Cell::new(false), Cell::new(false));
+            let got = member(
+                || probe,
+                || {
+                    m.set(true);
+                    marker
+                },
+                || {
+                    a.set(true);
+                    alive
+                },
+            );
+            assert_eq!(got, want, "row {i}");
+            assert_eq!([m.get(), a.get()], asked, "row {i}");
+        }
     }
 
     #[test]

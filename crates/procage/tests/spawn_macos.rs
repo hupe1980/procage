@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use procage::macos::{ApplyMethod, CageExt, CageOptionsExt, probe, testing};
+use procage::macos::{CageExt, CageOptionsExt, testing};
 use procage::policy::presets;
 use procage::policy::{
     AbsPath, Access, Base, EnvPolicy, Exec, FsRule, FsTarget, Glob, Grant, GrantName,
@@ -988,11 +988,6 @@ fn the_environment_is_the_policys() {
 }
 
 #[test]
-fn the_apply_method_passes_its_probe() {
-    assert_eq!(probe().unwrap(), ApplyMethod::PathA);
-}
-
-#[test]
 fn a_missing_symbol_is_unsupported_and_named() {
     match testing::resolve_symbol("procage_no_such_symbol") {
         Err(Unsupported::Symbol { symbol, os_build }) => {
@@ -1741,6 +1736,25 @@ fn violation_workspace(tag: &str) -> (Scratch, PathBuf) {
     std::fs::create_dir_all(root.join("outside")).unwrap();
     std::fs::write(work.join(".env"), "SECRET=1").unwrap();
     (root, work)
+}
+
+/// The canary every child opens is refused quietly: a run that does
+/// nothing else records no denial (the record is complete, and empty).
+#[test]
+fn the_apply_canary_is_never_a_violation() {
+    let _guard = violation_lock();
+    let (_root, work) = violation_workspace("v-canary");
+    let cage = reporting(&developer_policy(Base::System, &work));
+    let record = violations_of(&cage, &work, "true");
+    assert_eq!(record.coverage(), &procage::Coverage::Observed);
+    assert!(record.complete(), "{record:?}");
+    assert!(
+        record
+            .iter()
+            .all(|v| v.target.as_deref() != Some(procage::policy::APPLY_CANARY)),
+        "{record:?}"
+    );
+    assert_eq!(record.iter().count(), 0, "{record:?}");
 }
 
 /// Every denial is listed with its kind, and the record is

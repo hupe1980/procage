@@ -193,6 +193,24 @@ fn every_rule_kind_on_macos() {
     );
 }
 
+/// The apply canary is denied whatever the policy grants, by the
+/// apply check, and no change to the policy can allow it.
+#[test]
+fn the_apply_canary_is_denied_without_remedy() {
+    let t = Target::MacOs;
+    let mut policy = kinds(t);
+    policy
+        .fs
+        .push(FsRule::new(Access::Read, FsTarget::Subpath(abs("/"))));
+    let ex = explainer(&policy, t);
+    let a = ask(&ex, Op::Read, procage_policy::APPLY_CANARY, &context(t));
+    assert_eq!(
+        (a.decision, &a.by),
+        (Decision::Denied, &Decider::Setting("apply-check"))
+    );
+    assert!(a.remedy.is_none());
+}
+
 #[test]
 fn every_rule_kind_on_linux() {
     for t in [T1, T2] {

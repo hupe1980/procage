@@ -149,17 +149,21 @@ procage inside it for finer-grained policy.
 
 - **macOS.** procage compiles and applies Seatbelt profiles through
   libsandbox functions that Apple does not document or support. It
-  resolves them at run time, before starting a child. If they are missing or
-  behave differently, the result is an "unsupported" error, never a
-  silent fallback to running without a sandbox. Any macOS release may
-  remove them.
+  resolves them at run time, before starting a child, and every child
+  checks that the kernel enforces its profile before the program runs:
+  each profile ends with a rule that denies reading `/private/var/empty`,
+  and the child must be refused it with `EPERM`. If the functions are
+  missing or behave differently, the result is an "unsupported" error,
+  never a silent fallback to running without a sandbox. Any macOS release
+  may remove them.
 - **Linux.** procage measures what the running kernel offers (Landlock
   ABI, seccomp, unprivileged user namespaces) and assigns a tier. A policy the
   tier cannot enforce is an error that names the missing capability. It
   is never applied best-effort.
 - **Finding a run's processes (macOS).** A forking run's profile carries a
-  marker, and procage asks libsandbox, for every process of the user,
-  whether that process's sandbox allows it. This query form is undocumented;
+  marker, and procage asks libsandbox, for every process running as the
+  caller's user, whether that process's sandbox allows it (an empty process
+  group proves nothing: Seatbelt cannot refuse `setsid`). This query form is undocumented;
   procage checks it once before the first forking spawn and reports an
   "unsupported" error if it fails. Between finding a process and killing it,
   the process could exit and its process id be reused; macOS offers no

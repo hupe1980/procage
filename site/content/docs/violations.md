@@ -71,7 +71,7 @@ An empty record never proves that nothing was denied. Linux reports refused syst
 
 The kernel logs every Seatbelt denial to the unified log with the message of the rule that denied it. A reporting cage's profile sets each rule's message to the run's marker and the rule's kind; nothing else changes, and without the option the profile is identical.
 
-One helper per process, `/usr/bin/log stream`, reads only the messages carrying this process's markers. procage runs it only after checking that `/bin/sh` and `/usr/bin/log` are owned by root, not writable by others and on the read-only system volume; a watchdog ends it when your process exits. The first reporting spawn waits for the helper (about 0.1 s, at most 2 s).
+One helper per process, `/usr/bin/log stream`, reads only the messages carrying this process's markers. procage runs it only after checking that `/bin/sh` and `/usr/bin/log` are owned by root, not writable by others and on the read-only system volume; a watchdog ends it when your process exits. Creating a reporting cage starts the helper in the background, while the policy is compiled; the first spawn waits for what is left of its start (it is ready once it delivers a fence, about 25 ms after it starts, at most 2 s).
 
 To know when a record is complete, procage makes a *fence*: a short-lived child denied one operation. Denials reach the log in order, so when the fence's denial arrives, every earlier one has too. A run's marker is reused only after such a fence.
 

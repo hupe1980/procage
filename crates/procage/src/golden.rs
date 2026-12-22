@@ -198,7 +198,7 @@ fn unsupported() -> Vec<(&'static str, Unsupported)> {
     let build = || "25G342".to_string();
     variants!(Unsupported;
         Symbol => [Unsupported::Symbol { symbol: "sandbox_compile_string", os_build: build() }],
-        ApplyMethod => [Unsupported::ApplyMethod { os_build: build(), detail: "probe exited 1".into() }],
+        ApplyMethod => [Unsupported::ApplyMethod { os_build: build(), detail: "the profile was applied but /private/var/empty could be opened".into() }],
         RunMarker => [Unsupported::RunMarker { os_build: build(), detail: "no marker".into() }],
         Landlock => [
             Unsupported::Landlock { abi: 0, needed: 1 },

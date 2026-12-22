@@ -37,12 +37,11 @@ libsandbox aborts its caller on very large profiles, so a profile with more rule
 1. resets ignored signals to their default action, starts a new session (or, with `Tty::Inherit`, its own process group) and sets resource limits;
 2. applies the compiled profile;
 3. confirms that it is sandboxed;
-4. consumes the spawn's grant tokens (sandbox extensions for the bound paths);
-5. marks every inherited descriptor close-on-exec;
+4. confirms that the kernel enforces the profile: every profile ends with a rule that denies reading `/private/var/empty` (`APPLY_CANARY`), quietly, and the child opens it, going on only when the open fails with `EPERM`;
+5. consumes the spawn's grant tokens (sandbox extensions for the bound paths);
+6. marks every inherited descriptor close-on-exec;
 
-and only then executes the target. If any step fails, the target never runs and `SpawnError::Apply` names the step.
-
-Before the first spawn, procage checks that the in-child apply method works on this macOS release (`procage::macos::probe()`); before the first forking spawn, it checks the query that finds a run's processes. Either failing is an `Unsupported` error, never a fallback to running unsandboxed.
+and only then executes the target. If any step fails, the target never runs: `SpawnError::Apply` names the step, and an enforcement check that fails is `Unsupported::ApplyMethod`, naming the macOS build and what the child saw. Every spawn checks this, at the cost of one `open`. Before the first forking spawn, procage also checks the query that finds a run's processes; failing is `Unsupported::RunMarker`. Neither is ever a fallback to running unsandboxed.
 
 Under `Exec::Never` and `Exec::Program` the run may execute the program's real path only (a sandbox extension issued for this spawn). A program named through a symbolic link the run cannot look up fails with `SpawnError::ProgramLink`, naming the link and the real path: spawn the real path, or let the policy read the link's metadata.
 
@@ -50,20 +49,19 @@ A denied file access fails with "Operation not permitted". Under `Base::System` 
 
 ## Finding a run's processes
 
-Seatbelt cannot filter `setsid`, so a descendant can leave the child's session and process group. For a forking policy, each run's profile carries a marker; when the run ends, procage asks libsandbox (an undocumented query) which of the user's processes carry it. Between finding a process and killing it, the process could exit and its id be reused: macOS has no process handle that would close that window.
+Seatbelt cannot filter `setsid`, so a descendant can leave the child's session and process group, and an empty process group says nothing about it. For a forking policy, each run's profile carries a marker; when the run ends, procage kills the child, its group and the descendants it can reach, then asks libsandbox (an undocumented query) which processes of the caller's user carry the marker: about 0.9 ms with 600 such processes (macOS 27, M4 Pro). Between finding a process and killing it, the process could exit and its id be reused: macOS has no process handle that would close that window.
 
 ## Limits
 
 - **Process introspection.** The `process-access` class denies reading other processes' arguments and environment (`kern.procargs*`), their information, task ports and signals; the run's own processes stay readable. `ps` (setuid) and `pgrep` (needs `sysmond`) fail in any cage.
 - A new macOS release can add probes that show up as violation records. CI runs weekly on the newest runner images; a later release quiets them.
-- Apple may change or remove the private libsandbox interface in any release. procage reports a missing symbol or a failed probe as `Unsupported`, naming the macOS build.
+- Apple may change or remove the private libsandbox interface in any release. procage reports a missing symbol, a profile the kernel does not enforce or a failed query as `Unsupported`, naming the macOS build.
 
 ## Useful calls
 
 | Call | Purpose |
 |---|---|
 | `procage::macos::is_sandboxed()` | Whether the calling process is sandboxed |
-| `procage::macos::probe()` | Checks the in-child apply method on this release |
 | `CageExt::plan()` | The lowered `SeatbeltPlan`: profile text, parameters, grant slots |
 | `CageExt::rewrites()` | Policy paths rewritten to the kernel's spelling |
 | `CageExt::compiled()` | Whether preparing compiled the profile or found it cached |

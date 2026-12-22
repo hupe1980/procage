@@ -69,8 +69,8 @@ pub mod suggest;
 pub use glob::{Glob, GlobError};
 pub use linux::LinuxPlan;
 pub use lower::{
-    CapabilityGap, Construct, Degradation, GapKind, Lift, LowerError, LowerOptions, Outcome,
-    PROGRAM_EXTENSION_CLASS, PROXY_HTTP_PARAM, PROXY_HTTP_PORT, PROXY_SOCKS_PARAM,
+    APPLY_CANARY, CapabilityGap, Construct, Degradation, GapKind, Lift, LowerError, LowerOptions,
+    Outcome, PROGRAM_EXTENSION_CLASS, PROXY_HTTP_PARAM, PROXY_HTTP_PORT, PROXY_SOCKS_PARAM,
     PROXY_SOCKS_PORT, PTY_EXTENSION_CLASS, Plan, RUN_MARKER_PARAM, RUN_PREFIX_PARAM, Relax,
     Relaxation, Relaxed, SeatbeltPlan, Target, TargetError, Tier, lift, lower,
 };

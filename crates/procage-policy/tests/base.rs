@@ -280,8 +280,51 @@ fn quiet_lines(profile: &str) -> Vec<&str> {
     // Without the process-access class's early deny, in every profile.
     profile
         .lines()
-        .filter(|l| l.ends_with(" (with no-report))") && !l.contains("process-info-pidinfo"))
+        .filter(|l| {
+            l.ends_with(" (with no-report))")
+                && !l.contains("process-info-pidinfo")
+                && *l != CANARY_RULE
+        })
         .collect()
+}
+
+const CANARY_RULE: &str = r#"(deny file-read* (literal "/private/var/empty") (with no-report))"#;
+
+/// Every profile ends with the apply canary's quiet deny, after the run
+/// marker and whatever the policy allowed (a raw allow of the canary and an
+/// allow of the whole file system included), with or without reporting.
+#[test]
+fn every_profile_ends_with_the_canary() {
+    assert_eq!(APPLY_CANARY, "/private/var/empty");
+    let mut policies = macos_reference_policies();
+    let mut wide = Policy::default();
+    wide.base = Base::System;
+    wide.fs.push(FsRule::new(
+        Access::Read,
+        FsTarget::Subpath(AbsPath::new("/").unwrap()),
+    ));
+    wide.fs.push(FsRule::new(
+        Access::Read,
+        FsTarget::Literal(AbsPath::new(APPLY_CANARY).unwrap()),
+    ));
+    policies.push(("wide".into(), wide));
+    for (name, policy) in policies {
+        for violations in [false, true] {
+            let options = if violations {
+                allow_all().with_violations()
+            } else {
+                allow_all()
+            };
+            let profile = match lower(&policy, Target::MacOs, &options) {
+                Ok(Plan::Seatbelt(plan)) => plan.profile,
+                other => panic!("{other:?}"),
+            };
+            let last = profile.lines().last().unwrap();
+            assert_eq!(last, CANARY_RULE, "{name}");
+            let mentions = 1 + usize::from(name == "wide");
+            assert_eq!(profile.matches(APPLY_CANARY).count(), mentions, "{name}");
+        }
+    }
 }
 
 /// The quiet rules only deny, and come before every allow: removing them

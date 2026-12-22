@@ -54,6 +54,32 @@ fn measure(iterations: usize, mut run: impl FnMut()) -> Stats {
     }
 }
 
+/// Times only `Child::kill` of a run whose child runs `script` in `/bin/sh`,
+/// once its processes had time to start.
+fn measure_kill(iterations: usize, cage: &Cage, script: &str) -> Stats {
+    let mut times: Vec<Duration> = (0..iterations)
+        .map(|_| {
+            let mut sh = Command::new("/bin/sh");
+            sh.args(["-c", script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let mut child = cage.spawn(&mut sh).expect("spawn");
+            std::thread::sleep(Duration::from_millis(30));
+            let start = Instant::now();
+            child.kill().expect("end the run");
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+    Stats {
+        median: at(0.5),
+        p90: at(0.9),
+        p99: at(0.99),
+    }
+}
+
 /// Files in the handoff audit's tree.
 const TREE_FILES: usize = 2000;
 
@@ -256,6 +282,23 @@ fn main() {
                 spawn_in(&cage);
                 let _ = std::fs::remove_dir(&dir);
             }),
+        ));
+        // Ending a forking run: the child, its group and descendants, then
+        // the search for every process that carries the run's marker.
+        let mut forking = policy.clone();
+        forking.process.fork = true;
+        let forking = Cage::with_options(&forking, &options).expect("cage, forking");
+        rows.push((
+            format!("end a run: idle child{label}"),
+            measure_kill(n / 3, &forking, "exec sleep 30"),
+        ));
+        rows.push((
+            format!("end a run: ten descendants{label}"),
+            measure_kill(
+                n / 3,
+                &forking,
+                "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 30 & done; wait",
+            ),
         ));
         let reporting = Cage::with_options(&policy, &options.clone().with_violations())
             .expect("cage with reporting");

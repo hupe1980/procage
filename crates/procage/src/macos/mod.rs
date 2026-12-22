@@ -4,7 +4,6 @@
 mod canon;
 mod child;
 mod lifetime;
-mod probe;
 mod profiles;
 mod spawn;
 mod sys;
@@ -25,7 +24,6 @@ use procage_policy::{
 use crate::unix::TMPDIR_GRANT;
 use crate::{CageError, CageOptions, GrantError, SpawnArgs, SpawnError, Unsupported};
 pub use child::Child;
-pub use probe::{ApplyMethod, probe};
 
 /// See [`crate::end_session`].
 pub(crate) fn end_session(pid: u32) {
@@ -38,7 +36,7 @@ pub(crate) fn end_session(pid: u32) {
     let mut killed = Vec::new();
     // Members forked meanwhile are found by the next look.
     for _ in 0..64 {
-        let members: Vec<libc::pid_t> = sys::all_pids()
+        let members: Vec<libc::pid_t> = sys::user_pids()
             .unwrap_or_default()
             .into_iter()
             .filter(|&p| {
@@ -403,12 +401,17 @@ impl Cage {
         if lib.is_sandboxed() {
             return Err(CageError::AlreadySandboxed);
         }
+        let violations = options.violations || options.lower.violations;
+        if violations {
+            // The log stream takes about 20 ms to connect: let it do so while
+            // the policy is resolved and compiled, not at the first spawn.
+            violations::warm();
+        }
         #[cfg(feature = "proxy")]
         let proxied = crate::proxied::for_policy(policy, options);
         #[cfg(not(feature = "proxy"))]
         crate::unix::no_proxy(policy)?;
         let (resolved, rewrites) = canon::resolve_policy(policy)?;
-        let violations = options.violations || options.lower.violations;
         let mut lower_options = options.lower.clone();
         if violations {
             lower_options = lower_options.with_violations();
@@ -541,9 +544,11 @@ impl Cage {
     ///
     /// The command's program must be executable under the policy. A command
     /// that names no directory starts in the policy's `workdir`. Fails
-    /// without forking when the caller is already sandboxed, when the apply
-    /// method failed its probe, or when a grant binding is wrong. The child
-    /// receives only standard input, output and error.
+    /// without forking when the caller is already sandboxed or when a grant
+    /// binding is wrong. The child confirms that the kernel enforces its
+    /// profile before anything else runs; when it cannot, the spawn fails
+    /// with [`Unsupported::ApplyMethod`]. The child receives only standard
+    /// input, output and error.
     ///
     /// The child's environment comes from the policy's
     /// [`EnvPolicy`](procage_policy::EnvPolicy) and the variables set or
@@ -713,10 +718,11 @@ impl Cage {
     ///
     /// Everything that can be checked is checked before the process changes,
     /// and a failure leaves it as it was: a caller that is already
-    /// sandboxed, the probe, grant bindings, the `tmpdir` grant (refused:
+    /// sandboxed, grant bindings, the `tmpdir` grant (refused:
     /// nothing would remove the directory), the environment (see
     /// [`Cage::spawn`]) and a program that cannot be found. A failure after
-    /// that ([`SpawnError::Apply`], or [`SpawnError::Io`] from `execvp`)
+    /// that ([`SpawnError::Apply`], [`Unsupported::ApplyMethod`] from the
+    /// enforcement check, or [`SpawnError::Io`] from `execvp`)
     /// leaves the process partly confined: the caller should exit.
     ///
     /// ```no_run
@@ -819,7 +825,6 @@ impl Cage {
         if lib.is_sandboxed() {
             return Err(SpawnError::AlreadySandboxed);
         }
-        probe()?;
         let keep = kept_fds(args.fds.iter().map(AsRawFd::as_raw_fd))?;
         crate::unix::start_in(command, self.workdir.as_deref())?;
         if args.grants.iter().any(|(name, _)| name == TMPDIR_GRANT) {
@@ -868,6 +873,7 @@ impl Cage {
             session,
             keep,
             fd_buffer: sys::fd_buffer(),
+            canary: sys::canary(),
         }
         .install(command);
         Ok(Prepared {
@@ -1061,6 +1067,20 @@ pub mod testing {
     /// The run-marker slot of `child`.
     pub fn run_slot(child: &super::Child) -> Option<u32> {
         child.run().map(super::lifetime::Run::slot)
+    }
+
+    /// Calls to libsandbox's compiler in this process so far, for any
+    /// profile (a cage's, the violation fence's).
+    pub fn libsandbox_compiles() -> usize {
+        sys::LIBSANDBOX_COMPILES.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Replaces the canary every later child of this process opens after
+    /// applying its profile, once: a path the profile does not deny makes
+    /// every spawn fail as on a release that does not enforce. `false` when
+    /// it was replaced already.
+    pub fn replace_canary(path: &str) -> bool {
+        std::ffi::CString::new(path).is_ok_and(sys::replace_canary)
     }
 
     /// Profiles compiled in this process so far.
