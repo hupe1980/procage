@@ -279,14 +279,14 @@ fn fence_bytecode() -> Result<Arc<[u8]>, String> {
 
 #[cfg(test)]
 thread_local! {
-    /// Fences this thread made (tests).
-    static FENCES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// When this thread made its fences (tests).
+    static FENCES_MADE: std::cell::RefCell<Vec<Instant>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Forks a fence and reaps it; its pid, or `None` when it could not run.
 fn make_fence() -> Option<u32> {
     #[cfg(test)]
-    FENCES_MADE.with(|n| n.set(n.get() + 1));
+    FENCES_MADE.with(|f| f.borrow_mut().push(Instant::now()));
     let lib = super::libsandbox().ok()?;
     let bytecode = fence_bytecode().ok()?;
     let mut command = Command::new("/usr/bin/true");
@@ -418,14 +418,22 @@ mod tests {
     }
 
     /// While the stream starts, fences follow after 5 ms and then twice as
-    /// long each time, up to `RESEND`: within 400 ms, the fences at 0, 5,
-    /// 15, 35, 75, 155, 255 and 355 ms.
+    /// long each time, up to `RESEND`. A fence's own spawn only stretches
+    /// the gaps, so the test checks that no gap is shorter than its wait,
+    /// not how many fences fit in the window.
     #[test]
     fn starting_fences_back_off() {
-        FENCES_MADE.with(|n| n.set(0));
+        FENCES_MADE.with(|f| f.borrow_mut().clear());
         assert_eq!(silent().ping(1, Duration::from_millis(400), STARTING), None);
-        let made = FENCES_MADE.with(std::cell::Cell::get);
-        assert!((7..=9).contains(&made), "{made} fences");
+        let made = FENCES_MADE.with(|f| f.borrow().clone());
+        // 0, 5, 15, 35, 75, 155, 255 and 355 ms at the most; a resend at all.
+        assert!((2..=9).contains(&made.len()), "{} fences", made.len());
+        let mut wait = STARTING;
+        for pair in made.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap >= wait, "gap {gap:?} under {wait:?}");
+            wait = (wait * 2).min(RESEND);
+        }
         // Over the whole start (2 s), at most 25.
         let mut wait = STARTING;
         let (mut at, mut fences) = (Duration::ZERO, 1);
