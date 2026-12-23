@@ -55,19 +55,19 @@ just bench         # the spawn benchmark (indicative)
 
 ## Benchmarks
 
-`just bench` spawns a no-op program 300 times per case and prints median, p90 and p99. Median overhead over a plain spawn, release build, macOS 27.2 on an Apple M4 Pro and Linux 7.0 aarch64 in Docker on the same Mac, host under load (treat as upper bounds):
+`just bench` spawns a no-op program 300 times per case and prints median, p90 and p99. Median overhead over a plain spawn, release build, on one Apple M4 Pro (Linux 7.0 aarch64 in Docker). Compare within a column:
 
 | Case | macOS 27.2, M4 Pro | Linux 7.0 T1 (Docker) | Linux 7.0 T2 (Docker) |
 |---|---|---|---|
-| cached cage | 1.21 ms | 1.02 ms | 0.32 ms |
-| cached cage, `Exec::Never` | 1.35 ms | 1.12 ms | 0.40 ms |
-| cached cage, link check off | 0.85 ms | 1.00 ms | 0.33 ms |
-| new policy per spawn | 11.7 ms (profile compiled) | 1.26 ms | 0.64 ms |
-| with violation reporting | 2.40 ms | 1.11 ms | 0.39 ms |
-| with a proxy | 1.56 ms | 1.10 ms | (not measured: needs `CAP_SYS_PTRACE`) |
-| `sandbox-exec -p` (same profile) | 11.1 ms | | |
+| cached cage | 1.31 ms | 1.02 ms | 0.32 ms |
+| cached cage, `Exec::Never` | 1.29 ms | 1.12 ms | 0.40 ms |
+| cached cage, link check off | 0.78 ms | 1.00 ms | 0.33 ms |
+| new policy per spawn | 9.13 ms (profile compiled) | 1.26 ms | 0.64 ms |
+| with violation reporting | 2.20 ms | 1.11 ms | 0.39 ms |
+| with a proxy | 1.66 ms | 1.10 ms | (not measured: needs `CAP_SYS_PTRACE`) |
+| `sandbox-exec -p` (same profile) | 8.23 ms | | |
 
-Ending a forking run on macOS (`end a run`), which searches the user's processes for the run's marker: 1.9 ms with an idle child, 2.4 ms with ten descendants. A one-shot `procage run` with violation reporting, in a fresh process: about 38 ms on macOS, mostly the profile compile and the start of `log stream`; 21 ms with `--no-violations`.
+On macOS, ending a forking run takes 0.37 ms with an idle child and 0.85 ms with ten descendants. A process that makes one cage, runs one command and exits takes 12.5 ms, and 4.8 ms with a [profile cache](@/docs/macos.md#profile-cache).
 
 Tier T1 runs every spawn in a [PID namespace](@/docs/linux.md#pid-namespace), which costs about 0.2 ms (`Signals::SameUser` runs without one). A [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) adds 0.1 to 0.2 ms. A run's first proxied connection is answered within 0.1–0.2 ms. `Cage::explain` takes about 0.56 ms per question on macOS.
 

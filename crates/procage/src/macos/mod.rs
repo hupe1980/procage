@@ -6,6 +6,7 @@ mod child;
 mod lifetime;
 mod profiles;
 mod spawn;
+mod store;
 mod sys;
 pub(crate) use sys::{open_terminal, set_window};
 mod violations;
@@ -21,7 +22,7 @@ use procage_policy::{
     LowerError, Plan, Policy, Relax, Relaxed, SeatbeltPlan, Target, Tty, lift, lower,
 };
 
-use crate::unix::TMPDIR_GRANT;
+use crate::unix::{SWEEP, TMPDIR_GRANT, sweep_for};
 use crate::{CageError, CageOptions, GrantError, SpawnArgs, SpawnError, Unsupported};
 pub use child::Child;
 
@@ -33,27 +34,28 @@ pub(crate) fn end_session(pid: u32) {
     if sid <= 1 {
         return;
     }
-    let mut killed = Vec::new();
-    // Members forked meanwhile are found by the next look.
-    for _ in 0..64 {
-        let members: Vec<libc::pid_t> = sys::user_pids()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|&p| {
-                p > 0
-                    && !killed.contains(&p)
-                    && sys::session_of(p) == Some(sid)
-                    && sys::live_of_user(p)
-            })
-            .collect();
-        if members.is_empty() {
-            break;
+    // Processes that are killed, or were dead before the current look.
+    let mut done = std::collections::BTreeSet::new();
+    let _ = sweep_for(SWEEP, || {
+        let pids = sys::user_pids().map_err(std::io::Error::from_raw_os_error)?;
+        let mut clear = true;
+        for pid in pids.into_iter().filter(|&p| p > 0) {
+            let id = sys::unique_id(pid);
+            match sys::session_of(pid) {
+                Some(s) if s != sid => {}
+                // Gone, or without a session as it exits: it may have
+                // started another process.
+                None => clear &= id.is_some_and(|id| !done.insert(id)),
+                Some(_) => {
+                    if id.is_none_or(|id| done.insert(id)) {
+                        clear = false;
+                        sys::kill(pid);
+                    }
+                }
+            }
         }
-        for member in members {
-            sys::kill(member);
-            killed.push(member);
-        }
-    }
+        Ok(clear)
+    });
     sys::killpg(sid);
 }
 
@@ -95,7 +97,8 @@ pub trait CageExt: sealed::Sealed {
     /// The path rewrites made while preparing.
     fn rewrites(&self) -> &[PathRewrite];
     /// Whether preparing this cage compiled the profile (`false`: the
-    /// in-memory cache already held it).
+    /// in-memory cache or the
+    /// [profile cache](crate::CageOptions::with_profile_cache) held it).
     fn compiled(&self) -> bool;
 }
 
@@ -119,15 +122,10 @@ mod sealed {
     impl Sealed for crate::Cage {}
 }
 
-/// `plan`'s parameters with the run-marker parameters `marker` and the
-/// proxy's `overrides` (which replace a parameter of the same name).
-fn params(
-    plan: &SeatbeltPlan,
-    marker: &[(String, String)],
-    overrides: &[(String, String)],
-) -> Vec<(String, String)> {
+/// `plan`'s parameters with the proxy's `overrides` (which replace a
+/// parameter of the same name).
+fn params(plan: &SeatbeltPlan, overrides: &[(String, String)]) -> Vec<(String, String)> {
     let mut params = plan.params.clone();
-    params.extend_from_slice(marker);
     for (name, value) in overrides {
         match params.iter_mut().find(|(n, _)| n == name) {
             Some(param) => param.1.clone_from(value),
@@ -148,23 +146,68 @@ fn compile(
         .map_err(|message| message.unwrap_or_else(|| "<no error text>".into()))
 }
 
-/// The bytecode for `plan` with `params`, from the process-wide cache or
-/// compiled (and cached); `true` when it was compiled.
+/// The bytecode for `plan`: from the process-wide cache, else from `store`,
+/// else compiled (and stored in both); `true` when it was compiled.
 fn cached(
     lib: &sys::Libsandbox,
     plan: &SeatbeltPlan,
-    params: &[(String, String)],
+    store: Option<&store::Store>,
 ) -> Result<(Arc<profiles::Bytecode>, bool), String> {
-    let key = profiles::digest(&plan.profile, params);
+    let key = profiles::digest(&plan.profile, &plan.params);
     if let Some(bytecode) = profiles::cache().get(&key) {
         return Ok((bytecode, false));
     }
-    let bytecode = compile(lib, plan, params)?;
+    let stored = store.zip(store::key(&plan.profile, &plan.params));
+    let loaded = stored.and_then(|(store, key)| store.load(&key));
+    let (bytecode, compiled) = match loaded {
+        Some(bytes) => (profiles::Bytecode::loaded(bytes), false),
+        None => {
+            let bytecode = compile(lib, plan, &plan.params)?;
+            if let Some((store, key)) = stored {
+                store.save(&key, bytecode.bytes());
+            }
+            (bytecode, true)
+        }
+    };
     profiles::cache().put(key, bytecode.clone());
-    Ok((bytecode, true))
+    Ok((bytecode, compiled))
 }
 
-/// A cage's compiled slot profiles and, with a proxy, its listener slots;
+/// The profile cache `options` name for `policy`, opened and checked.
+fn open_store(policy: &Policy, options: &CageOptions) -> Result<Option<store::Store>, CageError> {
+    let Some(dir) = &options.profile_cache else {
+        return Ok(None);
+    };
+    let refused = |reason: &str| CageError::ProfileCache {
+        path: dir.clone(),
+        reason: reason.into(),
+    };
+    if !dir.is_absolute() {
+        return Err(refused("is not an absolute path"));
+    }
+    if policy
+        .waive
+        .contains(&procage_policy::HardDenyClass::TrustHandoff)
+    {
+        return Err(refused(
+            "could be written by the cage's own runs: the policy waives trust-handoff",
+        ));
+    }
+    store::Store::open(dir).map_err(refused)
+}
+
+/// Fails unless a run's marker has a place in `bytecode`.
+fn has_marks(bytecode: &profiles::Bytecode) -> Result<(), Unsupported> {
+    if bytecode.has_marks() {
+        return Ok(());
+    }
+    Err(Unsupported::RunMarker {
+        os_build: sys::os_build(),
+        detail: "the compiled profile has no place for the run's marker".into(),
+    })
+}
+
+/// With a proxy, a cage's listener slots and their compiled profiles;
 /// shared by the cage's clones and its runs.
 #[derive(Debug, Default)]
 pub(crate) struct Slots {
@@ -173,9 +216,9 @@ pub(crate) struct Slots {
     pool: Option<crate::proxied::Pool>,
 }
 
-/// The slots one run holds: its run-marker slot and its proxy slot. Ended
-/// by [`Lease::end`]; dropped without it (detach, a failed spawn), both are
-/// retired.
+/// What one run holds: its marker and its proxy slot. Ended by
+/// [`Lease::end`]; dropped without it (detach, a failed spawn), the slot is
+/// retired and the marker never used again.
 #[derive(Debug)]
 pub(crate) struct Lease {
     run: Option<lifetime::Run>,
@@ -188,41 +231,35 @@ impl Lease {
         self.run.as_ref()
     }
 
-    /// The run ended: each slot is freed when its flag says it is clean,
-    /// otherwise retired.
+    /// The run ended: the marker and the proxy slot are free for a later run
+    /// when their flag says so, otherwise retired.
     pub(crate) fn end(mut self, run_clean: bool, proxy_clean: bool) {
-        if let Some(run) = self.run.take() {
-            if run_clean {
-                run.free();
-            } else {
-                self.slots.table.retire_run(run.slot());
-            }
+        if let Some(run) = self.run.take()
+            && run_clean
+        {
+            run.free();
         }
-        if let Some(index) = self.proxy.take() {
-            self.release_proxy(index, proxy_clean);
-        }
+        self.release_proxy(proxy_clean);
     }
 
-    fn release_proxy(&self, index: u32, clean: bool) {
+    fn release_proxy(&mut self, clean: bool) {
+        let Some(index) = self.proxy.take() else {
+            return;
+        };
         #[cfg(feature = "proxy")]
         if let Some(pool) = &self.slots.pool
             && !pool.release(index, clean)
         {
-            self.slots.table.retire_proxy(index);
+            self.slots.table.retire(index);
         }
         #[cfg(not(feature = "proxy"))]
-        let _ = (index, clean);
+        let _ = (index, clean, &self.slots);
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(run) = self.run.take() {
-            self.slots.table.retire_run(run.slot());
-        }
-        if let Some(index) = self.proxy.take() {
-            self.release_proxy(index, false);
-        }
+        self.release_proxy(false);
     }
 }
 
@@ -313,10 +350,9 @@ pub fn is_sandboxed() -> Result<bool, Unsupported> {
 #[derive(Debug, Clone)]
 pub struct Cage {
     plan: SeatbeltPlan,
-    /// The profile of the first run-marker slot and proxy slot, the ones
-    /// sequential runs use.
+    /// The profile every run applies, but for those on a later proxy slot.
     bytecode: Arc<profiles::Bytecode>,
-    /// The other slots' profiles, and the proxy's listener slots.
+    /// The proxy's listener slots and the later ones' profiles.
     slots: Arc<Slots>,
     rewrites: Vec<PathRewrite>,
     compiled: bool,
@@ -334,14 +370,6 @@ pub struct Cage {
     workdir: Option<PathBuf>,
     /// The most bytes of each stream `output` keeps.
     pub(crate) output_limit: usize,
-}
-
-/// The run-marker and proxy slot of the cage's own profile.
-fn first_key(marker: bool, proxy: bool) -> (u32, u32) {
-    (
-        if marker { 0 } else { profiles::NO_SLOT },
-        if proxy { 0 } else { profiles::NO_SLOT },
-    )
 }
 
 impl Cage {
@@ -411,6 +439,7 @@ impl Cage {
         let proxied = crate::proxied::for_policy(policy, options);
         #[cfg(not(feature = "proxy"))]
         crate::unix::no_proxy(policy)?;
+        let store = open_store(policy, options)?;
         let (resolved, rewrites) = canon::resolve_policy(policy)?;
         let mut lower_options = options.lower.clone();
         if violations {
@@ -425,14 +454,7 @@ impl Cage {
                 rules: plan.rule_count,
             });
         }
-        // A forking or reporting policy is compiled for the first run-marker
-        // slot, the one sequential runs use, and a proxied one for its first
-        // listener slot, bound now.
-        let marker = if plan.run_marker || violations {
-            lifetime::first_params().to_vec()
-        } else {
-            Vec::new()
-        };
+        // A proxied policy is compiled for its first listener slot, bound now.
         #[cfg(feature = "proxy")]
         let pool = match &proxied {
             Some(proxied) => Some(crate::proxied::Pool::new(proxied).map_err(CageError::Io)?),
@@ -442,15 +464,17 @@ impl Cage {
         let overrides = pool.as_ref().map(|p| p.overrides(0)).unwrap_or_default();
         #[cfg(not(feature = "proxy"))]
         let overrides = Vec::new();
-        let params = params(&plan, &marker, &overrides);
         // A profile bound to the cage's own ports is of no use to another
         // cage: it stays out of the process-wide cache.
         let (bytecode, compiled) = if overrides.is_empty() {
-            cached(lib, &plan, &params)
+            cached(lib, &plan, store.as_ref())
         } else {
-            compile(lib, &plan, &params).map(|b| (b, true))
+            compile(lib, &plan, &params(&plan, &overrides)).map(|b| (b, true))
         }
         .map_err(|message| CageError::Compile { message })?;
+        if plan.run_marker || violations {
+            has_marks(&bytecode)?;
+        }
         let slots = Arc::new(Slots {
             table: profiles::Table::default(),
             #[cfg(feature = "proxy")]
@@ -608,7 +632,7 @@ impl Cage {
         let (prepared, run_audit) = match checked {
             Ok(checked) => checked,
             Err(e) => {
-                // Nothing was started: the slots are free again.
+                // Nothing was started: marker and slot are free again.
                 lease.end(true, true);
                 return Err(e);
             }
@@ -662,13 +686,16 @@ impl Cage {
     pub(crate) fn adopt(&self, launch: Launch, inner: crate::unix::Proc) -> Child {
         let Launch {
             prepared,
-            lease,
+            mut lease,
             run_audit,
             report,
             mut names,
             #[cfg(feature = "proxy")]
             listeners,
         } = launch;
+        if let Some(run) = &mut lease.run {
+            run.started(inner.pid());
+        }
         let tmpdir = prepared.tmpdir.disarm();
         if tmpdir.is_some() {
             names.push(TMPDIR_GRANT.into());
@@ -795,8 +822,7 @@ impl Cage {
         let mut lease = self.lease();
         match self.prepare(command, args, session, &mut lease) {
             // On success `exec` does not return; the run marker (forking
-            // policies) is never searched: there is no handle. A failed
-            // exec retires the slot (the lease is dropped).
+            // policies) is never searched: there is no handle.
             Ok(prepared) => match self.audit.before_spawn() {
                 Ok(_) => prepared.failed(command.exec()),
                 Err(found) => {
@@ -865,9 +891,15 @@ impl Cage {
             crate::unix::find_program(command).map_err(SpawnError::Io)?;
         }
         let bytecode = self.take_run(lib, lease)?;
+        let marker = lease
+            .run
+            .as_ref()
+            .filter(|_| self.plan.run_marker)
+            .map(|run| (run.marker_c().to_owned(), lifetime::PROBE));
         let installed = sys::ChildPlan {
             ops: lib.child_ops(),
             bytecode,
+            marker,
             tokens,
             limits: crate::unix::limits(&self.plan.hygiene.limits),
             session,
@@ -885,62 +917,36 @@ impl Cage {
         })
     }
 
-    /// Takes a run-marker slot into `lease` for a forking or reporting
-    /// policy, and gives the bytecode bound to the lease's slots: the
-    /// cage's own for the first ones, else from the cage's table (compiled
-    /// before the fork the first time a slot is used).
-    fn take_run(
-        &self,
-        lib: &sys::Libsandbox,
-        lease: &mut Lease,
-    ) -> Result<Arc<profiles::Bytecode>, SpawnError> {
-        let marker = self.plan.run_marker || self.violations;
-        if self.plan.run_marker {
-            lifetime::probe(lib)?;
+    /// Puts a new run into `lease` for a forking or reporting policy, and
+    /// gives the bytecode its child applies: the profile of the lease's
+    /// proxy slot (compiled before the fork the first time a later slot is
+    /// used), with the run's marker in its places.
+    fn take_run(&self, lib: &sys::Libsandbox, lease: &mut Lease) -> Result<Arc<[u8]>, SpawnError> {
+        let bytecode = match lease.proxy {
+            None | Some(0) => self.bytecode.clone(),
+            Some(slot) => self.slots.table.get_or_compile(slot, || {
+                compile(lib, &self.plan, &params(&self.plan, &self.overrides(slot)))
+                    .map_err(|message| SpawnError::Compile { message })
+            })?,
+        };
+        if !(self.plan.run_marker || self.violations) {
+            return Ok(bytecode.bytes().clone());
         }
-        let run = marker.then(lifetime::Run::take);
-        let proxy = lease.proxy;
-        let key = (
-            run.as_ref().map_or(profiles::NO_SLOT, lifetime::Run::slot),
-            proxy.unwrap_or(profiles::NO_SLOT),
-        );
-        if key == first_key(marker, proxy.is_some()) {
-            lease.run = run;
-            return Ok(self.bytecode.clone());
-        }
-        let compiled = self.slots.table.get_or_compile(key, lifetime::retired, || {
-            let marker = run
-                .as_ref()
-                .map(|r| r.params().to_vec())
-                .unwrap_or_default();
-            compile(
-                lib,
-                &self.plan,
-                &params(&self.plan, &marker, &self.overrides(proxy)),
-            )
-            .map_err(|message| SpawnError::Compile { message })
-        });
-        match compiled {
-            Ok(bytecode) => {
-                lease.run = run;
-                Ok(bytecode)
-            }
-            Err(e) => {
-                if let Some(run) = run {
-                    run.free();
-                }
-                Err(e)
-            }
-        }
+        let run = lease.run.insert(lifetime::Run::new());
+        Ok(if testing::stamps_another() {
+            bytecode.stamped(lifetime::Run::new().marker())
+        } else {
+            bytecode.stamped(run.marker())
+        })
     }
 
-    /// The profile parameters of proxy slot `proxy`.
-    fn overrides(&self, proxy: Option<u32>) -> Vec<(String, String)> {
+    /// The profile parameters of proxy slot `slot`.
+    fn overrides(&self, slot: u32) -> Vec<(String, String)> {
         #[cfg(feature = "proxy")]
-        if let (Some(index), Some(pool)) = (proxy, &self.slots.pool) {
-            return pool.overrides(index);
+        if let Some(pool) = &self.slots.pool {
+            return pool.overrides(slot);
         }
-        let _ = proxy;
+        let _ = slot;
         Vec::new()
     }
 }
@@ -957,8 +963,6 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// The spawn failed: no process is left behind, but the run's slot is
-    /// retired (dropped) rather than freed, to stay on the safe side.
     /// Closes the parent's copies of the terminal on `command`'s standard
     /// streams once the child has them, so the controller sees the run end.
     pub(crate) fn release(&self, command: &mut Command) {
@@ -967,6 +971,8 @@ impl Launch {
         }
     }
 
+    /// The spawn failed: no process is left behind, but the run's proxy slot
+    /// is retired (dropped) rather than freed, to stay on the safe side.
     pub(crate) fn abandon(self, e: std::io::Error) -> SpawnError {
         if let Some(run) = self.lease.run() {
             violations::unregister(run.marker());
@@ -1060,13 +1066,31 @@ pub mod testing {
             return Ok(Vec::new());
         };
         let lib = super::libsandbox().map_err(std::io::Error::other)?;
-        let pids = super::lifetime::members(lib, run)?;
+        let pids = super::lifetime::look(lib, run, |_| {})?.found;
         Ok(pids.into_iter().map(i32::cast_unsigned).collect())
     }
 
-    /// The run-marker slot of `child`.
-    pub fn run_slot(child: &super::Child) -> Option<u32> {
-        child.run().map(super::lifetime::Run::slot)
+    /// The marker of `child`'s run (none for a policy that neither forks nor
+    /// reports).
+    pub fn run_marker(child: &super::Child) -> Option<String> {
+        child.run().map(|run| run.marker().to_string())
+    }
+
+    static ANOTHER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Makes later runs of this process apply a profile with another marker
+    /// than their own, as if stamping had gone wrong.
+    pub fn stamp_another_marker(on: bool) {
+        ANOTHER.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(super) fn stamps_another() -> bool {
+        ANOTHER.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Empties the process-wide profile cache, as in a new process.
+    pub fn forget_profiles() {
+        super::profiles::cache().clear();
     }
 
     /// Calls to libsandbox's compiler in this process so far, for any
@@ -1098,7 +1122,7 @@ pub mod testing {
         super::profiles::cache().len()
     }
 
-    /// Profiles in `cage`'s slot table (its own profile is not counted).
+    /// Profiles in `cage`'s slot table (later proxy slots; its own profile is not counted).
     pub fn slot_profiles(cage: &super::Cage) -> usize {
         cage.slots.table.len()
     }
@@ -1168,6 +1192,12 @@ pub mod testing {
     /// Whether process `pid` exists.
     pub fn alive(pid: u32) -> bool {
         libc::pid_t::try_from(pid).is_ok_and(sys::alive)
+    }
+
+    /// A chain of processes that each start the next one and exit at once,
+    /// for `lasting`, holding the caller's standard output open.
+    pub fn fork_chain(lasting: std::time::Duration) -> std::io::Result<()> {
+        sys::fork_chain(lasting)
     }
 
     /// Spawns `/bin/sleep 30`, in a new session when `setsid`.

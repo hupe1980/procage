@@ -360,6 +360,14 @@ mod macos {
             slow: false,
             run: m31,
         },
+        Fact {
+            id: "KF-M32",
+            statement: "a process's unique id is larger than its parent's, survives exec and can be read from a zombie",
+            kind: Kind::Enforcement,
+            tiers: &[],
+            slow: false,
+            run: m32,
+        },
     ];
 
     fn m01(c: &Ctx) -> Check {
@@ -893,6 +901,54 @@ mod macos {
         let _ = stream.kill();
         let _ = stream.wait();
         result
+    }
+
+    fn m32(_: &Ctx) -> Check {
+        use procage_kernel_facts::sys::macos::unique_id;
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+
+        let id = |what: &str, pid: u32| {
+            unique_id(pid).ok_or_else(|| Outcome::Fail {
+                expected: format!("a unique id for {what}"),
+                observed: "none".into(),
+            })
+        };
+        let mut sh = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sleep 5 >/dev/null & echo $!; read go; exec /bin/echo done",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| Outcome::SetupFailed(format!("sh: {e}")))?;
+        let mut lines = BufReader::new(sh.stdout.take().expect("piped")).lines();
+        let grandchild: u32 = lines
+            .next()
+            .and_then(Result::ok)
+            .and_then(|l| l.trim().parse().ok())
+            .ok_or_else(|| Outcome::SetupFailed("no pid from sh".into()))?;
+        let own = id("this process", std::process::id())?;
+        let child = id("the child", sh.id())?;
+        let below = id("the grandchild", grandchild)?;
+        let _ = sh.stdin.take().expect("piped").write_all(b"go\n");
+        // Until the exec'd program has written and closed its output.
+        let said: Vec<String> = lines.map_while(Result::ok).collect();
+        std::thread::sleep(Duration::from_millis(50));
+        let zombie = unique_id(sh.id());
+        let _ = sh.wait();
+        let summary = format!(
+            "own={own} child={child} grandchild={below} after_exec={zombie:?} said={said:?}"
+        );
+        if own < child && child < below && zombie == Some(child) && said == ["done"] {
+            Ok(summary)
+        } else {
+            Err(Outcome::Fail {
+                expected: "own < child < grandchild, and the child's again after exec".into(),
+                observed: summary,
+            })
+        }
     }
 
     fn m31(c: &Ctx) -> Check {

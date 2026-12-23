@@ -161,6 +161,14 @@ export interface CageOptions {
    */
   cgroup?: string | URL;
   /**
+   * macOS: a directory (an absolute path) for compiled policies, so that the
+   * next process of a program that runs one command and exits starts faster.
+   * Who can write it decides what your runs may do: name one that is yours
+   * alone. One that others could write throws, and so does a policy that
+   * waives trust-handoff.
+   */
+  profileCache?: string | URL;
+  /**
    * Asked once per host, port and run about each flow of a proxied policy its
    * allowlist does not allow. Only `true` in time allows; `false`, another
    * value, a throw, a rejection or the timeout denies.

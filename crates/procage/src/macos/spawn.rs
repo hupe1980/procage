@@ -81,13 +81,27 @@ pub(super) fn program_token(
 }
 
 /// Turns a spawn error carrying a step code into [`SpawnError::Apply`], or
-/// for the canary into [`Unsupported::ApplyMethod`].
+/// for the canary into [`Unsupported::ApplyMethod`] and for the run marker
+/// into [`Unsupported::RunMarker`].
 pub(super) fn decode(error: io::Error) -> SpawnError {
     match error.raw_os_error().and_then(sys::decode_step) {
         Some((sys::steps::CANARY, errno)) => {
             SpawnError::Unsupported(crate::Unsupported::ApplyMethod {
                 os_build: sys::os_build(),
                 detail: canary_detail(errno),
+            })
+        }
+        Some((sys::steps::MARKER, errno)) => {
+            SpawnError::Unsupported(crate::Unsupported::RunMarker {
+                os_build: sys::os_build(),
+                detail: if errno == 0 {
+                    "the child's sandbox does not carry the run's marker".into()
+                } else {
+                    format!(
+                        "the child could not ask for the run's marker: {}",
+                        io::Error::from_raw_os_error(errno)
+                    )
+                },
             })
         }
         Some((step, errno)) => match step_of(step) {

@@ -4,8 +4,8 @@
 mod common;
 
 use procage_policy::{
-    DenyReason, HardDenyClass, LowerOptions, Plan, Policy, RUN_MARKER_PARAM, RUN_PREFIX_PARAM,
-    Target, lower,
+    AbsPath, DenyReason, HardDenyClass, LowerOptions, Plan, Policy, RUN_MARKER, RUN_PREFIX, Target,
+    lower,
 };
 
 fn profile(policy: &Policy, options: &LowerOptions) -> String {
@@ -17,13 +17,13 @@ fn profile(policy: &Policy, options: &LowerOptions) -> String {
 
 /// The profile with every reporting message removed.
 fn stripped(text: &str) -> String {
-    let default = format!("(deny default (with message (param \"{RUN_MARKER_PARAM}\")))");
+    let default = format!("(deny default (with message \"{RUN_MARKER}\"))");
     text.lines()
         .map(|line| {
             if line == default {
                 return "(deny default)".to_string();
             }
-            match line.find(" (with message (string-append") {
+            match line.find(" (with message \"") {
                 Some(at) => format!("{})", &line[..at]),
                 None => line.to_string(),
             }
@@ -57,7 +57,7 @@ fn reporting_adds_only_messages() {
         let with = profile(&policy, &on);
         assert!(!without.contains("with message"), "{name}");
         assert_eq!(stripped(&with), without, "{name}");
-        reported += with.matches("(with message (string-append").count();
+        reported += with.matches("(with message \"").count();
     }
     assert!(reported > 0);
 }
@@ -68,7 +68,7 @@ fn the_run_marker_block_carries_no_message() {
     let text = profile(&common::agent_workspace(), &on);
     let marker: Vec<&str> = text
         .lines()
-        .filter(|l| l.contains(RUN_PREFIX_PARAM) || l.contains("global-name (param"))
+        .filter(|l| l.contains("mach-lookup (global-name") && l.contains(RUN_PREFIX))
         .collect();
     assert!(!marker.is_empty(), "{text}");
     for line in marker {
@@ -81,7 +81,7 @@ fn each_deny_names_its_kind() {
     let mut policy = common::agent_workspace();
     policy.waive.clear();
     let text = profile(&policy, &LowerOptions::default().with_violations());
-    let code = |reason: DenyReason| format!("\" {}\"))", reason.code());
+    let code = |reason: DenyReason| format!("{RUN_MARKER} {}\")", reason.code());
     let line_with = |needle: &str, reason: DenyReason| {
         text.lines()
             .find(|l| l.contains(needle) && l.ends_with(&format!("{})", code(reason))))
@@ -104,9 +104,7 @@ fn each_deny_names_its_kind() {
         "{text}"
     );
     // The default names only the marker.
-    assert!(text.contains(&format!(
-        "(deny default (with message (param \"{RUN_MARKER_PARAM}\")))"
-    )));
+    assert!(text.contains(&format!("(deny default (with message \"{RUN_MARKER}\"))")));
 }
 
 #[test]
@@ -119,8 +117,53 @@ fn a_raw_layer_deny_is_a_layer_denial() {
         vec![],
     )]));
     let text = profile(&policy, &common::allow_all().with_violations());
-    let layer = format!(
-        "(deny sysctl-read (with message (string-append (param \"{RUN_MARKER_PARAM}\") \" layer\")))"
-    );
+    let layer = format!("(deny sysctl-read (with message \"{RUN_MARKER} layer\"))");
     assert!(text.lines().any(|l| l == layer), "{text}");
+}
+
+/// procage writes each run's marker over the placeholder in the compiled
+/// profile: a policy value that holds it would be rewritten too.
+#[test]
+fn a_value_with_the_marker_placeholder_is_a_gap() {
+    use procage_policy::sbpl::EscapeError;
+    use procage_policy::seatbelt::{Effect, Filter, Layer, Operation, Rule};
+    use procage_policy::{Access, FsRule, FsTarget, GapKind, Glob, LowerError};
+    let reserved = |policy: &Policy| match lower(policy, Target::MacOs, &common::allow_all()) {
+        Err(LowerError::Gaps(gaps)) => gaps
+            .iter()
+            .any(|g| g.kind == GapKind::Unrepresentable(EscapeError::Reserved)),
+        _ => false,
+    };
+    for name in [RUN_MARKER.to_string(), RUN_MARKER.to_uppercase()] {
+        let path = AbsPath::new(format!("/x/a{name}b")).unwrap();
+        let glob = Glob::new(&format!("/x/*{name}*")).unwrap();
+        for target in [
+            FsTarget::Literal(path.clone()),
+            FsTarget::Subpath(path.clone()),
+            FsTarget::Glob(glob),
+        ] {
+            for access in [Access::Read, Access::Hide] {
+                let mut policy = Policy::default();
+                policy.fs.push(FsRule::new(access, target.clone()));
+                assert!(reserved(&policy), "{access:?} {target:?}");
+            }
+        }
+        let mut policy = Policy::default();
+        policy.seatbelt = Some(Layer::new(vec![Rule::new(
+            Effect::Allow,
+            vec![Operation::FileReadAll],
+            vec![Filter::Subpath(path.clone())],
+        )]));
+        assert!(reserved(&policy), "a raw layer");
+        let mut policy = Policy::default();
+        policy.ipc.unix_sockets.push(path);
+        assert!(reserved(&policy), "a socket");
+    }
+    // A run of zeros alone (an empty git object id) is an ordinary name.
+    let mut policy = Policy::default();
+    let zeros = AbsPath::new(format!("/x/{}", "0".repeat(40))).unwrap();
+    policy
+        .fs
+        .push(FsRule::new(Access::Read, FsTarget::Literal(zeros)));
+    assert!(lower(&policy, Target::MacOs, &common::allow_all()).is_ok());
 }

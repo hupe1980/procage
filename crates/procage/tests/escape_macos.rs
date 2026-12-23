@@ -348,6 +348,12 @@ fn child_entry() {
             std::thread::sleep(Duration::from_secs(30));
             return;
         }
+        "fork-chain" => {
+            testing::fork_chain(Duration::from_secs(10)).unwrap();
+            println!("procage-result: started");
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         "session-sleeper" => format!("{}", testing::spawn_sleeper(true).unwrap()),
         "double-fork" => {
             // An intermediate starts a sleeper in its own session and exits;
@@ -1357,6 +1363,56 @@ fn r23_a_double_forked_descendant_dies_with_the_run() {
     assert_dies(pid, "descendant");
 }
 
+/// A chain of processes that each leave the session, start the next one and
+/// exit at once: whatever is looked at has a successor already. Ending the
+/// run ends the chain, every time.
+#[test]
+fn r23_a_fork_chain_dies_with_the_run() {
+    let cage = cage_for(&forking()).unwrap();
+    for round in 0..200 {
+        let mut child = cage
+            .spawn_with(&mut child_command("fork-chain"), &SpawnArgs::new())
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.take_stdout().unwrap());
+        let mut line = String::new();
+        while !line.contains("procage-result: started") {
+            line.clear();
+            assert_ne!(stdout.read_line(&mut line).unwrap(), 0, "no chain");
+        }
+        if round == 0 {
+            // Control: the chain outlives the program that started it.
+            kill_now(child.id());
+            child.wait().unwrap();
+            let (sent, ended) = std::sync::mpsc::channel();
+            let mut rest = stdout;
+            let reader = std::thread::spawn(move || {
+                std::io::copy(&mut rest, &mut std::io::sink()).unwrap();
+                sent.send(()).unwrap();
+            });
+            assert!(
+                ended.recv_timeout(Duration::from_millis(300)).is_err(),
+                "the chain ended by itself"
+            );
+            child.kill().unwrap();
+            let gone = ended.recv_timeout(Duration::from_secs(1)).is_ok();
+            assert!(gone, "the chain outlived the run");
+            reader.join().unwrap();
+            continue;
+        }
+        let start = Instant::now();
+        let killed = child.kill();
+        let took = start.elapsed();
+        // Every link holds the pipe: its end means none is left.
+        let start = Instant::now();
+        std::io::copy(&mut stdout, &mut std::io::sink()).unwrap();
+        let outlived = start.elapsed();
+        assert!(
+            killed.is_ok() && outlived < Duration::from_secs(1),
+            "round {round}: kill said {killed:?} after {took:?}, the chain lived {outlived:?} more"
+        );
+    }
+}
+
 /// A descendant in a session of its own, left by a child that exited and was
 /// waited for before the run ended, dies when the handle is dropped.
 #[test]
@@ -1391,7 +1447,7 @@ fn r23_concurrent_runs_are_separate() {
     let (a, pa) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let (b, pb) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let (pa, pb): (u32, u32) = (pa.parse().unwrap(), pb.parse().unwrap());
-    assert_ne!(testing::run_slot(&a), testing::run_slot(&b));
+    assert_ne!(testing::run_marker(&a), testing::run_marker(&b));
     drop(a);
     assert_dies(pa, "run A's descendant");
     let alive = testing::alive(pb);
@@ -1407,11 +1463,11 @@ fn r23_a_detached_run_keeps_its_marker() {
     let cage = cage_for(&forking()).unwrap();
     let (a, pa) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let pa: u32 = pa.parse().unwrap();
-    let slot = testing::run_slot(&a);
+    let marker = testing::run_marker(&a);
     let mut detached = a.detach();
     let (b, pb) = start_in(&cage, "double-fork", &SpawnArgs::new());
     let pb: u32 = pb.parse().unwrap();
-    assert_ne!(testing::run_slot(&b), slot);
+    assert_ne!(testing::run_marker(&b), marker);
     drop(b);
     assert_dies(pb, "run B's descendant");
     let alive = testing::alive(pa);

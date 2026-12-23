@@ -421,6 +421,31 @@ fn denials_are_escaped_and_suggestions_marked() {
     assert_eq!(std::fs::read(&p).unwrap(), before);
 }
 
+/// `--profile-cache` keeps one compiled policy (macOS), relative to the
+/// caller's directory, and is refused where others could write it.
+#[test]
+fn a_profile_cache_is_kept_and_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = Ws::new("profile-cache");
+    let dir = ws.policy.parent().unwrap().join("cache");
+    let flag = dir.to_str().unwrap();
+    for _ in 0..2 {
+        let out = ws.run(&["--profile-cache", flag], &["true"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    }
+    let store = dir.join("procage-profiles");
+    assert_eq!(store.exists(), cfg!(target_os = "macos"));
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1);
+    std::fs::set_permissions(&store, PermissionsExt::from_mode(0o777)).unwrap();
+    let out = ws.run(&["--profile-cache", flag], &["true"]);
+    assert_eq!(out.status.code(), Some(125));
+    let err = text(&out.stderr);
+    assert!(err.contains("is open to its group"), "{err}");
+}
+
 /// `limits.run_memory_bytes` needs `--cgroup` on Linux and is not there on
 /// macOS: the refusal says so, and only the relaxation gives it up. With a
 /// cgroup of the caller's (`PROCAGE_TEST_CGROUP`) the report names the run

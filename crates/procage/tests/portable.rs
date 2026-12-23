@@ -26,6 +26,20 @@ fn cage(p: &Policy) -> Cage {
     Cage::with_options(p, &options).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The profile cache is an option everywhere and does something where a
+/// profile is compiled: on Linux not even its directory is made.
+#[test]
+fn a_profile_cache_is_made_on_macos_only() {
+    let dir = std::env::temp_dir().join(format!("procage-portable-{}", std::process::id()));
+    let options = CageOptions::default()
+        .with_lower(LowerOptions::default().accept_spawn_snapshot())
+        .with_profile_cache(&dir);
+    Cage::with_options(&policy(), &options).unwrap_or_else(|e| panic!("{e}"));
+    let made = dir.exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(made, cfg!(target_os = "macos"));
+}
+
 /// A directory of its own per call: tests run in parallel, and rewriting a
 /// shared file truncates it under another test's reader.
 fn data_dir() -> std::path::PathBuf {

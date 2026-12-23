@@ -784,6 +784,9 @@ pub procage::CageError::Lower(procage_policy::lower::LowerError)
 pub procage::CageError::Path
 pub procage::CageError::Path::error: core::io::error::Error
 pub procage::CageError::Path::path: std::path::PathBuf
+pub procage::CageError::ProfileCache
+pub procage::CageError::ProfileCache::path: std::path::PathBuf
+pub procage::CageError::ProfileCache::reason: alloc::string::String
 pub procage::CageError::ProxyFeature
 pub procage::CageError::Unsupported(procage::Unsupported)
 impl procage::CageError
@@ -1353,6 +1356,7 @@ pub fn procage::CageOptions::with_local_decisions(self) -> Self
 pub fn procage::CageOptions::with_lower(self, procage_policy::lower::LowerOptions) -> Self
 pub fn procage::CageOptions::with_output_limit(self, usize) -> Self
 pub fn procage::CageOptions::with_policy_in_receipt(self) -> Self
+pub fn procage::CageOptions::with_profile_cache(self, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn procage::CageOptions::with_proxy_decider(self, impl procage_proxy::decide::Decide) -> Self
 pub fn procage::CageOptions::with_proxy_limits(self, procage_proxy::Limits) -> Self
 pub fn procage::CageOptions::with_proxy_resolver(self, impl procage_proxy::resolve::Resolve) -> Self

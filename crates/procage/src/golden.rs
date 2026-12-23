@@ -253,6 +253,10 @@ fn cages() -> Vec<(&'static str, CageError)> {
         CaseSensitive => [CageError::CaseSensitive { path: "/Vol/x".into() }],
         Compile => [CageError::Compile { message: "bad".into() }],
         LimitExceeded => [CageError::LimitExceeded { limit: 2000, rules: 2001 }],
+        ProfileCache => [CageError::ProfileCache {
+            path: "/c".into(),
+            reason: "belongs to another user".into(),
+        }],
         Grant => [CageError::Grant(GrantError::Undeclared { name: "x".into() })],
         Explain => [CageError::Explain(ExplainError::NotCanonical { canonical: None })],
         ProxyFeature => [CageError::ProxyFeature],

@@ -1,6 +1,7 @@
 //! The handle of a caged child: it kills the child and its descendants when
 //! dropped, and removes the run's private temporary directory.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::unix::Proc;
+use crate::unix::{Proc, SWEEP, sweep_for};
 use crate::violation::{Coverage, Sink, Violation, Violations, lock};
 
 use super::supervisor::Done;
@@ -68,6 +69,8 @@ pub struct Child {
     receipt: crate::receipt::RunFacts,
     /// The caller ended the run while it was running.
     killed: bool,
+    /// No process of the run is left: its pid may be another process's.
+    over: bool,
     /// The run's audits.
     audit: crate::audit::RunAudit,
     /// The run's proxy; dropped when the run ends.
@@ -106,6 +109,7 @@ impl Child {
             reporting,
             receipt,
             killed: false,
+            over: false,
             audit,
             #[cfg(feature = "proxy")]
             proxy: None,
@@ -266,12 +270,34 @@ impl Child {
         self.end(waited)
     }
 
+    /// Kills what is left of the run once its child is reaped. Nothing can be
+    /// left in a PID namespace, whose init is dead.
+    fn finish(&mut self) -> io::Result<()> {
+        if matches!(self.program, Program::Child) {
+            let pid = libc::pid_t::try_from(self.pid)
+                .map_err(|_| io::Error::other("pid out of range"))?;
+            let pidfds = self.pidfd.is_some();
+            // The kernel keeps the id of a session or group while it has a
+            // member, whatever that member does: a free id is the proof that
+            // none is left. A process with that id took it after that.
+            let over = || sys::id_is_free(pid) || sys::alive(pid);
+            if !over() {
+                sweep_session(pid, pidfds, SWEEP, over)?;
+            }
+        }
+        self.over = true;
+        Ok(())
+    }
+
     /// The first half of ending the run: kills the descendants still
     /// reachable from a running child, the child's session and its process
     /// group.
     pub(crate) fn signal(&mut self) -> io::Result<()> {
         let pid =
             libc::pid_t::try_from(self.pid).map_err(|_| io::Error::other("pid out of range"))?;
+        if self.over {
+            return Ok(());
+        }
         let running = self.inner_mut().running()?;
         self.killed |= running;
         // The run's cgroup holds every process of it, wherever it went.
@@ -301,7 +327,8 @@ impl Child {
         // with that pid means no member is left, and the session or group
         // of that id is another's.
         if running || !sys::alive(pid) {
-            kill_session_with(pid, pidfds);
+            // Whether any is left is asked once the child is reaped.
+            let _ = kill_session_with(pid, pidfds, Duration::ZERO);
         }
         Ok(())
     }
@@ -311,6 +338,12 @@ impl Child {
         // The run's connections close with it, before its record does.
         #[cfg(feature = "proxy")]
         drop(self.proxy.take());
+        let ended = match &waited {
+            // Not reaped: the caller learns that, and may try again.
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(()),
+            _ if self.over => Ok(()),
+            _ => self.finish(),
+        };
         // Read once the last process is gone; then the cgroup goes too.
         if waited.is_ok()
             && let Some(group) = self.group.take()
@@ -325,7 +358,7 @@ impl Child {
         if let Reporting::On { record, .. } = &self.reporting {
             lock(record).close();
         }
-        waited
+        waited.and(ended)
     }
 
     /// Gives up lifetime control: the child keeps running after this handle
@@ -401,31 +434,139 @@ impl Child {
     }
 }
 
-/// Kills every live process of session `sid`, then process group `sid`.
-/// Members forked meanwhile are found by the next look. The session and the
+/// Kills every live process of session `sid`, then process group `sid`;
+/// see [`crate::unix::sweep_for`] for when none can be left. The session and the
 /// group outlive a reaped leader while members remain, and their id cannot
 /// be handed to another process while they exist.
-pub(super) fn kill_session(sid: libc::pid_t) {
-    kill_session_with(sid, super::probe().pidfd_errno.is_none());
+pub(super) fn kill_session(sid: libc::pid_t) -> io::Result<()> {
+    kill_session_with(sid, super::probe().pidfd_errno.is_none(), SWEEP)
 }
 
-/// [`kill_session`], through process file descriptors when `pidfds`.
-fn kill_session_with(sid: libc::pid_t, pidfds: bool) {
-    let mut seen: Vec<(libc::pid_t, u64)> = Vec::new();
-    for _ in 0..64 {
-        let members: Vec<Process> = processes()
-            .into_iter()
-            .filter(|p| p.session == sid && !p.zombie && !seen.contains(&(p.pid, p.start)))
-            .collect();
-        if members.is_empty() {
-            break;
+/// [`kill_session`], through process file descriptors when `pidfds`, for at
+/// most `limit`.
+fn kill_session_with(sid: libc::pid_t, pidfds: bool, limit: Duration) -> io::Result<()> {
+    let swept = sweep_session(sid, pidfds, limit, || false);
+    sys::killpg(sid);
+    swept
+}
+
+/// Kills the processes of session `sid` until a look is clear or, asked
+/// before each, `over` says that none is left.
+fn sweep_session(
+    sid: libc::pid_t,
+    pidfds: bool,
+    limit: Duration,
+    over: impl Fn() -> bool,
+) -> io::Result<()> {
+    let mut search = Search {
+        sid,
+        pidfds,
+        done: BTreeSet::new(),
+        others: BTreeSet::new(),
+    };
+    let mut open = false;
+    sweep_for(limit, || {
+        if over() {
+            return Ok(true);
         }
-        for member in members {
-            member.kill(pidfds);
-            seen.push((member.pid, member.start));
+        let mut pids: Vec<libc::pid_t> = Vec::new();
+        for entry in std::fs::read_dir("/proc")? {
+            pids.extend(
+                entry?
+                    .file_name()
+                    .to_str()
+                    .and_then(|n| n.parse::<i32>().ok()),
+            );
+        }
+        // The newest first, and each killed as it is read: a process that
+        // starts the next one and exits gets the least time for it.
+        pids.sort_unstable_by(|a, b| b.cmp(a));
+        let mut clear = true;
+        if open && let Some(&newest) = pids.first() {
+            clear &= search.await_births(newest);
+        }
+        for pid in pids {
+            clear &= search.examine(pid);
+        }
+        open = !clear;
+        Ok(clear)
+    })
+}
+
+/// The state of a search for the processes of session `sid`.
+struct Search {
+    sid: libc::pid_t,
+    pidfds: bool,
+    /// Processes a look need not think about again: killed, or dead before
+    /// that look began.
+    done: BTreeSet<(libc::pid_t, u64)>,
+    /// Pids of processes in other sessions. One that is gone at the next
+    /// look left nothing behind in this session.
+    others: BTreeSet<libc::pid_t>,
+}
+
+impl Search {
+    /// Kills process `pid` if it is in the session. `false` when it was, or
+    /// is gone and may have been: it may have started another process.
+    fn examine(&mut self, pid: libc::pid_t) -> bool {
+        match read_stat(pid) {
+            // Another user's, where `/proc` hides those: out of reach.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => true,
+            // Gone, or released by the kernel while it was read, which then
+            // no longer says whose it was.
+            Err(_) => self.others.contains(&pid),
+            Ok(p) if p.session < 0 => self.others.contains(&pid),
+            Ok(p) if p.session != self.sid => {
+                self.others.insert(pid);
+                true
+            }
+            Ok(p) => {
+                let new = self.done.insert((p.pid, p.start));
+                if new && !p.zombie {
+                    p.kill(self.pidfds);
+                }
+                !new
+            }
         }
     }
-    sys::killpg(sid);
+
+    /// Kills processes of the session as they are born, for a millisecond.
+    /// Reading all of `/proc` takes longer than a short-lived process needs
+    /// to start its successor, so killing what a listing shows can come too
+    /// late every time. The kernel gives out pids in order and says which
+    /// was the last. `false` when a process born since `newest` may have
+    /// started another one, which the listing cannot show.
+    fn await_births(&mut self, newest: libc::pid_t) -> bool {
+        let Ok(load) = std::fs::File::open("/proc/loadavg") else {
+            return true;
+        };
+        let start = std::time::Instant::now();
+        let mut examined = newest;
+        let mut clear = true;
+        while start.elapsed() < Duration::from_millis(1) {
+            let Some(last) = last_pid(&load) else { break };
+            // The next one too: it may be born meanwhile. The newest first,
+            // and only a few: older ones have had their time.
+            for pid in (last.saturating_sub(16).max(examined) + 1..=last + 1).rev() {
+                if sys::alive(pid) {
+                    clear &= self.examine(pid);
+                }
+            }
+            // Again next time, unless it was seen: it may be on its way.
+            examined = last - 1;
+        }
+        clear
+    }
+}
+
+/// The pid the kernel gave out last in this PID namespace: the last field
+/// of `/proc/loadavg`.
+fn last_pid(load: &std::fs::File) -> Option<libc::pid_t> {
+    use std::os::unix::fs::FileExt;
+    let mut buf = [0; 128];
+    let n = load.read_at(&mut buf, 0).ok()?;
+    let line = std::str::from_utf8(&buf[..n]).ok()?;
+    line.split_whitespace().last()?.parse().ok()
 }
 
 /// Every process with its parent, session and start time, from
@@ -446,8 +587,13 @@ fn processes() -> Vec<Process> {
 
 /// Process `pid` as `/proc/<pid>/stat` shows it now.
 fn stat(pid: libc::pid_t) -> Option<Process> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    parse_stat(pid, &stat)
+    read_stat(pid).ok()
+}
+
+/// [`stat`], saying why there is none.
+fn read_stat(pid: libc::pid_t) -> io::Result<Process> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    parse_stat(pid, &stat).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 /// `pid (comm) state ppid pgrp session ... starttime ...`; comm may contain
@@ -562,6 +708,20 @@ mod tests {
             (7, 42, 987_654, false)
         );
         assert!(parse_stat(1, "1 (x) S 0").is_none());
+        // A process the kernel has released: no parent, group or session.
+        let dead = "42 (a) X 0 -1 -1 0 -1 4194564 1 0 0 0 0 0 0 0 20 0 0 0 987654 0 0";
+        assert_eq!(parse_stat(42, dead).unwrap().session, -1);
+    }
+
+    #[test]
+    fn the_last_pid_is_read() {
+        let load = std::fs::File::open("/proc/loadavg").unwrap();
+        let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        // Other processes start meanwhile, but few.
+        let last = last_pid(&load).unwrap();
+        assert!((pid..pid + 1000).contains(&last), "{pid} {last}");
+        child.wait().unwrap();
     }
 
     #[test]
@@ -585,6 +745,27 @@ mod tests {
         }
     }
 
+    /// The id of a session outlives its reaped leader while a member lives,
+    /// and is free soon after the last one is gone.
+    #[test]
+    fn an_id_is_free_once_no_session_has_it() {
+        let mut child = std::process::Command::new("setsid")
+            .args(["/bin/sh", "-c", "sleep 30 & exit 0"])
+            .spawn()
+            .unwrap();
+        let sid = libc::pid_t::try_from(child.id()).unwrap();
+        child.wait().unwrap();
+        assert!(!sys::alive(sid));
+        assert!(!sys::id_is_free(sid), "the sleeper is in the session");
+        sweep_session(sid, false, SWEEP, || false).unwrap();
+        // The orphan is reaped by the system's init, not by this process.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !sys::id_is_free(sid) {
+            assert!(std::time::Instant::now() < deadline, "never freed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn both_paths_end_a_session() {
         for pidfds in [true, false] {
@@ -604,7 +785,7 @@ mod tests {
             {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            kill_session_with(sid, pidfds);
+            kill_session_with(sid, pidfds, SWEEP).unwrap();
             child.wait().unwrap();
             // SIGKILL is sent; a loaded host may take a moment to deliver it.
             let deadline = std::time::Instant::now() + Duration::from_secs(5);

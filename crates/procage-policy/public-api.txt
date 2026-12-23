@@ -664,6 +664,7 @@ pub procage_policy::linux::Condition::ArgIn::arg: u8
 pub procage_policy::linux::Condition::ArgIn::values: alloc::vec::Vec<u32>
 pub procage_policy::linux::Condition::CloneNewNamespace
 pub procage_policy::linux::Condition::CloneWithoutThread
+pub procage_policy::linux::Condition::FileOwnerGroup
 pub procage_policy::linux::Condition::FlagsAny
 pub procage_policy::linux::Condition::FlagsAny::arg: u8
 pub procage_policy::linux::Condition::FlagsAny::mask: u32
@@ -1432,6 +1433,7 @@ pub const procage_policy::linux::NEWEST_SYSCALL: u32
 pub const procage_policy::linux::O_ACCMODE: u32
 pub const procage_policy::linux::O_TRUNC: u32
 pub const procage_policy::linux::PROC_OTHER_PROCESSES_NOTE: &str
+pub const procage_policy::linux::SIGN_BIT: u32
 pub const procage_policy::linux::SIOCSPGRP: u64
 pub const procage_policy::linux::SOCK_STREAM: u32
 pub const procage_policy::linux::SOCK_TYPE_MASK: u32
@@ -2061,8 +2063,8 @@ pub const procage_policy::lower::PROXY_HTTP_PORT: u16
 pub const procage_policy::lower::PROXY_SOCKS_PARAM: &str
 pub const procage_policy::lower::PROXY_SOCKS_PORT: u16
 pub const procage_policy::lower::PTY_EXTENSION_CLASS: &str
-pub const procage_policy::lower::RUN_MARKER_PARAM: &str
-pub const procage_policy::lower::RUN_PREFIX_PARAM: &str
+pub const procage_policy::lower::RUN_MARKER: &str
+pub const procage_policy::lower::RUN_PREFIX: &str
 pub fn procage_policy::lower::lift(&procage_policy::policy::Policy, &procage_policy::lower::CapabilityGap, &procage_policy::lower::LowerOptions, u8) -> procage_policy::Lift
 pub fn procage_policy::lower::lower(&procage_policy::policy::Policy, procage_policy::lower::Target, &procage_policy::lower::LowerOptions) -> core::result::Result<procage_policy::lower::Plan, procage_policy::lower::LowerError>
 pub mod procage_policy::name
@@ -3342,6 +3344,7 @@ pub procage_policy::sbpl::EscapeError::ControlCharacter::at: usize
 pub procage_policy::sbpl::EscapeError::ControlCharacter::byte: u8
 pub procage_policy::sbpl::EscapeError::NotUtf8
 pub procage_policy::sbpl::EscapeError::NotUtf8::at: usize
+pub procage_policy::sbpl::EscapeError::Reserved
 impl core::clone::Clone for procage_policy::sbpl::EscapeError
 pub fn procage_policy::sbpl::EscapeError::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::sbpl::EscapeError
@@ -3375,9 +3378,7 @@ pub procage_policy::sbpl::Filter::FcntlCommand(alloc::vec::Vec<u32>)
 pub procage_policy::sbpl::Filter::FileMode(u32)
 pub procage_policy::sbpl::Filter::FileRegex(alloc::string::String)
 pub procage_policy::sbpl::Filter::GlobalName(alloc::string::String)
-pub procage_policy::sbpl::Filter::GlobalNameParam(&'static str)
 pub procage_policy::sbpl::Filter::GlobalNamePrefix(alloc::string::String)
-pub procage_policy::sbpl::Filter::GlobalNamePrefixParam(&'static str)
 pub procage_policy::sbpl::Filter::InfoType(alloc::string::String)
 pub procage_policy::sbpl::Filter::IoctlCommand(u32)
 pub procage_policy::sbpl::Filter::IpcPosixName(alloc::string::String)
@@ -4101,6 +4102,7 @@ pub procage_policy::EscapeError::ControlCharacter::at: usize
 pub procage_policy::EscapeError::ControlCharacter::byte: u8
 pub procage_policy::EscapeError::NotUtf8
 pub procage_policy::EscapeError::NotUtf8::at: usize
+pub procage_policy::EscapeError::Reserved
 impl core::clone::Clone for procage_policy::sbpl::EscapeError
 pub fn procage_policy::sbpl::EscapeError::clone(&self) -> Self
 impl core::cmp::Eq for procage_policy::sbpl::EscapeError
@@ -5562,8 +5564,8 @@ pub const procage_policy::PROXY_HTTP_PORT: u16
 pub const procage_policy::PROXY_SOCKS_PARAM: &str
 pub const procage_policy::PROXY_SOCKS_PORT: u16
 pub const procage_policy::PTY_EXTENSION_CLASS: &str
-pub const procage_policy::RUN_MARKER_PARAM: &str
-pub const procage_policy::RUN_PREFIX_PARAM: &str
+pub const procage_policy::RUN_MARKER: &str
+pub const procage_policy::RUN_PREFIX: &str
 pub const procage_policy::TMPDIR_GRANT: &str
 pub fn procage_policy::lift(&procage_policy::policy::Policy, &procage_policy::lower::CapabilityGap, &procage_policy::lower::LowerOptions, u8) -> procage_policy::Lift
 pub fn procage_policy::lower(&procage_policy::policy::Policy, procage_policy::lower::Target, &procage_policy::lower::LowerOptions) -> core::result::Result<procage_policy::lower::Plan, procage_policy::lower::LowerError>

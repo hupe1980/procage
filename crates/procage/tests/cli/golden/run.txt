@@ -30,6 +30,9 @@ Run:
                          which limits.run_memory_bytes needs; a relative
                          path starts at this process's cgroup (.. in a
                          systemd service with DelegateSubgroup=)
+  --profile-cache DIR    macOS: keep compiled policies in DIR, so that later
+                         runs start faster. DIR must be yours alone: who can
+                         write it decides what your runs may do
   --no-violations        Do not record denials
   --receipt FILE         Write the run's receipt (JSON) to FILE
   --report FILE          Write the run report (JSON) to FILE

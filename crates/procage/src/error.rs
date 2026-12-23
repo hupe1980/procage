@@ -106,12 +106,12 @@ pub enum Unsupported {
         /// What the child observed.
         detail: String,
     },
-    /// The query that finds a run's processes by their sandbox failed its
-    /// probe on this release (macOS).
+    /// The marker that finds a run's processes by their sandbox cannot be set
+    /// or does not answer on this release (macOS).
     RunMarker {
         /// `kern.osversion`.
         os_build: String,
-        /// What the probe observed.
+        /// What was observed.
         detail: String,
     },
     /// Landlock is missing or older than the tier needs (Linux).
@@ -164,7 +164,7 @@ impl fmt::Display for Unsupported {
             ),
             Unsupported::RunMarker { os_build, detail } => write!(
                 f,
-                "the run-marker query failed its probe on macOS build {os_build}: {detail}"
+                "the run marker does not work on macOS build {os_build}: {detail}"
             ),
             Unsupported::Landlock { abi: 0, needed } => {
                 write!(f, "Landlock is not available (ABI {needed} needed)")
@@ -420,6 +420,15 @@ pub enum CageError {
         /// The profile's rule count.
         rules: usize,
     },
+    /// The directory of
+    /// [`with_profile_cache`](crate::CageOptions::with_profile_cache) cannot
+    /// be trusted with profiles (macOS).
+    ProfileCache {
+        /// The directory, as given to the option.
+        path: PathBuf,
+        /// Why, as a phrase that follows the path.
+        reason: String,
+    },
     /// A grant binding of an `explain_with` question is wrong.
     Grant(GrantError),
     /// A question to `explain` has no answer.
@@ -454,6 +463,9 @@ impl fmt::Display for CageError {
                 f,
                 "the profile has {rules} rules, more than the in-process compile limit of {limit}"
             ),
+            CageError::ProfileCache { path, reason } => {
+                write!(f, "the profile cache in {} {reason}", path.display())
+            }
             CageError::Grant(e) => e.fmt(f),
             CageError::Explain(e) => e.fmt(f),
             CageError::ProxyFeature => f.write_str(
@@ -502,6 +514,12 @@ impl CageError {
             ),
             CageError::Compile { .. } => Some(COMPILE.into()),
             CageError::LimitExceeded { .. } => Some(LIMIT.into()),
+            CageError::ProfileCache { .. } => Some(
+                "name a directory only you can write, by its absolute path; procage makes it \
+                 and `procage-profiles` in it. A policy without the trust-handoff class \
+                 cannot use a cache"
+                    .into(),
+            ),
             CageError::Grant(e) => e.hint(),
             CageError::ProxyFeature => Some(
                 "build procage with its `proxy` feature (on by default), or reach a proxy of \
@@ -529,7 +547,8 @@ pub enum SpawnError {
         /// Why.
         error: io::Error,
     },
-    /// libsandbox refused the profile of a concurrent run's slot (macOS).
+    /// libsandbox refused the profile of a concurrent run's proxy listener
+    /// (macOS).
     Compile {
         /// libsandbox's message.
         message: String,

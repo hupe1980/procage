@@ -2141,6 +2141,20 @@ pub(crate) fn leads() -> (bool, bool) {
     }
 }
 
+/// Whether no process, process group or session has the id `id`: the kernel
+/// frees an id when the last of them is gone. `F_SETOWN` looks an id up
+/// without asking for a live process (`ESRCH` when there is none). `false`
+/// when that cannot be asked.
+pub(crate) fn id_is_free(id: libc::pid_t) -> bool {
+    let Ok((read, _write)) = pipe() else {
+        return false;
+    };
+    // SAFETY: fcntl with an integer on a descriptor this process owns, which
+    // is closed below and never sends a signal (no `O_ASYNC`).
+    let rc = unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETOWN, id) };
+    rc == -1 && errno() == libc::ESRCH
+}
+
 /// `killpg(pgid, SIGKILL)`, ignoring errors.
 pub(crate) fn killpg(pgid: libc::pid_t) {
     // SAFETY: a system call with integer arguments.
@@ -2230,6 +2244,37 @@ pub(crate) fn syscall_errno(nr: c_long, args: [c_long; 5]) -> i32 {
     // or that point to memory the caller keeps alive across the call.
     let rc = unsafe { libc::syscall(nr, args[0], args[1], args[2], args[3], args[4]) };
     if rc < 0 { errno() } else { 0 }
+}
+
+/// Starts a chain of processes, each of which leaves its
+/// process group (and not its session),
+/// starts the next one and exits at once, for `lasting`; returns when the
+/// first one runs (for lifetime tests). Each holds the caller's standard
+/// output open.
+pub(crate) fn fork_chain(lasting: std::time::Duration) -> std::io::Result<()> {
+    let end = std::time::Instant::now() + lasting;
+    // SAFETY: fork; the child only makes system calls (`Instant::now`
+    // included) and exits without unwinding.
+    match unsafe { libc::fork() } {
+        -1 => return Err(std::io::Error::last_os_error()),
+        0 => {}
+        first => {
+            // SAFETY: waits for the child just started, which exits at once.
+            unsafe { libc::waitpid(first, std::ptr::null_mut(), 0) };
+            return Ok(());
+        }
+    }
+    while std::time::Instant::now() < end {
+        // SAFETY: as above.
+        unsafe {
+            libc::setpgid(0, 0);
+            if libc::fork() != 0 {
+                libc::_exit(0);
+            }
+        }
+    }
+    // SAFETY: as above.
+    unsafe { libc::_exit(0) }
 }
 
 /// Starts `/bin/sleep 30` with stdio inherited, in a new session when
@@ -2505,9 +2550,35 @@ pub(crate) fn signal_errno(call: &str, pid: libc::pid_t, signal: c_int) -> i32 {
             };
             ret(c_long::from(rc))
         }
+        // A file whose readiness sends `sig` to its owner, made ready.
+        "file" => {
+            let Ok((read, write)) = pipe() else {
+                return errno();
+            };
+            let fd = read.as_raw_fd();
+            // SAFETY: calls without pointers on descriptors this process
+            // owns, and one byte written from a constant.
+            ret(c_long::from(unsafe {
+                // A process group: joined first, as the kernel's check of
+                // such an owner looks at the caller's own group.
+                if pid < 0 && libc::setpgid(0, -pid) != 0 {
+                    return errno();
+                }
+                if libc::fcntl(fd, libc::F_SETOWN, pid) != 0
+                    || libc::fcntl(fd, F_SETSIG, sig) != 0
+                    || libc::fcntl(fd, libc::F_SETFL, libc::O_ASYNC | libc::O_NONBLOCK) != 0
+                {
+                    return errno();
+                }
+                c_int::from(libc::write(write.as_raw_fd(), b"x".as_ptr().cast(), 1) == 1) - 1
+            }))
+        }
         _ => libc::EINVAL,
     }
 }
+
+/// `fcntl`'s `F_SETSIG`: the signal a ready file sends its owner.
+const F_SETSIG: c_int = 10;
 
 /// Sends one byte on the UDP socket `fd` to `127.0.0.1:port`; the errno,
 /// or 0 (for procage's tests).

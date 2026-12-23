@@ -46,7 +46,8 @@ fn parse(args: &mut Args) -> Result<CheckArgs, Usage> {
     Ok(out)
 }
 
-/// `--relax`, `--accept` and `--cgroup`; `false` for any other flag.
+/// `--relax`, `--accept`, `--cgroup` and `--profile-cache`; `false` for any
+/// other flag.
 pub fn consent_flag(
     args: &mut Args,
     name: &str,
@@ -70,6 +71,16 @@ pub fn consent_flag(
                 return Err(args.usage("--cgroup is given twice"));
             }
             consent.cgroup = Some(args.value(name, inline)?);
+        }
+        "--profile-cache" => {
+            if consent.profile_cache.is_some() {
+                return Err(args.usage("--profile-cache is given twice"));
+            }
+            let dir = args.value(name, inline)?;
+            // Relative to this directory, not to the command's.
+            let dir = std::path::absolute(&dir)
+                .map_err(|e| args.usage(format!("--profile-cache {}: {e}", dir.display())))?;
+            consent.profile_cache = Some(dir);
         }
         _ => return Ok(false),
     }

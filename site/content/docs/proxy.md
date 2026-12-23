@@ -4,7 +4,7 @@ description = "Limit a sandboxed child process's network to an allowlist of host
 weight = 81
 
 [extra]
-seo_title = "Egress allowlist and per-flow decisions for sandboxed processes · procage"
+seo_title = "Egress allowlist for sandboxed processes · procage"
 group = "Guides"
 nav = "Proxy"
 +++

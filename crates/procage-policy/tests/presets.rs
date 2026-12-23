@@ -69,7 +69,7 @@ fn presets_carry_their_tag_and_the_full_tier() {
 #[test]
 fn the_class_lists_are_pinned() {
     assert_eq!(presets::SECRETS_HOME.len(), 20);
-    assert_eq!(presets::HANDOFF_ANYWHERE.len(), 75);
+    assert_eq!(presets::HANDOFF_ANYWHERE.len(), 76);
     assert_eq!(
         presets::HANDOFF_HOME,
         [
@@ -125,10 +125,10 @@ fn the_class_lists_are_pinned() {
         assert!(text.len() < 1024, "a regex libsandbox refuses: {text}");
     }
     for (needle, class) in [
-        (r#"\\.[sS][sS][hH](/.*)?$"#, "secrets"),
+        (r#"|\\.[sS][sS][hH]|"#, "secrets"),
         (r#"|\\.[gG][iI][tT]/[hH][oO][oO][kK][sS]|"#, "trust-handoff"),
         (
-            r#"[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT][sS](/.*)?$"#,
+            r#"[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT][sS]|"#,
             "persistence",
         ),
         (r#"(regex "^/(.*/)?(\\.[gG][iI][tT]|"#, "git entry"),
@@ -142,7 +142,7 @@ fn the_class_lists_are_pinned() {
         ),
         (r#"\\.[hH][uU][sS][kK][yY])(/.*)?"#, "hook manager"),
         (
-            r#"/[uU][sS][eE][rR][sS]/[^/]*/\\.[cC][oO][nN][fF][iI][gG]/[gG][iI][tT]|"#,
+            r#"|\\.[cC][oO][nN][fF][iI][gG]/[gG][iI][tT]|"#,
             "home git config",
         ),
     ] {

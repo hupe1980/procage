@@ -248,6 +248,12 @@ class Cage:
     process's cgroup. A policy the host cannot enforce raises
     `CapabilityGapError`.
 
+    `profile_cache` is, on macOS, a directory (an absolute path) for
+    compiled policies, so that the next process of a program that runs one
+    command and exits starts faster. Who can write it decides what your
+    runs may do: name one that is yours alone. One that others could write
+    raises `Error`, and so does a policy that waives trust-handoff.
+
     `decide` answers, for a `Policy.with_proxy` policy, what the
     allowlist does not allow: called with a `Flow` (`host`, `port`,
     `protocol`, `run`) once per host, port and run, before the name is
@@ -269,6 +275,7 @@ class Cage:
         allow: Sequence[str] = (),
         policy_in_receipt: bool = False,
         cgroup: str | os.PathLike[str] | None = None,
+        profile_cache: str | os.PathLike[str] | None = None,
         decide: Callable[[Flow], bool] | None = None,
         decide_timeout: float = 30.0,
         decide_local: bool = False,
@@ -281,6 +288,7 @@ class Cage:
             allow=list(allow),
             policy_in_receipt=policy_in_receipt,
             cgroup=cgroup,
+            profile_cache=profile_cache,
             decide=decide,
             decide_timeout=decide_timeout,
             decide_local=decide_local,

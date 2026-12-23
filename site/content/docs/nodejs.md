@@ -30,8 +30,27 @@ console.log(done.exitCode, done.stdout, done.violations);
 - `policy.withProxy(hosts)`: the policy with its network through the run's own [proxy](@/docs/proxy.md) to `hosts` only (`registry.npmjs.org`, `*.npmjs.org`, `host:port`, addresses and ranges). Only a policy whose network is off takes it; any other throws `PolicyError` naming it. The child finds the proxy in `HTTP_PROXY` and `HTTPS_PROXY`; a refused request is a violation of kind `connect`, `deniedBy` `allowlist`. On Linux tier T2 it needs `pidfd_getfd` (in Docker, `--cap-add SYS_PTRACE`), else it is a capability gap.
 - `policy.withNewPty()`: each run gets a terminal of its own (`policy.newPty`).
 - `a.diff(b, { targets, acceptSpawnSnapshot, allow })`: what `b`'s plans allow or deny that `a`'s do not, per target (`macos`, `linux-t1`, `linux-t2`; this host's by default), as `{ entries, settings }`.
-- `new Cage(policy, { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup, decide, decideTimeoutMs, decideLocal })`: a policy the host cannot enforce throws `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them. Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `allow` accepts approximations by construct name, such as `allow: ["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policyInReceipt: true` puts the policy into each run's receipt (by default only its digest). `cgroup` names your cgroup v2 directory on Linux, for a [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run). `decide(flow)` is asked, once per host, port and run, about each flow of a proxied policy its allowlist does not allow (`flow`: `{ host, port, protocol, run }`); only `true`, or a promise of it, within `decideTimeoutMs` (30 000) allows, and a throw, a rejection or the timeout denies. `decideLocal: true` offers it [loopback and private addresses](@/docs/proxy.md#deciding-local-addresses) too. It runs on the event loop; `run(policy, command, { decide })` passes it to the cage it makes. See [deciding each flow](@/docs/proxy.md#deciding-each-flow). An unknown option throws `TypeError`. See [fitting](@/docs/fitting.md).
+- `new Cage(policy, options)`: the policy lowered for this host; [the options](#cage-options) are below. A policy the host cannot enforce throws `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it. Nothing is accepted unless passed or named in the policy's `accept` (presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). See [fitting](@/docs/fitting.md).
 - `cage.explain(op, path, { grants })`: why a child may or may not `read`, `write` or `exec` `path` as the file is now: `{ decision, by, caveat, remedy }`, the deciding rule and, for a denial, the narrowest change. Show it to the user; never relay it into the cage.
+
+### Cage options
+
+An unknown option throws `TypeError`.
+
+| Option | Effect |
+|---|---|
+| `violations: true` | Records what the sandbox denied ([violations](@/docs/violations.md)) |
+| `relax: [name]` | Accepts named relaxations, applied only where the host needs them |
+| `acceptSpawnSnapshot: true` | Accepts the masks Linux takes from the file system at spawn |
+| `allow: [construct]` | Accepts approximations by name, such as `"exec-program"` for `"exec": "program"` on Linux ([which exec setting](@/docs/policies.md#which-exec-setting)) |
+| `policyInReceipt: true` | Puts the policy into each run's receipt, not only its digest |
+| `cgroup: dir` | Your cgroup v2 directory, for a [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) (Linux) |
+| `profileCache: dir` | Keeps compiled policies on disk, for programs that run one command and exit (macOS). [Who can write it decides what your runs may do](@/docs/macos.md#profile-cache) |
+| `decide: (flow) => …` | Asked about each flow the allowlist does not allow, once per host, port and run; `flow` is `{ host, port, protocol, run }`. Only `true`, or a promise of it, allows ([deciding each flow](@/docs/proxy.md#deciding-each-flow)) |
+| `decideTimeoutMs: n` | How long an answer may take (30 000); after it, the flow is denied |
+| `decideLocal: true` | Offers `decide` [loopback and private addresses](@/docs/proxy.md#deciding-local-addresses) too |
+
+`decide` runs on the event loop; `run(policy, command, { decide })` passes it to the cage it makes.
 
 ## Runs
 

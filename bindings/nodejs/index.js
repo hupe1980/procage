@@ -229,7 +229,7 @@ export class Policy {
   }
 }
 
-const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "cgroup", "decide", "decideTimeoutMs", "decideLocal"];
+const CAGE_OPTIONS = ["violations", "relax", "acceptSpawnSnapshot", "allow", "policyInReceipt", "cgroup", "profileCache", "decide", "decideTimeoutMs", "decideLocal"];
 const SPAWN_OPTIONS = ["shell", "cwd", "env", "grants", "stdin"];
 const RUN_OPTIONS = [
   ...SPAWN_OPTIONS.filter((k) => k !== "stdin"),
@@ -268,6 +268,11 @@ export class Cage {
    * `CapabilityGapError`, naming the option that would accept it; nothing
    * is accepted unless passed. An unknown option throws `TypeError`.
    *
+   * `profileCache` is, on macOS, a directory (an absolute path) for compiled
+   * policies, so that the next process of a program that runs one command
+   * and exits starts faster. Who can write it decides what your runs may do:
+   * name one that is yours alone.
+   *
    * `decide(flow)` is asked, once per host, port and run, about each flow of
    * a proxied policy its allowlist does not allow; `flow` is `{ host, port,
    * protocol, run }`. Only `true`, or a promise of it, within
@@ -284,6 +289,7 @@ export class Cage {
       allow = [],
       policyInReceipt = false,
       cgroup,
+      profileCache,
       decide,
       decideTimeoutMs = 30_000,
       decideLocal = false,
@@ -296,7 +302,7 @@ export class Cage {
       () =>
         new native.Cage(
           policy.handle,
-          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup: cgroup == null ? undefined : pathOf(cgroup), decideTimeoutMs, decideLocal },
+          { violations, relax, acceptSpawnSnapshot, allow, policyInReceipt, cgroup: cgroup == null ? undefined : pathOf(cgroup), profileCache: profileCache == null ? undefined : pathOf(profileCache), decideTimeoutMs, decideLocal },
           decide == null ? undefined : asking(decide),
         ),
     );

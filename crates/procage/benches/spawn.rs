@@ -112,6 +112,32 @@ fn audit_tree() -> std::path::PathBuf {
     std::fs::canonicalize(root).expect("bench tree")
 }
 
+/// One process that makes a forking cage, runs one command and exits, as a
+/// command-line tool does; `cache` as its profile cache.
+#[cfg(target_os = "macos")]
+fn one_shot(cache: Option<&std::path::Path>) {
+    let status = Command::new(std::env::current_exe().expect("own path"))
+        .env(ONE_SHOT, cache.map_or("".as_ref(), |c| c.as_os_str()))
+        .status()
+        .expect("one-shot process");
+    assert!(status.success());
+}
+
+/// Set in the processes [`one_shot`] starts: the cache directory, or empty.
+#[cfg(target_os = "macos")]
+const ONE_SHOT: &str = "PROCAGE_BENCH_ONE_SHOT";
+
+#[cfg(target_os = "macos")]
+fn run_one_shot(cache: &std::path::Path) {
+    let mut policy = presets::minimal();
+    policy.process.fork = true;
+    let mut options = CageOptions::default();
+    if cache.is_absolute() {
+        options = options.with_profile_cache(cache);
+    }
+    spawn_in(&Cage::with_options(&policy, &options).expect("cage"));
+}
+
 fn spawn_in(cage: &Cage) {
     let mut child = cage.spawn(&mut command()).expect("spawn");
     child.wait().expect("wait");
@@ -160,6 +186,11 @@ fn host() -> String {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if let Some(cache) = std::env::var_os(ONE_SHOT) {
+        run_one_shot(cache.as_ref());
+        return;
+    }
     let quick = std::env::args().any(|a| a == "--quick");
     let n = if quick { 30 } else { 300 };
     #[cfg(target_os = "macos")]
@@ -349,6 +380,14 @@ fn main() {
     let _ = std::fs::remove_dir_all(&tree);
     #[cfg(target_os = "macos")]
     {
+        rows.push(("one-shot process".into(), measure(n / 3, || one_shot(None))));
+        let cache =
+            std::env::temp_dir().join(format!("procage-bench-cache-{}", std::process::id()));
+        rows.push((
+            "one-shot process, profile cache".into(),
+            measure(n / 3, || one_shot(Some(&cache))),
+        ));
+        let _ = std::fs::remove_dir_all(&cache);
         let cage = Cage::new(&policy).expect("cage");
         let profile = procage::macos::CageExt::plan(&cage).profile.clone();
         rows.push((

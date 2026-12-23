@@ -1,6 +1,6 @@
 //! A long-running host stays bounded (macOS): the process-wide compile
-//! cache keeps at most 32 profiles, a cage frees its slot profiles, and a
-//! proxied cage spawns without compiling or growing. One test, so the
+//! cache keeps at most 32 profiles, concurrent runs of a cage share one
+//! compile, and a proxied cage spawns without compiling or growing. One test, so the
 //! process-wide counters see no other test's work.
 //!
 //! `PROCAGE_SOAK=<n>` sets the number of proxied spawns (default 2,000).
@@ -43,12 +43,12 @@ fn a_long_running_host_stays_bounded() {
         testing::cached_profiles()
     );
 
-    // 2. Concurrent runs compile their slots once; one is detached; the
-    // cage and its runs gone, so are their profiles.
-    let mut p = with_read("/private/tmp/procage-soak-slots");
+    // 2. Concurrent runs of a forking, reporting cage share its one compile.
+    let mut p = with_read("/private/tmp/procage-soak-runs");
     p.process.fork = true;
     let live = testing::live_profiles();
-    let cage = Cage::new(&p).unwrap();
+    let compiles = testing::compiles();
+    let cage = Cage::with_options(&p, &CageOptions::default().with_violations()).unwrap();
     let mut runs: Vec<_> = (0..8)
         .map(|_| {
             let mut c = quiet("/bin/sleep");
@@ -56,13 +56,12 @@ fn a_long_running_host_stays_bounded() {
             cage.spawn(&mut c).unwrap()
         })
         .collect();
-    assert_eq!(testing::slot_profiles(&cage), 7);
+    assert_eq!(testing::compiles(), compiles + 1);
+    assert_eq!(testing::slot_profiles(&cage), 0);
     let mut detached = runs.pop().unwrap().detach();
-    // The detached run's slot is retired: its profile goes.
     for mut run in runs {
         run.kill().unwrap();
     }
-    assert_eq!(testing::slot_profiles(&cage), 6);
     let _ = detached.kill();
     let _ = detached.wait();
     drop(cage);

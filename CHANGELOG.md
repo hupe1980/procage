@@ -6,6 +6,66 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+**Security fixes for macOS and Linux: update.** On macOS, one compile per
+policy, kept on disk if you like. Breaking: see Changed and Removed.
+
+### Added
+
+- **A profile cache on disk (macOS), opt-in**:
+  `CageOptions::with_profile_cache(dir)`, `--profile-cache DIR`,
+  `profile_cache=` in Python, `profileCache` in Node.js. The next process
+  with the same policy compiles nothing. Who can write the directory decides
+  what your runs may do: read
+  [Profile cache](https://hupe1980.github.io/procage/docs/macos/#profile-cache)
+  first. `CageError::ProfileCache` when the directory cannot be trusted.
+- `EscapeError::Reserved`: a macOS policy value that contains procage's
+  marker placeholder is a gap.
+
+### Security
+
+- **Linux tier T2: a caged program could signal, and kill, any process of
+  the user under `Signals::None`, the default.** The signal calls were
+  refused, but not making another process the owner of a file (`F_SETOWN`)
+  that sends a chosen signal when it is ready (`F_SETSIG`). Setting an owner
+  is refused now, and from Landlock ABI 6 the signal scope applies too.
+  A program that sets itself as the owner needs `Signals::SelfAndChildren`.
+- **Linux: under `Signals::SelfAndChildren` from Landlock ABI 6, a file could
+  signal the caller's process group** with `Cage::exec`, or `Tty::Inherit`
+  with `Lifetime::Tree`, on kernels without the fix of CVE-2026-72183. A
+  process group is refused as an owner now, as are the calls that name the
+  owner in memory (`F_SETOWN_EX`, `FIOSETOWN`, `SIOCSPGRP`).
+- **A program could outlive its run, on macOS and on Linux tier T2 without a
+  cgroup**, by starting its successor and exiting faster than it was looked
+  for (more often on a loaded host). Ending a run now repeats the search
+  until no process died during it. `Child::kill` fails when two seconds of
+  that are not enough. Tier T1 and cgroups were not affected.
+- `procage-profiles` is a trust-handoff name: no run that keeps the class can
+  create, change or move a file or directory of that name.
+
+### Changed
+
+- `linux::Condition::FileOwnerGroup` is new; Linux plans for `Signals::None`
+  and `Signals::SelfAndChildren` have more seccomp rules.
+- **Concurrent macOS runs of a forking or reporting cage share one
+  compile.** Each run beyond the first compiled its own profile (~8 ms)
+  before. A program that runs one command and exits: 13.5 → 10.4 ms, 3.7 ms
+  with a profile cache. The profile names a placeholder, and the run's marker is written
+  over it in a copy; every forking child asks the kernel for its marker
+  before its program runs (`Unsupported::RunMarker` otherwise).
+- **Ending a forking run on macOS is about five times faster** (1.0 → 0.2 ms
+  with 600 processes): only processes younger than the run's child are asked.
+- **A first compile is 20 to 30 % faster**: the hard-deny patterns share
+  their common start.
+- `SeatbeltPlan::params` is complete, and `SeatbeltPlan::profile` names the
+  placeholder `procage_policy::RUN_MARKER`. `CageExt::compiled` is `false`
+  for a profile from disk too.
+
+### Removed
+
+- `procage_policy::RUN_PREFIX_PARAM` and `RUN_MARKER_PARAM` (now the
+  constants `RUN_PREFIX` and `RUN_MARKER`), `sbpl::Filter::GlobalNameParam`
+  and `GlobalNamePrefixParam`.
+
 ## [0.14.0] - 2026-12-22
 
 Faster one-shot runs on macOS, and every child proves its profile is

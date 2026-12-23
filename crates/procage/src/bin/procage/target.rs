@@ -109,6 +109,8 @@ pub struct Consent {
     pub accept: Vec<Construct>,
     /// `--cgroup`: where the runs' cgroups go (Linux).
     pub cgroup: Option<std::ffi::OsString>,
+    /// `--profile-cache`: where compiled profiles are kept (macOS).
+    pub profile_cache: Option<std::path::PathBuf>,
 }
 
 impl Consent {
@@ -121,7 +123,10 @@ impl Consent {
     /// The options of a cage on this host. A cgroup matters on Linux only:
     /// elsewhere a memory limit for the run is a gap whatever is named.
     pub fn cage_options(&self) -> procage::CageOptions {
-        let options = procage::CageOptions::default().with_lower(self.lower_options());
+        let mut options = procage::CageOptions::default().with_lower(self.lower_options());
+        if let Some(dir) = &self.profile_cache {
+            options = options.with_profile_cache(dir);
+        }
         #[cfg(target_os = "linux")]
         if let Some(dir) = &self.cgroup {
             use procage::linux::CageOptionsExt;

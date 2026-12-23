@@ -27,11 +27,10 @@ print!("{}", String::from_utf8_lossy(&out.stdout));
 
 The child reads the workspace and starts in it, writes nowhere and reaches
 no network; its output also holds what the sandbox denied and a receipt.
-It runs as it is on macOS and both Linux tiers (on T2 below Linux 6.12 the
-run's seccomp supervisor keeps its signals within the run; in a container,
-Docker's default profile allows that only with `--cap-add SYS_PTRACE`). An error says what to do:
-print it with `{e:#}`. A writable workspace (`agent_workspace`) on Linux
-needs your consent to the spawn snapshot (the error names the option); see
+It runs as it is on macOS and both Linux tiers (in Docker on a kernel below
+6.12, add `--cap-add SYS_PTRACE`). An error says what to do: print it with
+`{e:#}`. A writable workspace (`agent_workspace`) on Linux needs your consent
+to the spawn snapshot; see
 [fitting a policy](https://hupe1980.github.io/procage/docs/fitting/).
 
 Reaching crates.io, and nothing else:
@@ -92,15 +91,14 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
 - 🔒 **A hard-deny tier in every policy.** Secrets, git's hooks and control
   files (no `.git` the child could point elsewhere), hook managers' scripts,
   agent, editor and dev-container configuration that starts programs, shell
-  startup files, launch agents, your service manager and container engines
-  are denied last and waivable only by name.
+  startup files, launch agents and container engines are denied last,
+  waivable only by name.
 - 🧹 **Hygiene and lifetime.** Inherited descriptors are closed,
   secret-looking variables dropped, and every process a run started is
   killed when it ends, double-forked daemons included (on Linux tier T1,
   each run is a PID namespace of its own).
 - 📏 **Memory limits (Linux).** Per process, or one budget for a whole run
-  in a cgroup of its own: a run past it is ended, runs beside it go on, and
-  its receipt says so.
+  in a cgroup of its own.
 - 🧭 **Explain and diff.** `Cage::explain` names the rule that allows or
   denies reading, writing or executing a path and the narrowest change
   that would allow it; `explain::diff` shows what a policy change allows.
@@ -112,23 +110,16 @@ option and exit code: [Command line](https://hupe1980.github.io/procage/docs/cli
   `procage::suggest` turns a denial into the narrowest change that would
   allow it on the next spawn, marking those that lift a protection.
 - 🌐 **Egress through an allowlist.** `Network::Proxy(allowlist)`: a run
-  reaches the hosts the policy names through a proxy of its own, and no
-  other route (macOS and both Linux tiers). One canonical host parser, checked
-  resolution, no allow-all. On Linux tier T1 programs that ignore the
-  proxy variables are routed through it too (the run answers its own DNS).
-  A decider of yours (`with_proxy_decider`) can approve each other host
-  and port at run time, local ones if you opt in; anything but an allow
-  denies.
+  reaches the hosts the policy names through a proxy of its own, and nothing
+  else. On Linux tier T1 this includes programs that ignore the proxy
+  variables. Your code can approve other hosts at run time
+  (`with_proxy_decider`).
 - ⚡ **One API, every OS; async too.** `Cage`, `Child` and their errors
-  are the same on macOS and Linux; `cage.output(cmd)` runs a command to
-  completion with its violations and receipt. Errors say what to do
-  (`{e:#}`, `hint()`). With the `tokio` feature, `Cage::spawn_async`
-  returns an awaitable child, and violations arrive as a stream.
-- 📦 **Presets and two bases**: `Base::System` lets ordinary programs and
-  developer tools start, `Base::Runtime` lets one known program (a
-  renderer, a converter) load and start with nothing to look around with.
-  Receipts record the base's revision. `Cage::exec` and
-  `Cage::exec_session` serve helpers that become the caged command.
+  are the same on macOS and Linux, and errors say what to do. With the
+  `tokio` feature, `Cage::spawn_async` returns an awaitable child.
+- 📦 **Presets and two bases**: `Base::System` for ordinary programs and
+  developer tools, `Base::Runtime` for one known program (a renderer, a
+  converter). `Cage::exec` serves helpers that become the caged command.
 - 🚫 **Exec control.** `Exec::Never` runs the program and nothing after it
   (on Linux a seccomp supervisor counts the one exec); `Exec::Program`
   lets it start copies of itself and nothing else.
@@ -176,16 +167,17 @@ are refused, and Linux case-folding directories are untested.
 
 ## ⏱️ Performance
 
-Median overhead of a caged spawn over a plain one (`just bench`, 2026-12-18,
-host under load):
+Median overhead of a caged spawn over a plain one (`just bench`):
 
 | Host | procage, cached cage | With a proxy | Comparison |
 |---|---|---|---|
-| Apple M4 Pro, macOS 27.2 | 1.2 ms | 1.6 ms | `sandbox-exec -p`: 11.1 ms |
+| Apple M4 Pro, macOS 27.2 | 1.3 ms | 1.7 ms | `sandbox-exec -p`: 8.2 ms |
 | Linux 7.0 aarch64 (Docker) | T1 1.0 ms, T2 0.32 ms | T1 1.1 ms | |
 
-On macOS a new policy costs one profile compile (about 11 ms), once; a
-proxied cage compiles nothing per spawn.
+On macOS each policy is compiled once (about 8 ms), however many runs share
+it. A program that runs one command and exits can keep the compiled policy
+on disk (`CageOptions::with_profile_cache`): 4.8 ms for the whole process
+instead of 12.5.
 Details: [benchmarks](https://hupe1980.github.io/procage/docs/testing/#benchmarks).
 
 ## 🎯 Threat model

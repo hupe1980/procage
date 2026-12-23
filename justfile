@@ -441,7 +441,7 @@ linux-egress tier="T2":
         sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test syscall_allowlist --test escape_linux --test receipts && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test proxy'
 
 # Run ending where the seccomp profile refuses process file descriptors:
-# the probe says so and runs end by pid, as in 0.8.0.
+# the probe says so and runs end by pid.
 linux-no-pidfd:
     @echo "==> gate: linux-no-pidfd"
     docker run --rm --user 65534:65534 \

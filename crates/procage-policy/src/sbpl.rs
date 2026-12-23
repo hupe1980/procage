@@ -37,6 +37,9 @@ pub enum EscapeError {
         /// The byte.
         byte: u8,
     },
+    /// The value contains [`RUN_MARKER`](crate::RUN_MARKER), the text that
+    /// procage replaces in the compiled profile for each run.
+    Reserved,
 }
 
 impl fmt::Display for EscapeError {
@@ -51,6 +54,11 @@ impl fmt::Display for EscapeError {
                     "value contains control character 0x{byte:02x} at byte offset {at}"
                 )
             }
+            EscapeError::Reserved => write!(
+                f,
+                "value contains {:?}, which procage reserves for run markers",
+                crate::RUN_MARKER
+            ),
         }
     }
 }
@@ -111,10 +119,6 @@ pub enum Filter {
     SysctlName(String),
     /// `(sysctl-name-prefix "…")`.
     SysctlNamePrefix(String),
-    /// `(global-name (param "…"))`: the value is bound when compiling.
-    GlobalNameParam(&'static str),
-    /// `(global-name-prefix (param "…"))`: the value is bound when compiling.
-    GlobalNamePrefixParam(&'static str),
     /// `(xpc-service-name-prefix "…")`.
     XpcServiceNamePrefix(String),
     /// `(target self)`, `(target children)` or `(target others)`.
@@ -267,9 +271,7 @@ impl Rule {
             | Filter::LocalIp(s)
             | Filter::IpcPosixName(s)
             | Filter::InfoType(s) => Some(s.as_bytes()),
-            Filter::GlobalNameParam(name)
-            | Filter::GlobalNamePrefixParam(name)
-            | Filter::RemoteIpParam(name) => Some(name.as_bytes()),
+            Filter::RemoteIpParam(name) => Some(name.as_bytes()),
             Filter::Target(_)
             | Filter::OutsideSameSandbox
             | Filter::FcntlCommand(_)
@@ -284,7 +286,7 @@ impl Rule {
     }
 
     /// Renders the rule; with `marker`, a deny rule with a reason carries
-    /// `(with message (string-append (param marker) " <code>"))`.
+    /// `(with message "<marker> <code>")`.
     fn render_reporting(
         &self,
         params: &mut Params,
@@ -319,9 +321,8 @@ impl Rule {
             (marker, self.effect, &self.reason)
         {
             out.push_str(&format!(
-                " (with message (string-append (param {}) {}))",
-                quote(marker.as_bytes())?,
-                quote(format!(" {}", reason.code()).as_bytes())?
+                " (with message {})",
+                quote(format!("{marker} {}", reason.code()).as_bytes())?
             ));
         }
         out.push(')');
@@ -387,12 +388,6 @@ fn render_filter(filter: &Filter, params: &mut Params) -> Result<String, EscapeE
             "(sysctl-name-prefix {})",
             string_value(s.as_bytes(), params)?
         ),
-        Filter::GlobalNameParam(name) => {
-            format!("(global-name (param {}))", quote(name.as_bytes())?)
-        }
-        Filter::GlobalNamePrefixParam(name) => {
-            format!("(global-name-prefix (param {}))", quote(name.as_bytes())?)
-        }
         Filter::XpcServiceNamePrefix(s) => {
             format!(
                 "(xpc-service-name-prefix {})",
@@ -481,7 +476,7 @@ pub struct Rendered {
 }
 
 /// Writes `(version 1)`, `(deny default)` and the rules in order, one per
-/// line. With `marker` (the name of the run-marker parameter), every denial
+/// line. With `marker` ([`RUN_MARKER`](crate::RUN_MARKER)), every denial
 /// is reported with the run's marker: the default's message is the marker,
 /// and a deny rule with a reason appends its code (see [`DenyReason`]).
 pub fn write_profile(marker: Option<&str>, rules: &[Rule]) -> Result<Rendered, EscapeError> {
@@ -490,7 +485,7 @@ pub fn write_profile(marker: Option<&str>, rules: &[Rule]) -> Result<Rendered, E
     match marker {
         Some(marker) => {
             text.push_str(&format!(
-                "(deny default (with message (param {})))\n",
+                "(deny default (with message {}))\n",
                 quote(marker.as_bytes())?
             ));
         }

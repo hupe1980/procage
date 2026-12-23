@@ -98,6 +98,21 @@ pub(crate) fn os_build() -> String {
     string_sysctl(c"kern.osversion")
 }
 
+/// What names this host's profile compiler: the build, and the id of the
+/// shared library cache libsandbox is mapped from, which also changes with
+/// an update that keeps the build. `None` when either cannot be read.
+pub(crate) fn compiler_id() -> Option<String> {
+    let build = os_build();
+    let address = resolve("_dyld_get_shared_cache_uuid")?;
+    // SAFETY: the function's signature in <mach-o/dyld_priv.h>:
+    // `bool _dyld_get_shared_cache_uuid(uuid_t uuid_out)`.
+    let get: unsafe extern "C" fn(*mut u8) -> bool = unsafe { std::mem::transmute(address) };
+    let mut uuid = [0u8; 16];
+    // SAFETY: the function writes 16 bytes to its argument.
+    let known = unsafe { get(uuid.as_mut_ptr()) };
+    (known && build != "unknown").then(|| format!("{build} {:032x}", u128::from_be_bytes(uuid)))
+}
+
 /// The value of `kern.osproductversion` (the release, e.g. `26.6.2`).
 pub(crate) fn os_release() -> String {
     string_sysctl(c"kern.osproductversion")
@@ -252,26 +267,9 @@ impl Libsandbox {
         self.child.verify().is_ok()
     }
 
-    /// Whether the sandbox of process `pid` allows looking up the service
-    /// `name`: `sandbox_check(pid, "mach-lookup", SANDBOX_FILTER_GLOBAL_NAME,
-    /// name)` without a report, an undocumented form (measured on 26.6.2 and
-    /// 27.2). An unsandboxed process allows every name. `Err` carries errno when the call fails.
+    /// [`ChildOps::allows_lookup`].
     pub(crate) fn allows_lookup(&self, pid: libc::pid_t, name: &CStr) -> Result<bool, i32> {
-        // SAFETY: both strings are NUL-terminated and alive for the call; the
-        // global-name filter takes exactly one string argument.
-        let rc = unsafe {
-            (self.child.check)(
-                pid,
-                c"mach-lookup".as_ptr(),
-                SANDBOX_FILTER_GLOBAL_NAME | SANDBOX_CHECK_NO_REPORT,
-                name.as_ptr(),
-            )
-        };
-        match rc {
-            0 => Ok(true),
-            1 => Ok(false),
-            _ => Err(errno()),
-        }
+        self.child.allows_lookup(pid, name)
     }
 
     /// The pointers the child uses.
@@ -307,6 +305,28 @@ impl ChildOps {
         // sandbox_check takes no variadic argument.
         let rc = unsafe { (self.check)(libc::getpid(), std::ptr::null(), 0) };
         if rc == 1 { Ok(()) } else { Err(errno()) }
+    }
+
+    /// Whether the sandbox of process `pid` allows looking up the service
+    /// `name`: `sandbox_check(pid, "mach-lookup", SANDBOX_FILTER_GLOBAL_NAME,
+    /// name)` without a report, an undocumented form (measured on 26.6.2 and
+    /// 27.2). An unsandboxed process allows every name. `Err` carries errno when the call fails.
+    pub(crate) fn allows_lookup(&self, pid: libc::pid_t, name: &CStr) -> Result<bool, i32> {
+        // SAFETY: both strings are NUL-terminated and alive for the call; the
+        // global-name filter takes exactly one string argument.
+        let rc = unsafe {
+            (self.check)(
+                pid,
+                c"mach-lookup".as_ptr(),
+                SANDBOX_FILTER_GLOBAL_NAME | SANDBOX_CHECK_NO_REPORT,
+                name.as_ptr(),
+            )
+        };
+        match rc {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => Err(errno()),
+        }
     }
 
     /// Consumes an extension token in the calling process.
@@ -483,7 +503,10 @@ pub(crate) fn signal_ignored(sig: c_int) -> bool {
 /// parent.
 pub(crate) struct ChildPlan {
     pub(crate) ops: ChildOps,
-    pub(crate) bytecode: std::sync::Arc<super::profiles::Bytecode>,
+    pub(crate) bytecode: std::sync::Arc<[u8]>,
+    /// A forking run's marker and another name with its prefix: the child
+    /// must be allowed to look up the first and not the second.
+    pub(crate) marker: Option<(CString, &'static CStr)>,
     pub(crate) tokens: Vec<CString>,
     pub(crate) limits: Vec<(c_int, u64, u64)>,
     pub(crate) session: Session,
@@ -530,6 +553,9 @@ pub(crate) mod steps {
     pub(crate) const FDS: u32 = 6;
     /// Opening the apply canary; errno 0 when it opened.
     pub(crate) const CANARY: u32 = 7;
+    /// Asking the kernel for the run's marker; errno 0 when it answered
+    /// otherwise than the run needs.
+    pub(crate) const MARKER: u32 = 8;
 }
 
 /// `fcntl(fd, F_SETFD, flags)`.
@@ -886,6 +912,182 @@ pub(crate) fn wait_exit_for(pid: libc::pid_t, limit: std::time::Duration) -> std
     }
 }
 
+/// The calling process's id. A system call.
+fn own_pid() -> libc::pid_t {
+    // SAFETY: getpid is a system call without arguments.
+    unsafe { libc::getpid() }
+}
+
+/// `PROC_PIDUNIQIDENTIFIERINFO` of XNU's `<sys/proc_info_private.h>`: a
+/// process's unique ids (neither the constant nor the struct is in the SDK).
+const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
+
+/// `struct proc_uniqidentifierinfo`.
+#[repr(C)]
+#[derive(Default)]
+struct UniqIdentifierInfo {
+    uuid: [u8; 16],
+    unique_id: u64,
+    parent_unique_id: u64,
+    id_version: i32,
+    original_parent_id_version: i32,
+    reserved: [u64; 2],
+}
+
+/// The unique id of process `pid`: a 64-bit number the kernel takes from a
+/// counter at every fork, keeps through `execve` and never reuses, so a
+/// process's descendants have larger ones. Also for a zombie. `None` when
+/// the process is gone or the kernel does not say.
+pub(crate) fn unique_id(pid: libc::pid_t) -> Option<u64> {
+    let mut info = UniqIdentifierInfo::default();
+    let size = c_int::try_from(std::mem::size_of_val(&info)).ok()?;
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`, plain
+    // data of that size; the third argument (1) admits zombies.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            PROC_PIDUNIQIDENTIFIERINFO,
+            1,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    (n == size && info.unique_id != 0).then_some(info.unique_id)
+}
+
+/// The calling process's effective user id.
+pub(crate) fn euid() -> u32 {
+    // SAFETY: geteuid is a system call without arguments.
+    unsafe { libc::geteuid() }
+}
+
+/// `acl_type_t` `ACL_TYPE_EXTENDED` of `<sys/acl.h>`, the only one macOS has.
+const ACL_TYPE_EXTENDED: c_int = 0x100;
+
+/// Whether the open file has an access control list, or whether it has one
+/// cannot be told.
+pub(crate) fn has_acl(fd: &OwnedFd) -> bool {
+    // SAFETY: `fd` is open; the call returns a list to free, or null.
+    let acl = unsafe { acl_get_fd_np(fd.as_raw_fd(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        // ENOENT: no list. ENOTSUP: a file system without them.
+        return !matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENOENT | libc::ENOTSUP)
+        );
+    }
+    // SAFETY: `acl` was returned by `acl_get_fd_np` and is freed once.
+    unsafe { acl_free(acl) };
+    true
+}
+
+fn owned(fd: c_int) -> std::io::Result<OwnedFd> {
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just returned by an open call and is owned by nobody
+    // else.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn done(rc: c_int) -> std::io::Result<()> {
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Opens `name` in `dir` for reading; no link is followed, and a FIFO does
+/// not block.
+pub(crate) fn open_at(dir: &OwnedFd, name: &CStr) -> std::io::Result<OwnedFd> {
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: `dir` is open; `name` is a NUL-terminated string alive for the
+    // call.
+    owned(unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) })
+}
+
+/// Creates `name` in `dir`, which must not exist, for writing (mode 0600).
+pub(crate) fn create_at(dir: &OwnedFd, name: &CStr) -> std::io::Result<OwnedFd> {
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: as in `open_at`; the mode is the variadic argument O_CREAT
+    // reads, an int after promotion.
+    owned(unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600 as c_int) })
+}
+
+/// Renames `from` to `to`, both in `dir`.
+pub(crate) fn rename_at(dir: &OwnedFd, from: &CStr, to: &CStr) -> std::io::Result<()> {
+    let fd = dir.as_raw_fd();
+    // SAFETY: `dir` is open; both names are NUL-terminated strings alive for
+    // the call.
+    done(unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) })
+}
+
+/// Removes the file `name` in `dir`.
+pub(crate) fn unlink_at(dir: &OwnedFd, name: &CStr) -> std::io::Result<()> {
+    // SAFETY: `dir` is open; `name` is a NUL-terminated string alive for the
+    // call.
+    done(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })
+}
+
+/// When `name` in `dir` was last modified (seconds and nanoseconds), zero
+/// when that cannot be read.
+pub(crate) fn modified_at(dir: &OwnedFd, name: &CStr) -> (i64, i64) {
+    // SAFETY: an all-zero `stat` is valid.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir` is open; `name` is a NUL-terminated string alive for the
+    // call; `st` is a valid out-pointer.
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            &raw mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc == 0 {
+        (st.st_mtime, st.st_mtime_nsec)
+    } else {
+        (0, 0)
+    }
+}
+
+/// The names in `dir`, without `.` and `..`.
+pub(crate) fn names_in(dir: &OwnedFd) -> std::io::Result<Vec<CString>> {
+    // A new description: a stream moves the offset of the one it is given.
+    // SAFETY: `dir` is open; the path is a static C string.
+    let fd = owned(unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c".".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    })?;
+    // SAFETY: `fd` is an open directory; on success the stream owns it.
+    let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
+    if stream.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    std::mem::forget(fd);
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: `stream` is open and used by this thread only.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `entry` is valid until the next call; its name is
+        // NUL-terminated.
+        let name = unsafe { CStr::from_ptr((&raw const (*entry).d_name).cast()) };
+        if name != c"." && name != c".." {
+            names.push(name.to_owned());
+        }
+    }
+    // SAFETY: `stream` is open and closed once, with its descriptor.
+    unsafe { libc::closedir(stream) };
+    Ok(names)
+}
+
 /// Sends SIGKILL to `pid`.
 pub(crate) fn kill(pid: libc::pid_t) {
     // SAFETY: a plain system call.
@@ -954,6 +1156,37 @@ pub(crate) fn ignore_before_spawn(cmd: &mut std::process::Command, signals: &[c_
     }
 }
 
+/// Starts a chain of processes, each of which leaves its
+/// session,
+/// starts the next one and exits at once, for `lasting`; returns when the
+/// first one runs (for lifetime tests). Each holds the caller's standard
+/// output open.
+pub(crate) fn fork_chain(lasting: std::time::Duration) -> std::io::Result<()> {
+    let end = std::time::Instant::now() + lasting;
+    // SAFETY: fork; the child only makes system calls (`Instant::now`
+    // included) and exits without unwinding.
+    match unsafe { libc::fork() } {
+        -1 => return Err(std::io::Error::last_os_error()),
+        0 => {}
+        first => {
+            // SAFETY: waits for the child just started, which exits at once.
+            unsafe { libc::waitpid(first, std::ptr::null_mut(), 0) };
+            return Ok(());
+        }
+    }
+    while std::time::Instant::now() < end {
+        // SAFETY: as above.
+        unsafe {
+            libc::setsid();
+            if libc::fork() != 0 {
+                libc::_exit(0);
+            }
+        }
+    }
+    // SAFETY: as above.
+    unsafe { libc::_exit(0) }
+}
+
 /// Spawns `/bin/sleep 30`, in a new session when `setsid`; returns its pid
 /// (for lifetime tests).
 pub(crate) fn spawn_sleeper(setsid_first: bool) -> std::io::Result<u32> {
@@ -1013,6 +1246,16 @@ impl ChildPlan {
             Err(libc::EPERM) => {}
             Err(errno) => return Err(fail(steps::CANARY, errno)),
             Ok(()) => return Err(fail(steps::CANARY, 0)),
+        }
+        // The run's processes are found by this answer when it ends.
+        if let Some((own, other)) = &self.marker {
+            for (name, allowed) in [(own.as_c_str(), true), (*other, false)] {
+                match self.ops.allows_lookup(own_pid(), name) {
+                    Ok(answer) if answer == allowed => {}
+                    Ok(_) => return Err(fail(steps::MARKER, 0)),
+                    Err(errno) => return Err(fail(steps::MARKER, errno.max(1))),
+                }
+            }
         }
         for token in &self.tokens {
             self.ops
@@ -1113,6 +1356,8 @@ unsafe extern "C" {
         name: *const c_char,
         sp: *mut libc::mach_port_t,
     ) -> libc::kern_return_t;
+    fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+    fn acl_free(acl: *mut c_void) -> c_int;
     fn mach_port_deallocate(
         task: libc::mach_port_t,
         name: libc::mach_port_t,

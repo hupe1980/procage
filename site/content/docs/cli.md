@@ -64,6 +64,8 @@ Nothing is weakened unless you name it, as with [`Cage::fit`](@/docs/fitting.md)
 
 `--cgroup DIR` (Linux) weakens nothing: it names your cgroup v2 directory for the runs' own, which `limits.run_memory_bytes` [needs](@/docs/linux.md#memory-limit-for-the-run). `procage check` and `procage explain` take it too.
 
+`--profile-cache DIR` (macOS) keeps compiled policies in `DIR`, so that later runs skip the compile (about 8 ms). `DIR` must be yours alone: [who can write it decides what your runs may do](@/docs/macos.md#profile-cache). `procage check` and `procage explain` take it too.
+
 When the host cannot enforce the policy, nothing runs: `procage` exits 125 and lists each gap with the argument that would accept it. `--dry-run` prints the effective policy as JSON and runs nothing.
 
 ### Exit status

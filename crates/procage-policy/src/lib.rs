@@ -71,8 +71,8 @@ pub use linux::LinuxPlan;
 pub use lower::{
     APPLY_CANARY, CapabilityGap, Construct, Degradation, GapKind, Lift, LowerError, LowerOptions,
     Outcome, PROGRAM_EXTENSION_CLASS, PROXY_HTTP_PARAM, PROXY_HTTP_PORT, PROXY_SOCKS_PARAM,
-    PROXY_SOCKS_PORT, PTY_EXTENSION_CLASS, Plan, RUN_MARKER_PARAM, RUN_PREFIX_PARAM, Relax,
-    Relaxation, Relaxed, SeatbeltPlan, Target, TargetError, Tier, lift, lower,
+    PROXY_SOCKS_PORT, PTY_EXTENSION_CLASS, Plan, RUN_MARKER, RUN_PREFIX, Relax, Relaxation,
+    Relaxed, SeatbeltPlan, Target, TargetError, Tier, lift, lower,
 };
 pub use name::{GrantName, NameError, Port, Tag};
 pub use net::{Allowlist, AllowlistError};

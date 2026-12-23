@@ -4,7 +4,7 @@ description = "How procage ends a sandboxed run, double-forked daemons included,
 weight = 90
 
 [extra]
-seo_title = "Process lifetime and hygiene · procage"
+seo_title = "Kill a process and all its children: lifetime and hygiene · procage"
 group = "Guides"
 +++
 
@@ -17,7 +17,9 @@ Ending the run kills the child (by pid, also when it moved to another process gr
 - **Linux, tier T1:** each spawn runs in a PID namespace of the run's own, under an init of procage's that reaps its orphans. Ending the run ends the init and with it every process of the namespace, so programs may start sessions and process groups and daemonize, under both lifetimes. A caller that dies ends the namespace too (the init watches it). `Signals::SameUser` runs without the namespace, as on T2.
 - **Linux, tier T2, `Lifetime::Run` (default):** `setsid` fails with `EPERM` inside the cage, so every descendant stays in the child's session and dies with it, wherever it was reparented. If the caller dies, the child dies with it; its descendants may outlive it. Process groups stay in the session, so test runners such as cargo-nextest work; programs that daemonize fail. With `Tty::Inherit` (the caller's session) `setpgid` fails too. Git's background `gc --auto` prints `fatal: setsid failed`: set `gc.autoDetach=false` (`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=gc.autoDetach`, `GIT_CONFIG_VALUE_0=false`).
 - **Linux, tier T2, `Lifetime::Tree`:** programs may start their own sessions and process groups (job-control shells). The run kills the group and the descendants found from the child; a descendant whose parent exits in a session of its own outlives the run.
-- **macOS:** the sandbox cannot filter those calls, so each run's processes carry a marker in their profile and are found by it, including descendants reparented to `launchd` and those of a child that already exited. `Lifetime::Tree` behaves like `Run`.
+- **macOS:** the sandbox cannot filter those calls, so each run's processes carry a marker in their sandbox, unique to the run, and are found by it, including descendants reparented to `launchd` and those of a child that already exited. `Lifetime::Tree` behaves like `Run`.
+
+On macOS, and on tier T2 without a [cgroup](@/docs/linux.md#memory-limit-for-the-run), procage ends a run by searching for its processes. The search repeats until no process died while it looked, so a program that keeps starting its successor and exiting is caught too. `Child::kill` fails when two seconds are not enough. Tier T1 and a cgroup end all processes at once.
 
 ```rust
 let mut child = cage.spawn(&mut command)?;
@@ -68,7 +70,15 @@ A variable set explicitly on the `Command` is always kept; `Child::dropped_env()
 
 - `Tty::None` (default): no controlling terminal; the child leads its own session.
 - `Tty::Inherit`: the child shares the caller's terminal in its own process group, so its reads stop with `SIGTTIN` like a background job; keystroke injection with `TIOCSTI` (and `TIOCLINUX` on Linux) is denied.
-- `Tty::NewPty`: a new pseudo-terminal. procage creates the pair, makes the other end the child's standard input, output and error (replacing whatever the `Command` had) and its controlling terminal, in a session of its own. `Child::take_pty()` hands over the controller side as a `procage::Pty`: write the child's input, read its output, `set_size(rows, cols)` (it starts at 80 by 24), `device()`. The child may use exactly its own device and `/dev/tty` (read, write, terminal ioctls; on macOS also the listing of `/dev`, which `ttyname` needs), under any base and nothing else; pushing input with `TIOCSTI` stays denied. When the run ends the terminal closes and every process of the run, background jobs included, is killed. `Cage::exec` and `Cage::exec_session` refuse it: no handle would hold the controller. Read the controller while the run runs: on macOS, output still unread when the last process exits is discarded after about 0.6 s; Linux keeps it until read. What the controller reads is the cage's untrusted output, escape sequences included; do not pass it unfiltered to a terminal that acts on them.
+- `Tty::NewPty`: a new pseudo-terminal, which becomes the child's standard input, output and error and its controlling terminal, in a session of its own. `Child::take_pty()` hands over the controller side as a `procage::Pty`: write the child's input, read its output, `set_size(rows, cols)` (it starts at 80 by 24), `device()`.
+
+With `Tty::NewPty`:
+
+- The child may use its own device and `/dev/tty`, no other terminal; pushing input with `TIOCSTI` stays denied.
+- When the run ends the terminal closes and every process of the run, background jobs included, is killed.
+- Read the controller while the run runs: macOS discards output still unread about 0.6 s after the last process exits; Linux keeps it.
+- What the controller reads is untrusted output, escape sequences included. Do not pass it unfiltered to a terminal that acts on them.
+- `Cage::exec` and `Cage::exec_session` refuse it: no handle would hold the controller.
 
 ## A private temporary directory
 

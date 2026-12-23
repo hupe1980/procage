@@ -84,15 +84,29 @@ On tier T1 every spawn runs in a PID namespace of the run's own: the program see
 
 ## Signals below Landlock ABI 6
 
-`Signals::SelfAndChildren` lets the program signal itself and the processes of its run. From Landlock ABI 6 (Linux 6.12) Landlock's signal scope enforces it on both tiers. Below it, tier T1 relies on the run's [PID namespace](#pid-namespace), in which no other process has a pid.
+`Signals::SelfAndChildren` lets the program signal itself and the processes of its run. From Landlock ABI 6 (Linux 6.12) Landlock's signal scope enforces it on both tiers, and seccomp refuses to make a process group a file's owner ([below](#signals-through-a-file)). Below it, tier T1 relies on the run's [PID namespace](#pid-namespace), in which no other process has a pid.
 
-Tier T2 has no namespace: the run's seccomp supervisor decides every `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_send_signal` and `fcntl(F_SETOWN)` (who receives a file's `SIGIO` and `SIGURG`). The run is the run's session (with `Tty::Inherit`, its process group), which under `Lifetime::Run` no process can leave and only the run's processes can join, so a daemonized grandchild still counts (under `Lifetime::Tree`, a process that starts a session of its own reaches that session only). A signal to another process of the run is sent by the supervisor through a process file descriptor it checked, never by number (a pid can be reused), with the caller's pid and uid (`si_code` is `SI_QUEUE`). A call aimed at the caller's own process, thread or process group runs as asked. Everything else fails with `EPERM`: a process outside the run, `kill(-1)`, a thread of another process, a `siginfo` with a code only the kernel may use, `F_SETOWN` to anything but the caller or its own group, and an owner given in memory (`F_SETOWN_EX`, `FIOSETOWN`, `SIOCSPGRP`). Each checked signal costs a round trip to the parent (tens of microseconds); nothing is trapped from ABI 6 or on T1.
+Tier T2 has no namespace, so the run's seccomp supervisor decides every `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_send_signal` and `fcntl(F_SETOWN)`:
+
+- **The run is its session** (with `Tty::Inherit`, its process group). Under `Lifetime::Run` no process can leave it, so a daemonized grandchild still counts; under `Lifetime::Tree`, a process that starts a session of its own reaches that session only.
+- **A signal to another process of the run** is sent by the supervisor through a process file descriptor it checked, never by number, since a pid can be reused. It carries the caller's pid and uid (`si_code` is `SI_QUEUE`).
+- **A call aimed at the caller's own process, thread or process group** runs as asked.
+- **Everything else fails with `EPERM`**: a process outside the run, `kill(-1)`, a thread of another process, a `siginfo` with a code only the kernel may use, any other file owner.
+
+Each checked signal costs a round trip to the parent (tens of microseconds). Nothing is trapped from ABI 6 or on T1.
 
 The supervisor takes the child's `pidfd_send_signal` descriptor with [`pidfd_getfd`](#loopback-and-proxy-only-networking), like loopback networking: where that is refused (Docker's default profile without `CAP_SYS_PTRACE`), or with `Cage::exec`, the construct is a gap, and `Relax::signals_same_user()` is the named way out.
 
+## Signals through a file
+
+A process can signal without a signal call: it makes another process, or a process group, the owner of a file (`F_SETOWN`), chooses the signal (`F_SETSIG`), and the kernel sends it when the file is ready. procage closes that way too:
+
+- `Signals::None`: no file gets an owner. `F_SETOWN`, `F_SETOWN_EX`, `FIOSETOWN` and `SIOCSPGRP` fail with `EPERM`, for the program itself as well. A server that sets itself as the owner of a socket (nginx in its master process) needs `Signals::SelfAndChildren`.
+- `Signals::SelfAndChildren` from Landlock ABI 6: `F_SETOWN` with a process works, and Landlock drops a signal that would leave the run. A process group is refused, as are the calls that name the owner in memory: kernels without the fix of [CVE-2026-72183](https://www.cve.org/CVERecord?id=CVE-2026-72183) could signal the caller's whole group. Below ABI 6 on T2, the supervisor decides, as above.
+
 ## Loopback and proxy-only networking
 
-`Network::Loopback` (both tiers) and `Network::Proxy` on T2 have no network namespace: the run's seccomp supervisor in the parent decides the network instead. The filter traps `connect`, `bind` and `listen`; the supervisor takes a duplicate of the child's socket (`pidfd_getfd`, Linux 5.6), checks on it that it is a TCP stream socket, reads the address once into its own memory, decides, and performs the call itself on the duplicate, returning the kernel's answer (`0`, `EINPROGRESS`, `ECONNREFUSED`, …) as the child's. The kernel never reads the child's arguments again, so a sibling thread can neither change the address after the check nor put another socket at the descriptor. Blocking connects are carried out by a pool of workers per run (at most 512), so one slow connect never delays another call. The filter allows only TCP stream sockets for IPv4 and IPv6 (and Unix sockets where `ipc.unix_sockets` names paths) and refuses Fast Open sends; UDP, raw, packet, SCTP and MPTCP sockets are refused.
+`Network::Loopback` (both tiers) and `Network::Proxy` on T2 have no network namespace: the run's seccomp supervisor in the parent decides every `connect`, `bind` and `listen`. It takes a duplicate of the child's socket (`pidfd_getfd`, Linux 5.6), checks that it is a TCP stream socket, reads the address once into its own memory, decides, and performs the call itself on the duplicate. The kernel never reads the child's arguments again, so a sibling thread can neither change the address after the check nor swap the socket. The child gets the kernel's answer (`0`, `EINPROGRESS`, `ECONNREFUSED`, …), and one slow connect never delays another call. Only TCP stream sockets for IPv4 and IPv6 exist in the run (and Unix sockets where `ipc.unix_sockets` names paths); UDP, raw, packet, SCTP and MPTCP sockets and Fast Open sends are refused.
 
 | Setting | Connect | Bind | Listen |
 |---|---|---|---|

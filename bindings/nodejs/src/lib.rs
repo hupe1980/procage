@@ -245,6 +245,8 @@ pub struct CageOptionsJs {
     pub policy_in_receipt: Option<bool>,
     /// Linux: the cgroup v2 directory the runs' own go below.
     pub cgroup: Option<String>,
+    /// macOS: the directory compiled policies are kept in.
+    pub profile_cache: Option<String>,
     /// How long the decider may take, in milliseconds (30 000).
     pub decide_timeout_ms: Option<f64>,
     /// Offer the decider loopback and private addresses too.
@@ -392,6 +394,7 @@ impl Cage {
             allow: None,
             policy_in_receipt: None,
             cgroup: None,
+            profile_cache: None,
             decide_timeout_ms: None,
             decide_local: None,
         });
@@ -406,6 +409,9 @@ impl Cage {
         );
         if o.violations.unwrap_or(false) {
             options = options.with_violations();
+        }
+        if let Some(dir) = &o.profile_cache {
+            options = options.with_profile_cache(dir);
         }
         if o.policy_in_receipt.unwrap_or(false) {
             options = options.with_policy_in_receipt();

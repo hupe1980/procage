@@ -55,7 +55,7 @@ Unsupported::ApplyMethod
   hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
 
 Unsupported::RunMarker
-  plain: the run-marker query failed its probe on macOS build 25G342: no marker
+  plain: the run marker does not work on macOS build 25G342: no marker
   hint: procage does not run a child unsandboxed on this macOS release: update procage, and report the build if the newest version fails too
 
 Unsupported::Landlock
@@ -174,6 +174,10 @@ CageError::Compile
 CageError::LimitExceeded
   plain: the profile has 2001 rules, more than the in-process compile limit of 2000
   hint: merge file rules into fewer subpath rules or drop raw layer rules; or raise the limit with macos::CageOptionsExt::with_compile_limit (libsandbox may abort a very large compile)
+
+CageError::ProfileCache
+  plain: the profile cache in /c belongs to another user
+  hint: name a directory only you can write, by its absolute path; procage makes it and `procage-profiles` in it. A policy without the trust-handoff class cannot use a cache
 
 CageError::Grant
   plain: the policy declares no grant named "x"

@@ -1629,28 +1629,29 @@ fn the_run_marker_matches_only_its_run() {
     assert_eq!(testing::run_members(&b).unwrap(), vec![b.id()]);
 }
 
-/// Every run of a forking policy has a marker, and preparing the same
-/// policy again does not compile (the marker parameters are part of the cache
-/// key, not of the profile text); a policy without fork has no marker. Slot
-/// reuse itself is a unit test: tests in this binary share the slot pool.
+/// Runs of a forking policy that live at once have different markers, and
+/// preparing the
+/// same policy again does not compile; a policy without fork has no marker.
 #[test]
 fn forking_runs_have_a_marker_and_reuse_the_cache() {
     let mut p = base();
     p.process.fork = true;
-    let slot = scratch("marker-slot");
-    p.fs.push(rule(Access::Read, &*slot));
+    let dir = scratch("marker-own");
+    p.fs.push(rule(Access::Read, &*dir));
     let cage = Cage::new(&p).unwrap();
     assert!(cage.plan().run_marker);
-    for _ in 0..3 {
-        let child = sleeper(&cage);
-        assert!(testing::run_slot(&child).is_some());
-        drop(child);
-    }
+    let runs: Vec<_> = (0..4).map(|_| sleeper(&cage)).collect();
+    let markers: std::collections::BTreeSet<_> = runs
+        .iter()
+        .map(|run| testing::run_marker(run).unwrap())
+        .collect();
+    assert_eq!(markers.len(), runs.len());
+    drop(runs);
     let still = Cage::new(&p).unwrap();
     assert!(!still.compiled(), "the same policy compiled again");
     let quiet = Cage::new(&base()).unwrap();
     assert!(!quiet.plan().run_marker);
-    assert_eq!(testing::run_slot(&sleeper(&quiet)), None);
+    assert_eq!(testing::run_marker(&sleeper(&quiet)), None);
 }
 
 /// macOS enforces a harness-shaped policy in full: fitting relaxes nothing
@@ -1815,7 +1816,7 @@ fn violations_name_what_was_denied_and_why() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A policy without forking reports too (a run slot per spawn).
+/// A policy without forking reports too (a marker per spawn).
 #[test]
 fn a_single_process_run_reports_its_denials() {
     let _guard = violation_lock();
@@ -1934,7 +1935,7 @@ fn runs_keep_their_own_violations() {
 fn a_newline_in_a_path_stays_with_its_run() {
     let _guard = violation_lock();
     let (root, work) = violation_workspace("v-newline");
-    let forged = root.join("outside/x\norg.procage.run.0.0000000000000000.0 hide");
+    let forged = root.join("outside/x\norg.procage.run.00000000000000000000000000000000 hide");
     std::fs::write(&forged, "x").unwrap();
     let cage = reporting(&developer_policy(Base::System, &work));
     let mut child = cage.spawn(&mut command("/bin/cat", &[&forged])).unwrap();
@@ -2041,7 +2042,7 @@ fn the_helper_ends_with_its_process() {
             break;
         }
     }
-    let marker = format!("org.procage.run.{pid:x}.");
+    let marker = format!("org.procage.run.{pid:08x}");
     let helpers = || {
         Command::new("/usr/bin/pgrep")
             .args(["-f", &marker])

@@ -391,7 +391,7 @@ struct Cage {
 #[pymethods]
 impl Cage {
     #[new]
-    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, cgroup=None, decide=None, decide_timeout=30.0, decide_local=false))]
+    #[pyo3(signature = (policy, *, violations=false, relax=Vec::new(), accept_spawn_snapshot=false, allow=Vec::new(), policy_in_receipt=false, cgroup=None, profile_cache=None, decide=None, decide_timeout=30.0, decide_local=false))]
     #[allow(clippy::too_many_arguments, reason = "the keyword arguments of Cage()")]
     fn new(
         py: Python<'_>,
@@ -402,6 +402,7 @@ impl Cage {
         allow: Vec<String>,
         policy_in_receipt: bool,
         cgroup: Option<std::path::PathBuf>,
+        profile_cache: Option<std::path::PathBuf>,
         decide: Option<Py<PyAny>>,
         decide_timeout: f64,
         decide_local: bool,
@@ -412,6 +413,9 @@ impl Cage {
             common::with_cgroup(CageOptions::default().with_lower(lower), cgroup.as_deref());
         if violations {
             options = options.with_violations();
+        }
+        if let Some(dir) = profile_cache {
+            options = options.with_profile_cache(dir);
         }
         if policy_in_receipt {
             options = options.with_policy_in_receipt();

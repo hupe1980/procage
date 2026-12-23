@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -242,6 +242,22 @@ describe("policies", () => {
     assert.throws(
       () => new Cage(preset(workspace())),
       (e) => e instanceof CapabilityGapError && /accepts it/.test(e.message) && e.gaps.some((g) => g.accept.length),
+    );
+  });
+
+  it("a profile cache is kept and checked", async () => {
+    const cache = join(workspace(), "cache");
+    const policy = Policy.fromJSON({ version: 2, base: "system" });
+    const done = await run(cage(policy, { profileCache: cache }), ["/bin/echo", "ran"]);
+    assert.equal(done.stdout, "ran\n");
+    const store = join(cache, "procage-profiles");
+    assert.equal(existsSync(store), MACOS);
+    if (!MACOS) return;
+    assert.equal(readdirSync(store).length, 1);
+    chmodSync(store, 0o777);
+    assert.throws(
+      () => new Cage(policy, { profileCache: cache }),
+      (e) => e instanceof ProcageError && /is open to/.test(e.message),
     );
   });
 

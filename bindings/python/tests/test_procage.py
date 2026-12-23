@@ -232,6 +232,21 @@ class Policies(unittest.TestCase):
         self.assertEqual(done.stdout, b"ran\n")
         self.assertNotIn("run_memory", done.receipt)
 
+    def test_a_profile_cache_is_kept_and_checked(self) -> None:
+        cache = Path(workspace()) / "cache"
+        policy = procage.Policy.from_json(json.dumps({"version": 2, "base": "system"}))
+        c = cage(policy, profile_cache=cache)
+        self.assertEqual(procage.run(c, ["/bin/echo", "ran"], timeout=60).stdout, b"ran\n")
+        store = cache / "procage-profiles"
+        self.assertEqual(store.exists(), MACOS)
+        if not MACOS:
+            return
+        self.assertEqual(len(list(store.iterdir())), 1)
+        store.chmod(0o777)
+        with self.assertRaises(procage.Error) as caught:
+            procage.Cage(policy, profile_cache=cache)
+        self.assertIn("is open to", str(caught.exception))
+
     def test_the_runtime_base_starts_one_program(self) -> None:
         doc = {"version": 2, "base": "runtime", "process": {"exec": "never"}}
         policy = procage.Policy.from_json(json.dumps(doc))

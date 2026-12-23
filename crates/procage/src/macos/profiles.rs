@@ -1,20 +1,28 @@
-//! Compiled profiles: the process-wide cache and each cage's slot table.
+//! Compiled profiles: finding and stamping the run marker, the process-wide
+//! cache and each cage's proxy table.
+//!
+//! A profile is compiled with the placeholder [`RUN_MARKER`] where the run's
+//! marker belongs. The compiled bytes hold it as plain text, so writing a
+//! marker of the same length over it gives exactly the bytes a compile with
+//! that marker gives (tested on every release CI runs, and confirmed by the
+//! kernel in every child that carries one). One compile so serves every run
+//! of a policy, and nothing in it is particular to this process.
 //!
 //! Two layers keep compiles off the spawn path and memory bounded:
 //!
-//! - each cage holds the profiles of its own (run-marker slot, proxy slot)
-//!   pairs, found by integer key, never by the profile text; a retired
-//!   run-marker slot's profiles are removed, and the table goes with the
-//!   cage and its last run;
 //! - the process-wide cache holds at most [`CACHE_ENTRIES`] profiles a new
-//!   cage can reuse (the one a cage is made with, without a proxy), keyed
-//!   by SHA-256 over the profile text and its parameters, least recently
-//!   used out.
+//!   cage can reuse (all but a proxied cage's), keyed by SHA-256 over the
+//!   profile text and its parameters, least recently used out; behind it,
+//!   when the caller names a directory, is [`super::store`];
+//! - a cage with a proxy holds the profiles of its listener slots, whose
+//!   ports are compiled in; a retired slot's profile is removed, and the
+//!   table goes with the cage and its last run.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use procage_policy::RUN_MARKER;
 use sha2::{Digest, Sha256};
 
 /// How many profiles the process-wide cache keeps.
@@ -22,27 +30,61 @@ pub(crate) const CACHE_ENTRIES: usize = 32;
 
 /// Profiles compiled in this process.
 static COMPILES: AtomicUsize = AtomicUsize::new(0);
-/// Compiled profiles alive in this process.
+/// Compiled profiles alive in this process (a run's stamped copy is none).
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// One compiled profile.
 #[derive(Debug)]
-pub(crate) struct Bytecode(Box<[u8]>);
+pub(crate) struct Bytecode {
+    bytes: Arc<[u8]>,
+    /// Where the marker placeholder is.
+    marks: Vec<usize>,
+}
 
 impl Bytecode {
     /// Wraps the output of one compile.
     pub(crate) fn compiled(bytes: Vec<u8>) -> Arc<Bytecode> {
         COMPILES.fetch_add(1, Ordering::Relaxed);
-        LIVE.fetch_add(1, Ordering::Relaxed);
-        Arc::new(Bytecode(bytes.into_boxed_slice()))
+        Bytecode::loaded(bytes)
     }
-}
 
-impl std::ops::Deref for Bytecode {
-    type Target = [u8];
+    /// Wraps a profile compiled before, by another process.
+    pub(crate) fn loaded(bytes: Vec<u8>) -> Arc<Bytecode> {
+        LIVE.fetch_add(1, Ordering::Relaxed);
+        let marker = RUN_MARKER.as_bytes();
+        let mut marks = Vec::new();
+        let mut at = 0;
+        while let Some(rest) = bytes.get(at..)
+            && let Some(n) = rest.windows(marker.len()).position(|w| w == marker)
+        {
+            marks.push(at + n);
+            at += n + marker.len();
+        }
+        Arc::new(Bytecode {
+            bytes: bytes.into(),
+            marks,
+        })
+    }
 
-    fn deref(&self) -> &[u8] {
-        &self.0
+    /// Whether the profile has a place for a run's marker.
+    pub(crate) fn has_marks(&self) -> bool {
+        !self.marks.is_empty()
+    }
+
+    /// The compiled bytes, with the placeholder.
+    pub(crate) fn bytes(&self) -> &Arc<[u8]> {
+        &self.bytes
+    }
+
+    /// A copy with `marker` (of the placeholder's length) in its places.
+    pub(crate) fn stamped(&self, marker: &str) -> Arc<[u8]> {
+        let marker = marker.as_bytes();
+        assert_eq!(marker.len(), RUN_MARKER.len(), "a marker's length is fixed");
+        let mut bytes = self.bytes.to_vec();
+        for &at in &self.marks {
+            bytes[at..at + marker.len()].copy_from_slice(marker);
+        }
+        bytes.into()
     }
 }
 
@@ -113,6 +155,11 @@ impl Lru {
         self.entries.truncate(self.capacity);
     }
 
+    /// Forgets every profile.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -124,48 +171,37 @@ pub(crate) fn cache() -> MutexGuard<'static, Lru> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Stands for "no slot" in a slot key.
-pub(crate) const NO_SLOT: u32 = u32::MAX;
-
-/// A cage's profiles per (run-marker slot, proxy slot), shared by the
-/// cage's clones and its runs.
+/// A cage's profiles per proxy slot after the first, shared by the cage's
+/// clones and its runs.
 #[derive(Debug, Default)]
 pub(crate) struct Table {
-    profiles: Mutex<BTreeMap<(u32, u32), Arc<Bytecode>>>,
+    profiles: Mutex<BTreeMap<u32, Arc<Bytecode>>>,
 }
 
 impl Table {
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<(u32, u32), Arc<Bytecode>>> {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<u32, Arc<Bytecode>>> {
         self.profiles.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The profile for `key`, or the one `compile` makes, which is kept.
-    /// Entries of retired run-marker slots go when one is added.
+    /// The profile for proxy slot `slot`, or the one `compile` makes, which
+    /// is kept.
     pub(crate) fn get_or_compile<E>(
         &self,
-        key: (u32, u32),
-        retired: impl Fn(u32) -> bool,
+        slot: u32,
         compile: impl FnOnce() -> Result<Arc<Bytecode>, E>,
     ) -> Result<Arc<Bytecode>, E> {
-        if let Some(found) = self.lock().get(&key) {
+        if let Some(found) = self.lock().get(&slot) {
             return Ok(found.clone());
         }
         // Compiled outside the lock: other runs of the cage go on.
         let bytecode = compile()?;
-        let mut profiles = self.lock();
-        profiles.retain(|&(run, _), _| run == NO_SLOT || !retired(run));
-        Ok(profiles.entry(key).or_insert(bytecode).clone())
+        Ok(self.lock().entry(slot).or_insert(bytecode).clone())
     }
 
-    /// Drops the profiles of run-marker slot `run`, which was retired.
-    pub(crate) fn retire_run(&self, run: u32) {
-        self.lock().retain(|&(r, _), _| r != run);
-    }
-
-    /// Drops the profiles of proxy slot `proxy`, which was retired.
+    /// Drops the profile of proxy slot `slot`, which was retired.
     #[cfg(any(test, feature = "proxy"))]
-    pub(crate) fn retire_proxy(&self, proxy: u32) {
-        self.lock().retain(|&(_, p), _| p != proxy);
+    pub(crate) fn retire(&self, slot: u32) {
+        self.lock().remove(&slot);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -228,18 +264,47 @@ mod tests {
     fn a_table_drops_retired_slots() {
         let table = Table::default();
         let compile = || Ok::<_, ()>(Bytecode::compiled(vec![1]));
-        table.get_or_compile((1, 0), |_| false, compile).unwrap();
-        table.get_or_compile((2, 0), |_| false, compile).unwrap();
-        table.get_or_compile((2, 1), |_| false, compile).unwrap();
-        assert_eq!(table.len(), 3);
+        table.get_or_compile(1, compile).unwrap();
+        table.get_or_compile(2, compile).unwrap();
+        assert_eq!(table.len(), 2);
         // A hit does not compile.
-        table.get_or_compile((1, 0), |_| false, || Err(())).unwrap();
-        table.retire_run(2);
+        table.get_or_compile(1, || Err(())).unwrap();
+        table.retire(2);
         assert_eq!(table.len(), 1);
-        // Slot 1 retired elsewhere: gone with the next insert.
-        table.get_or_compile((3, 0), |s| s == 1, compile).unwrap();
-        assert_eq!(table.len(), 1);
-        table.retire_proxy(0);
-        assert_eq!(table.len(), 0);
+    }
+
+    /// The fact everything here rests on: a compiled profile with a marker
+    /// stamped in is the profile compiled with that marker, byte for byte.
+    #[test]
+    fn stamping_gives_what_compiling_gives() {
+        use procage_policy::{AbsPath, LowerOptions, Plan, Policy, Target, lower, presets};
+        let lib = super::super::libsandbox().unwrap();
+        let mut empty = Policy::default();
+        empty.process.fork = true;
+        let mut minimal = presets::minimal();
+        minimal.process.fork = true;
+        let work = AbsPath::new("/private/tmp/work").unwrap();
+        for policy in [empty, minimal, presets::agent_workspace(&work)] {
+            for reporting in [false, true] {
+                let mut options = LowerOptions::default();
+                if reporting {
+                    options = options.with_violations();
+                }
+                let Ok(Plan::Seatbelt(plan)) = lower(&policy, Target::MacOs, &options) else {
+                    panic!("lowers");
+                };
+                let template = Bytecode::loaded(lib.compile(&plan.profile, &plan.params).unwrap());
+                assert!(template.has_marks());
+                for digits in ["0123456789abcdef0123456789abcdef", &"f".repeat(32)] {
+                    let marker = format!("{}{digits}", procage_policy::RUN_PREFIX);
+                    let text = plan.profile.replace(RUN_MARKER, &marker);
+                    let compiled = lib.compile(&text, &plan.params).unwrap();
+                    assert!(
+                        template.stamped(&marker)[..] == compiled[..],
+                        "reporting {reporting}: stamping differs from compiling"
+                    );
+                }
+            }
+        }
     }
 }

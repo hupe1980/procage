@@ -447,6 +447,8 @@ pub const TIOCSTI: u64 = 0x5412;
 pub const TIOCLINUX: u64 = 0x541c;
 /// `fcntl`'s `F_SETOWN`: who receives the file's `SIGIO` and `SIGURG`.
 pub const F_SETOWN: u32 = 8;
+/// The bit that makes a 32-bit argument negative.
+pub const SIGN_BIT: u32 = 1 << 31;
 /// `fcntl`'s `F_SETOWN_EX`: `F_SETOWN` with the owner in memory.
 pub const F_SETOWN_EX: u32 = 15;
 /// `FIOSETOWN`: `F_SETOWN` as an `ioctl`.
@@ -500,6 +502,9 @@ pub enum Condition {
         /// The values.
         values: Vec<u32>,
     },
+    /// `fcntl` with `F_SETOWN` and a negative owner: a process group, each
+    /// member of which gets the file's signals.
+    FileOwnerGroup,
 }
 
 impl Condition {
@@ -531,6 +536,7 @@ impl Condition {
             Condition::ArgIn { arg, values } => {
                 usize::from(*arg) < 6 && values.contains(&low(usize::from(*arg)))
             }
+            Condition::FileOwnerGroup => low(1) == F_SETOWN && low(2) & SIGN_BIT != 0,
         }
     }
 }

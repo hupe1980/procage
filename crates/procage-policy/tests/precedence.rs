@@ -16,8 +16,8 @@ fn rules(profile: &str) -> Vec<&str> {
 
 /// The run-marker block.
 const MARKER: [&str; 2] = [
-    "(deny mach-lookup (global-name-prefix (param \"procage-run-prefix\")))",
-    "(allow mach-lookup (global-name (param \"procage-run-marker\")))",
+    "(deny mach-lookup (global-name-prefix \"org.procage.run.\"))",
+    "(allow mach-lookup (global-name \"org.procage.run.00000000000000000000000000000000\"))",
 ];
 
 /// The apply canary, the last line of every profile.
@@ -34,7 +34,7 @@ fn without_marker(plan: &SeatbeltPlan) -> Vec<&str> {
         assert_eq!(tail, MARKER, "{}", plan.profile);
     }
     assert!(
-        !lines.iter().any(|l| l.contains("procage-run-")),
+        !lines.iter().any(|l| l.contains(RUN_PREFIX)),
         "{}",
         plan.profile
     );
@@ -135,13 +135,9 @@ fn a_forking_policy_ends_with_the_run_marker() {
         let plan = seatbelt_plan(&p, &LowerOptions::default());
         assert!(plan.run_marker, "{lifetime:?}");
         assert!(without_marker(&plan).len() > 2);
-        // Bound at spawn, never by the lowering, and never through an
-        // extension the child could release.
-        assert!(
-            plan.params
-                .iter()
-                .all(|(n, _)| !n.starts_with("procage-run-"))
-        );
+        // The same text for every run, and never through an extension the
+        // child could release.
+        assert!(plan.params.iter().all(|(_, v)| !v.contains(RUN_PREFIX)));
         assert!(!MARKER.iter().any(|l| l.contains("extension")));
     }
     let plan = seatbelt_plan(&hard_deny_base(), &LowerOptions::default());

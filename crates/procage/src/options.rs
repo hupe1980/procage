@@ -24,6 +24,8 @@ pub struct CageOptions {
     pub(crate) walk_limit: usize,
     pub(crate) output_limit: usize,
     #[cfg(target_os = "macos")]
+    pub(crate) profile_cache: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
     pub(crate) compile_limit: usize,
     #[cfg(target_os = "linux")]
     pub(crate) tier: Option<Tier>,
@@ -90,6 +92,8 @@ impl Default for CageOptions {
             handoff_audit: false,
             walk_limit: 200_000,
             output_limit: OUTPUT_LIMIT,
+            #[cfg(target_os = "macos")]
+            profile_cache: None,
             #[cfg(target_os = "macos")]
             compile_limit: 2000,
             #[cfg(target_os = "linux")]
@@ -203,6 +207,59 @@ impl CageOptions {
     pub fn with_output_limit(mut self, bytes: usize) -> Self {
         self.output_limit = bytes;
         self
+    }
+
+    /// These options with a cache of compiled profiles on disk, in
+    /// `dir/procage-profiles`. For programs that start, run one command and
+    /// exit: compiling the policy is most of what such a run costs on macOS,
+    /// and with the cache only the first process does it. A program that
+    /// makes its cages once gains nothing. No effect on Linux, where nothing
+    /// is compiled.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let policy = procage::policy::Policy::default();
+    /// use procage::{Cage, CageOptions};
+    /// let home = std::env::home_dir().ok_or("no home directory")?;
+    /// let options = CageOptions::default().with_profile_cache(home.join("Library/Caches/my-tool"));
+    /// let cage = Cage::with_options(&policy, &options)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// **Who can write the directory decides what your runs may do.** The
+    /// digest in each file finds damage; it does not protect from a process
+    /// that can write the directory. So:
+    ///
+    /// - missing directories are made for you alone (mode 0700), and a
+    ///   `procage-profiles` that is a link, another user's or open to others
+    ///   (as one from a checkout is) fails the cage with
+    ///   [`CageError::ProfileCache`](crate::CageError::ProfileCache);
+    /// - runs of any policy that keeps the
+    ///   [trust-handoff](procage_policy::HardDenyClass::TrustHandoff) class
+    ///   cannot create, change or move a directory of that name, even in a
+    ///   tree they may write. A policy that waives the class cannot use a
+    ///   cache;
+    /// - name a directory in your home, such as one under `~/Library/Caches`,
+    ///   not one in a workspace or checkout;
+    /// - other sandboxes of your user (another tool's, or a cage that waives
+    ///   the class) must not be able to write it.
+    ///
+    /// A stored profile is used only for the same policy, macOS build and
+    /// procage version. At most 64 are kept. A file that is damaged or
+    /// cannot be read or written costs a compile, never the cage. A cage
+    /// with a proxy does not use the cache: its ports are in its profile.
+    pub fn with_profile_cache(self, dir: impl AsRef<Path>) -> Self {
+        #[cfg(target_os = "macos")]
+        return Self {
+            profile_cache: Some(dir.as_ref().to_path_buf()),
+            ..self
+        };
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = dir;
+            self
+        }
     }
 
     /// These options with `limits` for the cage's proxy (feature `proxy`):

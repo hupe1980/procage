@@ -442,6 +442,25 @@ impl Drop for PreparedExec {
     }
 }
 
+/// The unique id the kernel gave process `pid` at its fork
+/// (`proc_pidinfo`, flavour `PROC_PIDUNIQIDENTIFIERINFO`; zombies too).
+pub fn unique_id(pid: u32) -> Option<u64> {
+    // struct proc_uniqidentifierinfo: a UUID, then the unique id.
+    let mut info = [0u64; 7];
+    let size = libc::c_int::try_from(std::mem::size_of_val(&info)).ok()?;
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            libc::pid_t::try_from(pid).ok()?,
+            17,
+            1,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    (n == size).then_some(info[2])
+}
+
 /// Waits for `pid` until `timeout`; kills it on expiry. Returns the raw wait
 /// status, or `None` on timeout.
 pub fn wait_with_timeout(pid: libc::pid_t, timeout: Duration) -> Option<i32> {

@@ -65,7 +65,17 @@ fn loopback(ports: &Ports) -> Vec<String> {
     }
 }
 
-/// Pushes `rule` unless one of its values cannot be quoted, in which case the
+/// Whether `value` contains the run-marker placeholder: compared without
+/// case, and without the escapes of a glob's regular expression.
+fn holds_marker(value: &[u8]) -> bool {
+    let marker = super::RUN_MARKER.as_bytes();
+    let plain: Vec<u8> = value.iter().copied().filter(|&b| b != b'\\').collect();
+    plain
+        .windows(marker.len())
+        .any(|w| w.eq_ignore_ascii_case(marker))
+}
+
+/// Pushes `rule` unless one of its values cannot be quoted or is reserved, in which case the
 /// construct gets an `Unrepresentable` gap.
 fn push(
     ledger: &mut Ledger<'_>,
@@ -76,7 +86,11 @@ fn push(
     by: Decider,
 ) {
     for value in rule.values() {
-        if let Err(e) = sbpl::quote(value) {
+        let checked = match sbpl::quote(value) {
+            Ok(_) if holds_marker(value) => Err(sbpl::EscapeError::Reserved),
+            other => other,
+        };
+        if let Err(e) = checked {
             ledger.gap(construct, GapKind::Unrepresentable(e), subject);
             return;
         }
@@ -183,7 +197,9 @@ fn hard_deny(class: HardDenyClass, policy: &Policy) -> Vec<Rule> {
             &["file-ioctl"],
             vec![Filter::IoctlCommand(0x8001_7472)],
         )],
-        HardDenyClass::Secrets => vec![deny(&["file-read*", "file-write*"], folded(class))],
+        HardDenyClass::Secrets => {
+            vec![deny(&["file-read*", "file-write*"], grouped(folded(class)))]
+        }
         // The names and their subtrees, then the git entries themselves: no
         // `.git` in any form, and no swapping a git directory that holds
         // control files (a rename carries the names inside it unchecked).
@@ -199,10 +215,12 @@ fn hard_deny(class: HardDenyClass, policy: &Policy) -> Vec<Rule> {
                 ),
             ),
         ],
-        HardDenyClass::Persistence => vec![deny(&["file-write*"], folded(class))],
+        HardDenyClass::Persistence => vec![deny(&["file-write*"], grouped(folded(class)))],
         // A path filter on a network operation matches Unix-socket addresses
         // only, by the socket a path resolves to.
-        HardDenyClass::ContainerEngines => vec![deny(&["network-outbound"], folded(class))],
+        HardDenyClass::ContainerEngines => {
+            vec![deny(&["network-outbound"], grouped(folded(class)))]
+        }
         HardDenyClass::KernelSurface
         | HardDenyClass::Namespaces
         | HardDenyClass::SocketFamilies => vec![],
@@ -215,13 +233,14 @@ const GROUP_MAX: usize = 960;
 
 /// `filters` with consecutive glob regular expressions joined into
 /// alternations of at most [`GROUP_MAX`] bytes. Expressions that start
-/// with "any directories" (`/(.*/)?`) or end with "and below" (`(/.*)?`)
+/// with "any directories" (`/(.*/)?`) or "in a home" (`/Users/*/`) or end with "and below" (`(/.*)?`)
 /// keep those parts once: `^/(.*/)?a(/.*)?$` and `^/(.*/)?b(/.*)?$` become
 /// `^/(.*/)?(a|b)(/.*)?$`. The same paths match (a glob's literal text has
 /// every regex character escaped, so no part holds a bare `|`); libsandbox
 /// compiles a few alternations much faster than many expressions.
 fn grouped(filters: Vec<Filter>) -> Vec<Filter> {
     const ANY_DIRS: &str = "/(.*/)?";
+    const HOMES: &str = "/[uU][sS][eE][rR][sS]/[^/]*/";
     const BELOW: &str = "(/.*)?";
     struct Group {
         prefix: &'static str,
@@ -250,10 +269,10 @@ fn grouped(filters: Vec<Filter>) -> Vec<Filter> {
             out.push(filter);
             continue;
         };
-        let (prefix, rest) = match body.strip_prefix(ANY_DIRS) {
-            Some(rest) => (ANY_DIRS, rest),
-            None => ("", body),
-        };
+        let (prefix, rest) = [ANY_DIRS, HOMES]
+            .into_iter()
+            .find_map(|start| Some((start, body.strip_prefix(start)?)))
+            .unwrap_or(("", body));
         let (suffix, part) = match rest.strip_suffix(BELOW) {
             Some(part) => (BELOW, part),
             None => ("", rest),
@@ -465,7 +484,7 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
     }
     // The run-marker block, last so no other rule overrides it: the run's
     // processes allow looking up the marker and deny every other name with
-    // the prefix (see `RUN_MARKER_PARAM`).
+    // the prefix (see `RUN_MARKER`).
     let mut marker = Vec::new();
     if policy.process.fork {
         allow.push((
@@ -481,7 +500,7 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
             Rule::new(
                 Effect::Deny,
                 &["mach-lookup"],
-                vec![Filter::GlobalNamePrefixParam(super::RUN_PREFIX_PARAM)],
+                vec![Filter::GlobalNamePrefix(super::RUN_PREFIX.into())],
             ),
             Decider::Setting("lifetime"),
         ));
@@ -489,7 +508,7 @@ pub(crate) fn emit(policy: &Policy, options: &LowerOptions) -> Result<Emitted, L
             Rule::new(
                 Effect::Allow,
                 &["mach-lookup"],
-                vec![Filter::GlobalNameParam(super::RUN_MARKER_PARAM)],
+                vec![Filter::GlobalName(super::RUN_MARKER.into())],
             ),
             Decider::Setting("lifetime"),
         ));
@@ -774,7 +793,7 @@ pub(super) fn lower(policy: &Policy, options: &LowerOptions) -> Result<SeatbeltP
 
     // Every value was checked by `push` or comes from a validated name, so
     // rendering cannot fail; a failure here is still reported, never ignored.
-    let marker = options.violations.then_some(super::RUN_MARKER_PARAM);
+    let marker = options.violations.then_some(super::RUN_MARKER);
     let rendered = sbpl::write_profile(marker, &rules).map_err(|e| {
         LowerError::Gaps(vec![super::CapabilityGap {
             construct: Construct::Hygiene,
@@ -797,4 +816,66 @@ pub(super) fn lower(policy: &Policy, options: &LowerOptions) -> Result<SeatbeltP
         hygiene: Hygiene::of(policy),
         run_marker,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::explain::regex::Regex;
+
+    /// Grouped expressions match a path exactly when one of the single
+    /// patterns does.
+    #[test]
+    fn grouping_changes_no_match() {
+        let regexes = |filters: &[Filter]| -> Vec<Regex> {
+            filters
+                .iter()
+                .map(|f| match f {
+                    Filter::Regex(r) => {
+                        assert!(r.len() <= 1024, "{}", r.len());
+                        Regex::new(r).unwrap_or_else(|| panic!("{r}"))
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        for class in [
+            HardDenyClass::Secrets,
+            HardDenyClass::TrustHandoff,
+            HardDenyClass::Persistence,
+            HardDenyClass::ContainerEngines,
+        ] {
+            let single = regexes(&folded(class));
+            let groups = regexes(&grouped(folded(class)));
+            assert!(groups.len() < single.len(), "{class:?}");
+            let mut hits = 0;
+            for pattern in crate::presets::patterns(class) {
+                let plain = pattern
+                    .as_str()
+                    .replace("/Users/*/", "/Users/alice/")
+                    .replace("/**/", "/w/d/")
+                    .replace("/**", "")
+                    .replace('*', "x");
+                let upper = plain.to_uppercase();
+                for path in [
+                    plain.clone(),
+                    upper,
+                    format!("{plain}/below/it"),
+                    format!("{plain}x"),
+                    format!("/w{plain}"),
+                    plain.replace("/Users/alice/", "/Users/alice/deeper/"),
+                    plain.replace("/Users/alice/", "/Users/"),
+                    plain.rsplit_once('/').map_or("", |(p, _)| p).to_string(),
+                ] {
+                    let by = |set: &[Regex]| set.iter().any(|r| r.is_match(path.as_bytes()));
+                    assert_eq!(by(&groups), by(&single), "{class:?} {path}");
+                    hits += usize::from(by(&single));
+                }
+            }
+            assert!(
+                hits >= 2 * crate::presets::patterns(class).len(),
+                "{class:?}"
+            );
+        }
+    }
 }

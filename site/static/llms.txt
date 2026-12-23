@@ -42,7 +42,7 @@ Install: `cargo add procage` (Rust), `pip install procage` (Python 3.11+), `npm 
 
 ## Help
 
-- [FAQ](https://hupe1980.github.io/procage/docs/faq/): Answers about procage: sandboxing a subprocess from Rust, Python or Node.js, root, Linux tiers, sandbox-exec, bubblewrap, Docker, syscalls, egress, AI agents.
+- [FAQ](https://hupe1980.github.io/procage/docs/faq/): Answers about procage: sandboxing a subprocess from Rust, Python or Node.js, overhead, a sandbox-exec alternative, Docker, bubblewrap, egress, AI agents.
 
 ## Optional
 

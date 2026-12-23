@@ -211,6 +211,7 @@ fn golden() {
         variants!(EscapeError;
             NotUtf8 => [EscapeError::NotUtf8 { at: 5 }],
             ControlCharacter => [EscapeError::ControlCharacter { at: 5, byte: 0x1b }],
+        Reserved => [EscapeError::Reserved],
         ),
     );
     g.all(

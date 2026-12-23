@@ -1449,6 +1449,12 @@ fn killing_the_child_by_its_id_ends_the_program() {
         assert_eq!(status.and_then(|s| s.signal()), Some(9), "{tier}");
         // Without process file descriptors the helper's death ends a T1 run.
         let whole = tier == Tier::T1 && probe().pidfd_errno.is_some();
+        // The kernel does that after the helper is reaped, so wait for it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while whole && testing::alive(sleeper) {
+            assert!(Instant::now() < deadline, "{tier}: {sleeper} survived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(testing::alive(sleeper), !whole, "{tier}");
         child.kill().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -3347,6 +3353,9 @@ fn ending_runs_signals_no_stranger() {
                 sentinels
             })
         };
+        // Judged only once the sentinels are ended: a panic here would leave
+        // them running.
+        let mut failed = Vec::new();
         for _ in 0..runs {
             let mut sh = Command::new("/bin/sh");
             sh.args([
@@ -3356,12 +3365,15 @@ fn ending_runs_signals_no_stranger() {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-            let mut child = cage.spawn(&mut sh).unwrap();
-            child.kill().unwrap();
+            let ended = cage.spawn(&mut sh).map(|mut child| child.kill());
+            if !matches!(ended, Ok(Ok(()))) {
+                failed.push(format!("{ended:?}"));
+            }
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut sentinels = churn.join().unwrap();
         assert!(!sentinels.0.is_empty());
+        assert!(failed.is_empty(), "{tier}: {failed:?}");
         while let Some(mut s) = sentinels.0.pop() {
             let pid = s.id();
             Command::new("/bin/sh")

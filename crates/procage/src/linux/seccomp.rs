@@ -8,9 +8,9 @@
 //! so every jump stays short. Everything else is allowed.
 
 use procage_policy::linux::{
-    AF_INET, AF_INET6, AF_UNIX, Action, CLONE_NEW_ANY, CLONE_THREAD, Condition, IPPROTO_TCP,
-    NEWEST_SYSCALL, O_ACCMODE, O_TRUNC, SOCK_STREAM, SOCK_TYPE_MASK, SeccompRule, Syscall,
-    SyscallArch,
+    AF_INET, AF_INET6, AF_UNIX, Action, CLONE_NEW_ANY, CLONE_THREAD, Condition, F_SETOWN,
+    IPPROTO_TCP, NEWEST_SYSCALL, O_ACCMODE, O_TRUNC, SIGN_BIT, SOCK_STREAM, SOCK_TYPE_MASK,
+    SeccompRule, Syscall, SyscallArch,
 };
 
 /// One classic BPF instruction (`struct sock_filter`).
@@ -173,6 +173,15 @@ fn body(condition: &Condition, deny: Insn) -> Result<Vec<Insn>, String> {
             vec![ld(arg(u32::from(*n))), insn(JSET_K, 0, 1, *mask), deny]
         }
         Condition::ArgIn { arg: n, values } if *n < 6 => any_of(u32::from(*n), values)?,
+        Condition::FileOwnerGroup => vec![
+            // `ld command; jeq F_SETOWN -> next, else past the block; ld
+            // owner; jset the sign -> deny, else past it`
+            ld(arg(1)),
+            insn(JEQ_K, 0, 3, F_SETOWN),
+            ld(arg(2)),
+            insn(JSET_K, 0, 1, SIGN_BIT),
+            deny,
+        ],
         Condition::TruncWithoutWrite { flags_arg } => {
             // `ld flags; and O_TRUNC|O_ACCMODE; jeq O_TRUNC (read-only) or
             // O_TRUNC|3 (no access) -> deny`
@@ -512,6 +521,20 @@ mod tests {
                 }
             }
             assert!(allowed > 0);
+        }
+        let r = rule(Syscall::Fcntl, Condition::FileOwnerGroup);
+        let prog = build(std::slice::from_ref(&r), None, &NATIVE, false).unwrap();
+        // 9 is `F_GETOWN`.
+        for command in [F_SETOWN, 4, 9] {
+            for owner in [0i32, 1, i32::MAX, -1, -4242, i32::MIN] {
+                // As a C `int` arrives: zero- or sign-extended.
+                for raw in [u64::from(owner.cast_unsigned()), i64::from(owner) as u64] {
+                    let args = [3, u64::from(command), raw, 0, 0, 0];
+                    let filtered = run(&prog, &call(Syscall::Fcntl, args)) == EPERM;
+                    assert_eq!(r.condition.matches(&args), filtered, "{command} {owner}");
+                    assert_eq!(filtered, command == F_SETOWN && owner < 0);
+                }
+            }
         }
         let mask = procage_policy::linux::MSG_FASTOPEN;
         for (syscall, n) in [

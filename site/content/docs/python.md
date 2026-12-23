@@ -39,9 +39,22 @@ Custom policies are written as JSON documents, not built in Python.
 
 ## Cages
 
-`Cage(policy, violations=False, relax=(), accept_spawn_snapshot=False, allow=(), policy_in_receipt=False, cgroup=None, decide=None, decide_timeout=30.0, decide_local=False)` lowers the policy for this host. A policy the host cannot enforce raises `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it; the message lists them (`hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it`). Nothing is accepted unless passed or named in the policy's `accept` (`policy.accept`; presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). `relax` accepts named relaxations (`leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit`, `no-run-memory-limit`, `waive:<class>`) and applies only those the host needs; `cage.relaxed` lists them. On Linux pass `accept_spawn_snapshot=True` for the masks taken from the file system at spawn, and on tier T2 `relax=["waive:trust-handoff"]` for the workspace presets. `allow` accepts approximations by construct name, such as `allow=["exec-program"]` for `"exec": "program"` on Linux (see [which exec setting](@/docs/policies.md#which-exec-setting)). `policy_in_receipt=True` puts the policy into each run's receipt (by default only its digest). `cgroup` names your cgroup v2 directory on Linux, for a [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run). See [fitting](@/docs/fitting.md).
+`Cage(policy, **options)` lowers the policy for this host. A policy the host cannot enforce raises `CapabilityGapError`, whose `gaps` name each construct and, in `accept`, the option that would accept it (`hd-trust-handoff: Cage(..., relax=["waive:trust-handoff"]) accepts it`). Nothing is accepted unless passed or named in the policy's `accept` (presets accept `grant-tmpdir`, so `agent_readonly` needs no option on Linux). See [fitting](@/docs/fitting.md).
 
-`decide=fn` asks `fn(flow)`, once per host, port and run, about each flow of a proxied policy its allowlist does not allow; `flow` is a `procage.Flow` (`host`, `port`, `protocol`, `run`). Only `True` within `decide_timeout` seconds (30) allows; `False`, another value, an exception or the timeout denies. `decide_local=True` offers it [loopback and private addresses](@/docs/proxy.md#deciding-local-addresses) too. `fn` runs on a thread of its own with the GIL held; `procage.run(policy, ..., decide=fn)` passes it to the cage it makes. See [deciding each flow](@/docs/proxy.md#deciding-each-flow).
+| Option | Effect |
+|---|---|
+| `violations=True` | Records what the sandbox denied ([violations](@/docs/violations.md)) |
+| `relax=[name]` | Accepts named relaxations and applies those the host needs (`cage.relaxed`): `leave-out-protect`, `leave-out-hide`, `no-unix-sockets`, `signals-same-user`, `no-loopback`, `no-data-limit`, `no-run-memory-limit`, `waive:<class>`. The workspace presets need `waive:trust-handoff` on Linux tier T2 |
+| `accept_spawn_snapshot=True` | Accepts the masks Linux takes from the file system at spawn |
+| `allow=[construct]` | Accepts approximations by name, such as `"exec-program"` for `"exec": "program"` on Linux ([which exec setting](@/docs/policies.md#which-exec-setting)) |
+| `policy_in_receipt=True` | Puts the policy into each run's receipt, not only its digest |
+| `cgroup=dir` | Your cgroup v2 directory, for a [memory limit for the run](@/docs/linux.md#memory-limit-for-the-run) (Linux) |
+| `profile_cache=dir` | Keeps compiled policies on disk, for programs that run one command and exit (macOS). [Who can write it decides what your runs may do](@/docs/macos.md#profile-cache) |
+| `decide=fn` | `fn(flow)` is asked about each flow the allowlist does not allow, once per host, port and run; `flow` is a `procage.Flow` (`host`, `port`, `protocol`, `run`). Only `True` allows ([deciding each flow](@/docs/proxy.md#deciding-each-flow)) |
+| `decide_timeout=30.0` | Seconds an answer may take; after it, the flow is denied |
+| `decide_local=True` | Offers `decide` [loopback and private addresses](@/docs/proxy.md#deciding-local-addresses) too |
+
+`fn` runs on a thread of its own with the GIL held; `procage.run(policy, ..., decide=fn)` passes it to the cage it makes.
 
 `cage.explain(op, path, grants=None)` says why a child may or may not `read`, `write` or `exec` `path` as the file is now: `{"decision", "by", "caveat", "remedy"}`, the deciding rule and, for a denial, the narrowest change. Show it to the user; never relay it into the cage.
 

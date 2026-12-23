@@ -571,6 +571,12 @@ fn child_entry() {
             };
             format!("{} {}", try_in_child("setsid"), try_in_child("setpgid"))
         }
+        "fork-chain" => {
+            testing::fork_chain(Duration::from_secs(10)).unwrap();
+            println!("procage-result: started");
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         // An intermediate starts a sleeper in its own session (or, with
         // `group-`, its own process group) and exits; the sleeper is
         // reparented away from this child. The sleeper inherits the pipe,
@@ -1843,6 +1849,38 @@ fn r23_a_double_forked_descendant_dies_with_the_run() {
     }
 }
 
+/// A chain of processes that each leave the process group, start the next
+/// one and exit at once: whatever is looked at has a successor already.
+/// Ending the run ends the chain, every time.
+#[test]
+fn r23_a_fork_chain_dies_with_the_run() {
+    for tier in tiers() {
+        let mut p = policy();
+        p.process.fork = true;
+        let cage = cage(&p, tier);
+        for round in 0..100 {
+            let mut child = cage.spawn(&mut child_command("fork-chain")).unwrap();
+            let mut stdout = std::io::BufReader::new(child.take_stdout().unwrap());
+            let mut line = String::new();
+            while !line.contains("procage-result: started") {
+                line.clear();
+                assert_ne!(stdout.read_line(&mut line).unwrap(), 0, "no chain");
+            }
+            let start = Instant::now();
+            child.kill().unwrap();
+            let took = start.elapsed();
+            // Every link holds the pipe: its end means none is left.
+            let start = Instant::now();
+            std::io::copy(&mut stdout, &mut std::io::sink()).unwrap();
+            let outlived = start.elapsed();
+            assert!(
+                outlived < Duration::from_secs(1),
+                "{tier}, round {round}: after a kill of {took:?} the chain lived {outlived:?} more"
+            );
+        }
+    }
+}
+
 /// A descendant left by a child that exited and was waited for before the
 /// run ended dies when the handle is dropped.
 #[test]
@@ -2028,6 +2066,60 @@ fn r25_other_processes_are_opaque() {
             [EACCES.to_string().as_str(), "ok", "ok"],
             "{tier}: {got}"
         );
+    }
+}
+
+/// A file cannot signal for the program what the program may not: whoever is
+/// made its owner (`F_SETOWN`) gets the signal chosen with `F_SETSIG` when it
+/// is ready, no signal call involved. Under `Signals::None` no owner can be
+/// set; under `SelfAndChildren` no process group (Landlock's signal scope let
+/// every member of the caller's group be reached, CVE-2026-72183) and no
+/// process outside the run.
+#[test]
+fn r25_a_file_owner_carries_no_signal_out_of_the_run() {
+    use std::os::unix::process::CommandExt;
+    let kernel = abi();
+    for signals in [
+        procage::policy::Signals::None,
+        procage::policy::Signals::SelfAndChildren,
+    ] {
+        if signals == procage::policy::Signals::SelfAndChildren
+            && kernel < 6
+            && !net_supervisor("r25 file owner")
+        {
+            continue;
+        }
+        let mut p = policy();
+        p.process.fork = true;
+        // The program may join another process group of the caller's session.
+        p.process.lifetime = Lifetime::Tree;
+        p.process.signals = signals;
+        p.tty = Tty::Inherit;
+        let cage = cage(&p, Tier::T2);
+        for group in [false, true] {
+            // Leads a group of its own in this session.
+            let mut stranger = Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let sign = if group { "-" } else { "" };
+            let action = format!("sig:file|{sign}{}|15", stranger.id());
+            let got = run_in(&cage, &action, &SpawnArgs::new());
+            std::thread::sleep(Duration::from_millis(50));
+            let ended = stranger.try_wait().unwrap();
+            let _ = stranger.kill();
+            let _ = stranger.wait();
+            assert!(
+                ended.is_none(),
+                "{signals:?}, group {group}: the file ended the stranger"
+            );
+            // Landlock takes a process outside the run as the owner and
+            // sends it nothing.
+            if group || signals == procage::policy::Signals::None {
+                assert_eq!(got, EPERM.to_string(), "{signals:?}, group {group}");
+            }
+        }
     }
 }
 

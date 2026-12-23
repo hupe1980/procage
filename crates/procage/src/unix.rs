@@ -6,8 +6,44 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use procage_policy::{EnvPolicy, Rlimits};
+
+/// How long [`sweep_for`] goes on by default before it gives up.
+pub(crate) const SWEEP: Duration = Duration::from_secs(2);
+
+/// Repeats `look`, which kills the processes of a run that it finds, until
+/// one is clear (`true`): it saw no process of the run, alive or newly dead,
+/// and no process that was gone when it was examined and may have been one.
+///
+/// "None found" is not "none left". A listing is a moment; a process in it
+/// may start another one and exit before it is examined. The new process is
+/// not in the listing, and the old one is no longer there to be recognised.
+/// Only another look, whose listing began after that death, can say whether
+/// it left a successor. However many looks in a row leave the question open,
+/// they do not answer it: on a loaded host a chain of short-lived processes
+/// is missed again and again.
+///
+/// Fails when no look was clear within `limit` (it takes one at least):
+/// something keeps starting processes faster than they are killed.
+pub(crate) fn sweep_for(
+    limit: Duration,
+    mut look: impl FnMut() -> io::Result<bool>,
+) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        let last = start.elapsed() >= limit;
+        if look()? {
+            return Ok(());
+        }
+        if last {
+            return Err(io::Error::other(
+                "processes of the run may be left: they start faster than they are killed",
+            ));
+        }
+    }
+}
 
 /// Sets the command's environment to what the policy yields (see
 /// [`crate::hygiene::environment`]); returns the names the passthrough
@@ -336,6 +372,17 @@ impl Drop for TmpdirGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sweep_ends_only_with_a_clear_look() {
+        let mut looks = [false, false, true, false].into_iter();
+        sweep_for(Duration::MAX, || Ok(looks.next().unwrap())).unwrap();
+        assert_eq!(looks.len(), 1);
+        assert!(sweep_for(Duration::from_millis(5), || Ok(false)).is_err());
+        // Out of time, the last look still counts.
+        sweep_for(Duration::ZERO, || Ok(true)).unwrap();
+        assert!(sweep_for(SWEEP, || Err(io::ErrorKind::NotFound.into())).is_err());
+    }
 
     #[test]
     fn programs_are_found_as_execvp_finds_them() {

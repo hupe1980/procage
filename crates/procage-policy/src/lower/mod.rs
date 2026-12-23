@@ -506,7 +506,7 @@ pub struct LowerOptions {
     /// The most rules a Seatbelt profile may have (default 2,000).
     pub max_rules: usize,
     /// Whether denials are reported: every deny rule but the run-marker
-    /// block carries a message naming the run ([`RUN_MARKER_PARAM`]) and
+    /// block carries a message naming the run ([`RUN_MARKER`]) and
     /// the rule's kind ([`crate::sbpl::DenyReason`]). Off, the profile is
     /// exactly the one without reporting.
     pub violations: bool,
@@ -633,20 +633,24 @@ pub struct SeatbeltPlan {
     pub waivers: Vec<HardDenyClass>,
     /// Environment, limits and terminal, unchanged from the policy.
     pub hygiene: Hygiene,
-    /// Whether the profile ends with the run-marker block, whose parameters
-    /// [`RUN_PREFIX_PARAM`] and [`RUN_MARKER_PARAM`] the spawn backend binds
-    /// (they are not in `params`).
+    /// Whether the profile has the run-marker block, which names
+    /// [`RUN_MARKER`]: the policy lets the program fork.
     pub run_marker: bool,
 }
 
-/// The parameter for the run-marker prefix: the profile denies looking up
-/// any service name that starts with it.
-pub const RUN_PREFIX_PARAM: &str = "procage-run-prefix";
+/// What every run marker starts with. A forking policy's profile denies
+/// looking up any service name that starts with it, except its own marker.
+pub const RUN_PREFIX: &str = "org.procage.run.";
 
-/// The parameter for the run marker, a name starting with the prefix that the
-/// profile allows looking up. No service registers it; a process's sandbox
-/// allowing it marks the process as one of the run's.
-pub const RUN_MARKER_PARAM: &str = "procage-run-marker";
+/// The placeholder for the run marker in a profile: the prefix and 32 zeros.
+/// The profile allows looking up this name (no service registers it), and
+/// with violation reporting every denial's message starts with it. procage
+/// compiles the profile once and writes each run's own marker, 32 other
+/// hexadecimal digits, over the placeholder in a copy of the compiled bytes;
+/// a process whose sandbox allows a run's marker is one of the run's. No
+/// value of a policy may contain it
+/// ([`EscapeError::Reserved`]).
+pub const RUN_MARKER: &str = "org.procage.run.00000000000000000000000000000000";
 
 /// The path every macOS profile denies reading with its last rule, quietly.
 /// Each child opens it after applying the profile and runs its program only

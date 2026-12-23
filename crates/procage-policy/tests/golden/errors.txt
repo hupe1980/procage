@@ -64,6 +64,9 @@ EscapeError::NotUtf8
 EscapeError::ControlCharacter
   plain: value contains control character 0x1b at byte offset 5
 
+EscapeError::Reserved
+  plain: value contains "org.procage.run.00000000000000000000000000000000", which procage reserves for run markers
+
 ElfError::Truncated
   plain: unreadable program headers
 

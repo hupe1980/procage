@@ -47,7 +47,7 @@ pub(crate) fn end_session(pid: u32) {
     if let Ok(pid) = libc::pid_t::try_from(pid)
         && pid > 1
     {
-        child::kill_session(pid);
+        let _ = child::kill_session(pid);
     }
 }
 
@@ -1902,6 +1902,12 @@ pub mod testing {
         sys::plant_before_spawn(cmd, planned, aside, replacement, link)
     }
 
+    /// A chain of processes that each start the next one and exit at once,
+    /// for `lasting`, holding the caller's standard output open.
+    pub fn fork_chain(lasting: std::time::Duration) -> std::io::Result<()> {
+        sys::fork_chain(lasting)
+    }
+
     /// Spawns `/bin/sleep 30`, in a new session when `setsid`.
     pub fn spawn_sleeper(setsid: bool) -> std::io::Result<u32> {
         sys::spawn_sleeper(setsid)
@@ -1999,7 +2005,9 @@ pub mod testing {
     /// `SI_USER`), `pidfd` (`pidfd_open`, `pidfd_send_signal`),
     /// `pidfd-group` (with `PIDFD_SIGNAL_PROCESS_GROUP`); or of making
     /// `pid` the owner of a pipe: `setown` (`F_SETOWN`, negative: a process
-    /// group), `setown-ex` (`F_SETOWN_EX`), `fiosetown` (`FIOSETOWN`).
+    /// group), `setown-ex` (`F_SETOWN_EX`), `fiosetown` (`FIOSETOWN`); or
+    /// of a file that sends `signal` to `pid` (negative: a process group,
+    /// joined first) and is made ready: `file`.
     pub fn signal_errno(call: &str, pid: i32, signal: i32) -> i32 {
         sys::signal_errno(call, pid, signal)
     }

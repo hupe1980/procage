@@ -28,6 +28,8 @@ let options = CageOptions::default().with_link_audit(LinkAudit::Report);
 
 Names that all lie inside the protected set are not findings (GnuPG's lock files, for example). Large application data and privacy-guarded folders (browser profiles, Mail, Messages, Safari, Cookies) are not examined. No such name can be made during a run: Seatbelt, Landlock and the T1 mounts refuse it. `LinkAudit::Off` turns the check off.
 
+The check costs about 0.5 ms per spawn on macOS, more with many files in the protected places. A cage that writes nothing and reads no file of yours (say, `Base::System` and one input file you just made) gains next to nothing from it: a second name of a protected file would have to lie in a system or tool directory. There `LinkAudit::Off` is right. As soon as the policy reads or writes a tree of yours, keep the check: caching its result would not be safe, since a new hard link changes neither the file's contents nor its modification time.
+
 A store whose files are never rewritten in place can be exempted by name. A local `git clone` hard-links its objects to the source repository's, which with `.git` protected refuses every spawn:
 
 ```rust

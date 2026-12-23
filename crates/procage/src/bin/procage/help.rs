@@ -62,6 +62,9 @@ Run:
                          which limits.run_memory_bytes needs; a relative
                          path starts at this process's cgroup (.. in a
                          systemd service with DelegateSubgroup=)
+  --profile-cache DIR    macOS: keep compiled policies in DIR, so that later
+                         runs start faster. DIR must be yours alone: who can
+                         write it decides what your runs may do
   --no-violations        Do not record denials
   --receipt FILE         Write the run's receipt (JSON) to FILE
   --report FILE          Write the run report (JSON) to FILE
@@ -105,6 +108,7 @@ Options:
   --relax NAME           Accept a relaxation (see procage help run)
   --accept CONSTRUCT     Accept an approximation (see procage help run)
   --cgroup DIR           The runs' cgroup directory (see procage help run)
+  --profile-cache DIR    Keep compiled policies in DIR (see procage help run)
   --json                 One JSON document on standard output
   -h, --help             Print this help
 
@@ -132,6 +136,7 @@ Options:
   --relax NAME           Accept a relaxation (see procage help run)
   --accept CONSTRUCT     Accept an approximation (see procage help run)
   --cgroup DIR           The runs' cgroup directory (see procage help run)
+  --profile-cache DIR    Keep compiled policies in DIR (see procage help run)
   --json                 One JSON document on standard output
   -h, --help             Print this help
 

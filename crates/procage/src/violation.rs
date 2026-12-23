@@ -671,8 +671,8 @@ mod tests {
         assert_eq!(Other.to_string(), "other");
     }
 
-    const M: &str = "org.procage.run.1f.0123456789abcdef.3";
-    const OTHER: &str = "org.procage.run.1f.0123456789abcdef.4";
+    const M: &str = "org.procage.run.0000001f0123456789ab000000000003";
+    const OTHER: &str = "org.procage.run.0000001f0123456789ab000000000004";
 
     fn now() -> SystemTime {
         SystemTime::UNIX_EPOCH

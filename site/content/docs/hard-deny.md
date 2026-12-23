@@ -87,6 +87,7 @@ An entry is a location a common tool reads automatically on a routine action (op
 | home `.codeium/windsurf/hooks.json`, `.codeium/windsurf/mcp_config.json`, `.config/devin/config.json`, `.config/devin/mcp_config.json` | Windsurf, Devin Desktop | docs.devin.ai/desktop | hooks, MCP `command` |
 | home `.config/husky` | husky 9 | husky source | `init.sh`, sourced before every hook |
 | home `.copilot/hooks`, `.copilot/settings.json`, `.copilot/config.json`, `.copilot/mcp-config.json`, `.copilot/installed-plugins` | GitHub Copilot CLI | docs.github.com (hooks reference) | hooks, MCP `command`, plugins; `config.json` holds the trusted folders |
+| `procage-profiles` | procage | [the profile cache](@/docs/macos.md#profile-cache) | compiled profiles a later run applies |
 
 In the home, a tool's directory that also holds sessions, logs or packages (`~/.copilot`, `~/.config/opencode`) is named by the files and directories that start programs, so the link check before each spawn stays small; packages installed there (`node_modules`) are left to the harness like a workspace's.
 

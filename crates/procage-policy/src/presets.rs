@@ -210,6 +210,8 @@ pub const HANDOFF_ANYWHERE: &[&str] = &[
     ".zed",
     "opencode.json",
     "opencode.jsonc",
+    // procage's own profile cache (`CageOptions::with_profile_cache`).
+    "procage-profiles",
     // Dev containers: `initializeCommand` runs on the host.
     ".devcontainer",
     ".devcontainer.json",

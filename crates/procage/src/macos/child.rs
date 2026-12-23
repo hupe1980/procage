@@ -37,11 +37,9 @@ pub struct Child {
     pid: u32,
     dropped_env: Vec<String>,
     tmpdir: Option<PathBuf>,
-    /// The run's slots (run marker, proxy), until the run ended.
+    /// The run's marker and proxy slot, until the run ended.
     lease: Option<Lease>,
     reporting: Reporting,
-    /// A fence of the run's record failed: its marker slot is retired.
-    undelivered: bool,
     /// The run's proxy did not stop in time: its listener slot is retired.
     #[cfg(feature = "proxy")]
     proxy_late: bool,
@@ -79,7 +77,6 @@ impl Child {
             tmpdir,
             lease: Some(lease),
             reporting,
-            undelivered: false,
             #[cfg(feature = "proxy")]
             proxy_late: false,
             ended: None,
@@ -167,11 +164,11 @@ impl Child {
     /// a later call or the drop of the handle tries again; the drop hands it
     /// to a reaper thread rather than block.
     ///
-    /// Fails when processes of the run are still found after 64 rounds of
-    /// search and kill (the error names them; for example a process running
-    /// as another user after executing a set-user-id program). Between a
-    /// process being found and killed, it could exit and its pid be reused;
-    /// macOS has no process handle that would close that window.
+    /// Fails when two seconds of search and kill did not show that none is
+    /// left (the error names those found last): a program that keeps
+    /// starting processes and exiting cannot make the search miss one.
+    /// Between a process being found and killed, it could exit and its pid
+    /// be reused; macOS has no process handle that would close that window.
     pub fn kill(&mut self) -> io::Result<()> {
         self.signal()?;
         // Reaped first, the child no longer shows up in the marker search.
@@ -245,21 +242,21 @@ impl Child {
             _ => Ok(()),
         };
         // Every denial of the run must have arrived before its marker can tag
-        // another run's; without a fence the slot is retired instead.
-        self.undelivered |= !self.finish_record();
+        // another run's.
+        let delivered = self.finish_record();
         ended?;
-        // No process of the run is left: another run may have its slots. A
-        // child not reaped in time may still carry the marker: its slot is
-        // retired.
+        // No process of the run is left: another run may have its marker and
+        // its proxy slot. A child not reaped in time may still carry the one
+        // and connect to the other: both are retired.
         let reaped = !matches!(&waited, Err(e) if e.kind() == io::ErrorKind::TimedOut);
         if let Some(lease) = self.lease.take() {
-            lease.end(!self.undelivered && reaped, proxy_clean);
+            lease.end(reaped && delivered, reaped && proxy_clean);
         }
         waited
     }
 
-    /// Fences the run's record, marks it complete and stops routing to it;
-    /// `true` without a record or when the fence passed.
+    /// Fences the run's record, marks it complete when the fence passed, and
+    /// stops routing to it; `true` without a record or when the fence passed.
     fn finish_record(&mut self) -> bool {
         let Some(record) = self.reporting.record.take() else {
             return true;
@@ -330,8 +327,7 @@ impl Child {
     }
 
     /// Gives up lifetime control: the child keeps running after this handle
-    /// is gone. The private temporary directory, if any, is left in place,
-    /// and the run's marker is never given to another run of this process.
+    /// is gone. The private temporary directory, if any, is left in place.
     pub fn detach(self) -> std::process::Child {
         match self.release() {
             Proc::Std(c) => c,
@@ -346,7 +342,7 @@ impl Child {
             violations::unregister(run.marker());
         }
         self.reporting.record = None;
-        // Retires the run's slots: a process of the run may live on.
+        // Retires the run's proxy slot: a process of the run may live on.
         self.lease = None;
         self.inner
             .take()

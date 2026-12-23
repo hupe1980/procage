@@ -110,18 +110,28 @@ fn supervised_signals() -> Vec<SeccompRule> {
         },
         ..supervise(Syscall::Fcntl)
     });
-    rules.push(deny_if(
-        Syscall::Fcntl,
-        Condition::ArgIn {
-            arg: 1,
-            values: vec![F_SETOWN_EX],
-        },
-    ));
-    rules.push(deny_if(
-        Syscall::Ioctl,
-        Condition::IoctlCommand(vec![FIOSETOWN, SIOCSPGRP]),
-    ));
+    rules.extend(owner_in_memory());
     rules
+}
+
+/// Refuses every call that names a file's owner in memory, which no filter
+/// can read: `F_SETOWN_EX`, `FIOSETOWN` and `SIOCSPGRP`. A file's owner gets
+/// the signal the program chose with `F_SETSIG` whenever the file is ready:
+/// a way to signal without a signal call.
+fn owner_in_memory() -> [SeccompRule; 2] {
+    [
+        deny_if(
+            Syscall::Fcntl,
+            Condition::ArgIn {
+                arg: 1,
+                values: vec![F_SETOWN_EX],
+            },
+        ),
+        deny_if(
+            Syscall::Ioctl,
+            Condition::IoctlCommand(vec![FIOSETOWN, SIOCSPGRP]),
+        ),
+    ]
 }
 
 /// Why `Exec::Program` is an approximation on Linux.
@@ -696,6 +706,12 @@ pub(super) fn lower(
             if ledger.outcome(Construct::SignalsSelfAndChildren, Outcome::Exact, None, "") {
                 if abi >= 6 {
                     landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
+                    // The scope checks a file's owner that is a process.
+                    // For a process group the caller is in, kernels before
+                    // 7.2 (and unpatched stable ones) reach every member,
+                    // outside the run too (CVE-2026-72183): no group.
+                    seccomp.push(deny_if(Syscall::Fcntl, Condition::FileOwnerGroup));
+                    seccomp.extend(owner_in_memory());
                 } else if namespaces.is_some_and(|ns| ns.pid) {
                     // The run's PID namespace keeps signals within it.
                 } else {
@@ -710,6 +726,19 @@ pub(super) fn lower(
         Signals::None => {
             ledger.outcome(Construct::SignalsNone, Outcome::Exact, None, "");
             seccomp.extend(SIGNAL_CALLS.iter().cloned().map(deny));
+            // Nor through a file's owner, whoever it is.
+            seccomp.push(deny_if(
+                Syscall::Fcntl,
+                Condition::ArgIn {
+                    arg: 1,
+                    values: vec![F_SETOWN],
+                },
+            ));
+            seccomp.extend(owner_in_memory());
+            // Whatever else may send one stays within the run.
+            if abi >= 6 {
+                landlock.scopes = Scopes(landlock.scopes.0 | Scopes::SIGNAL.0);
+            }
         }
     }
     landlock.scopes = Scopes(landlock.scopes.0 | (scopes(abi).0 & Scopes::ABSTRACT_UNIX_SOCKET.0));

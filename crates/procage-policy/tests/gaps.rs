@@ -682,8 +682,25 @@ fn signals_stay_within_the_run_below_abi_6_on_both_tiers() {
         assert!(at6.landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0);
         // Every T1 spawn runs in a PID namespace of its own anyway.
         assert_eq!(at6.namespaces.is_some_and(|ns| ns.pid), tier == Tier::T1);
-        // Landlock does it: nothing is trapped.
-        assert!(signal_rules(&at6).is_empty(), "{tier}");
+        // Landlock does it: nothing is trapped, and what its scope let
+        // through (CVE-2026-72183) is refused.
+        let mut want = owner_in_memory();
+        want.push(("fcntl FileOwnerGroup".to_string(), linux::Action::Eperm));
+        want.sort();
+        assert_eq!(signal_rules(&at6), want, "{tier}");
+        // No signals: no call that sends one, and no file that would.
+        let mut none = p.clone();
+        none.process.signals = Signals::None;
+        for abi in [1, 5, 6, 8] {
+            let plan = linux_plan(&none, target(abi)).unwrap();
+            let scoped = plan.landlock.scopes.0 & linux::Scopes::SIGNAL.0 != 0;
+            assert_eq!(scoped, abi >= 6, "ABI {abi}");
+            let want: Vec<_> = supervised_signals()
+                .into_iter()
+                .map(|(rule, _)| (rule, linux::Action::Eperm))
+                .collect();
+            assert_eq!(signal_rules(&plan), want, "ABI {abi}");
+        }
         let mut q = p.clone();
         q.process.signals = Signals::SameUser;
         for abi in [1, 5, 8] {
@@ -721,13 +738,18 @@ fn signal_rules(plan: &linux::LinuxPlan) -> Vec<(String, linux::Action)> {
     rules
 }
 
+fn owner_in_memory() -> Vec<(String, linux::Action)> {
+    let eperm = linux::Action::Eperm;
+    vec![
+        ("fcntl ArgIn { arg: 1, values: [15] }".to_string(), eperm),
+        ("ioctl IoctlCommand([35073, 35074])".to_string(), eperm),
+    ]
+}
+
 fn supervised_signals() -> Vec<(String, linux::Action)> {
-    use linux::Action::{Eperm, Supervise};
-    let mut want = vec![
-        ("fcntl ArgIn { arg: 1, values: [8] }".to_string(), Supervise),
-        ("fcntl ArgIn { arg: 1, values: [15] }".to_string(), Eperm),
-        ("ioctl IoctlCommand([35073, 35074])".to_string(), Eperm),
-    ];
+    use linux::Action::Supervise;
+    let mut want = vec![("fcntl ArgIn { arg: 1, values: [8] }".to_string(), Supervise)];
+    want.extend(owner_in_memory());
     for call in [
         "kill",
         "pidfd_send_signal",

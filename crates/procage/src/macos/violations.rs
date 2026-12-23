@@ -142,7 +142,6 @@ impl Monitor {
         for binary in [SH, LOG] {
             trusted(binary)?;
         }
-        fence_bytecode()?;
         let prefix = lifetime::prefix();
         // The prefix is hex digits and dots: nothing to escape.
         let predicate = format!("sender == \"Sandbox\" AND eventMessage CONTAINS \"{prefix}\"");
@@ -171,6 +170,8 @@ impl Monitor {
                 let _ = child.wait();
             })
             .map_err(|e| format!("cannot start the reader thread: {e}"))?;
+        // Compiled while the stream connects.
+        fence_bytecode()?;
         if let Some(seen) = self.ping(generation, READY, STARTING) {
             if seen {
                 let mut state = self.state();
@@ -254,11 +255,6 @@ fn trusted(path: &str) -> Result<(), String> {
     }
 }
 
-/// The message of a fence's denial.
-fn fence_marker() -> String {
-    format!("{}fence", lifetime::prefix())
-}
-
 /// The fence profile, compiled once: everything denied, with the fence
 /// marker as the message.
 fn fence_bytecode() -> Result<Arc<[u8]>, String> {
@@ -268,7 +264,7 @@ fn fence_bytecode() -> Result<Arc<[u8]>, String> {
             let lib = super::libsandbox().map_err(|e| e.to_string())?;
             let profile = format!(
                 "(version 1)\n(deny default (with message \"{}\"))\n",
-                fence_marker()
+                lifetime::fence_marker()
             );
             lib.compile(&profile, &[])
                 .map(Arc::from)
@@ -305,7 +301,7 @@ fn make_fence() -> Option<u32> {
 
 /// The reader thread of one helper.
 fn read(generation: u64, stdout: std::process::ChildStdout, mut stderr: std::process::ChildStderr) {
-    let fence = fence_marker();
+    let fence = lifetime::fence_marker();
     let m = monitor();
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
