@@ -792,7 +792,11 @@ impl Cage {
                 crate::proxied::set_env(command, &addrs);
                 (
                     Some(parent_end),
-                    Some(sys::Bridge::new(ports, child_end, run_names.is_some())),
+                    Some(sys::Bridge::new(
+                        ports,
+                        child_end,
+                        run_names.is_some().then(transparent::routes),
+                    )),
                 )
             }
             _ => (None, None),
@@ -2072,6 +2076,14 @@ pub mod testing {
     /// or 0 when it got through.
     pub fn net_errno(kind: &str, port: u16) -> i32 {
         sys::net_errno(kind, port)
+    }
+
+    /// A TCP connection to `ip:port` on a socket limited to IPv6.
+    pub fn connect_only_v6(
+        ip: std::net::Ipv6Addr,
+        port: u16,
+    ) -> std::io::Result<std::net::TcpStream> {
+        sys::connect_only_v6(ip, port)
     }
 
     /// Race canary: `iterations` blocking connects to `127.0.0.1:allowed`

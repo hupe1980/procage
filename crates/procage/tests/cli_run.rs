@@ -261,9 +261,11 @@ fn a_policy_the_child_may_rewrite_is_called_out() {
     assert_eq!(ws.report()["policy_writable_by_child"], false);
 }
 
-fn alive(tag: &str) -> bool {
+/// Whether a process with exactly this command line runs. A substring would
+/// also match the shell and the `procage` whose script names it.
+fn alive(command: &str) -> bool {
     Command::new("pgrep")
-        .args(["-f", tag])
+        .args(["-xf", command])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)

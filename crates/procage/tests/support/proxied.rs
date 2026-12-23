@@ -63,10 +63,11 @@ pub fn op(verb: &str, arg: &str) -> Option<String> {
             &arg.parse().unwrap(),
             Duration::from_secs(2),
         )),
-        "udp" => errno(
-            std::net::UdpSocket::bind("0.0.0.0:0")
-                .and_then(|s| s.send_to(b"x", arg.parse::<std::net::SocketAddr>().unwrap())),
-        ),
+        "udp" => {
+            let to: std::net::SocketAddr = arg.parse().unwrap();
+            let own = if to.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+            errno(std::net::UdpSocket::bind(own).and_then(|s| s.send_to(b"x", to)))
+        }
         _ => return None,
     })
 }

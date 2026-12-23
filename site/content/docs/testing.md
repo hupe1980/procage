@@ -45,6 +45,7 @@ just linux-egress  # the same with CAP_SYS_PTRACE: loopback and proxy-only netwo
 just linux-cgroup  # the memory limit for a run in a delegated cgroup, both tiers (a privileged container)
 just linux-t1      # the same with seccomp and AppArmor unconfined, tier T1
 just linux-no-pidfd # the Linux tests where seccomp refuses process file descriptors
+just linux-no-ipv6 # transparent egress on tier T1 where the kernel offers no IPv6
 just kf-linux      # the Linux kernel facts in Docker (T2); kf-linux-t1 for T1
 just kernel        # the Linux facts and suites on mainline kernels, one per Landlock ABI step (virtme-ng)
 just fuzz-all      # fuzz the policy crate (nightly, cargo-fuzz)

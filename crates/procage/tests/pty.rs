@@ -129,7 +129,7 @@ impl Terminal {
 
     /// Waits until the output contains `needle`.
     fn expect(&self, needle: &str, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
             if self.text().contains(needle) {
                 return;

@@ -6,6 +6,25 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **IPv6 in transparent egress (Linux tier T1).** Programs that use only
+  IPv6 now reach allowed hosts without the proxy variables: the run's DNS
+  answers `AAAA` (run addresses from `2001:2::/48`) and queries sent to IPv6
+  nameservers. Names and connects are decided as over IPv4.
+
+### Changed
+
+- On tier T1 a datagram to a named host fails at once, also from an
+  unconnected socket, so HTTP/3 clients fall back to TCP without waiting.
+  Before, only connected sockets got an error.
+- Resolvers that sort addresses put the run's IPv6 address first.
+
+### Fixed
+
+- On tier T1 a socket limited to IPv6 (`IPV6_V6ONLY`) could not connect to an
+  allowed IPv6 address ("Network is unreachable").
+
 ## [0.15.0] - 2026-12-23
 
 **Security fixes for macOS and Linux: update.** On macOS, one compile per

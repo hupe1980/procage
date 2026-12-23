@@ -161,17 +161,33 @@ fn child_entry() {
                 &arg.parse().unwrap(),
                 Duration::from_secs(2),
             )),
-            "udp" => errno(
-                std::net::UdpSocket::bind("0.0.0.0:0")
-                    .and_then(|s| s.send_to(b"x", arg.parse::<std::net::SocketAddr>().unwrap())),
-            ),
+            "udp" => {
+                let to: std::net::SocketAddr = arg.parse().unwrap();
+                let own = if to.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+                errno(std::net::UdpSocket::bind(own).and_then(|s| s.send_to(b"x", to)))
+            }
             // A program that ignores the proxy variables: the system
             // resolver, then a plain TCP connection and an echo round trip.
             "direct" => direct(arg),
             "resolve" => match (arg, 0).to_socket_addrs() {
-                Ok(mut addrs) => addrs.next().map_or("none".into(), |a| a.ip().to_string()),
+                Ok(addrs) => {
+                    let mut all: Vec<_> = addrs.map(|a| a.ip()).collect();
+                    all.sort_unstable();
+                    let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+                    all.join(" ")
+                }
                 Err(_) => "unresolved".into(),
             },
+            // An echo over a socket limited to IPv6: a name's IPv6
+            // addresses only, or an address.
+            #[cfg(target_os = "linux")]
+            "only-v6" => only_v6(arg),
+            // A datagram to a name's address of the family, from a socket
+            // that is not connected.
+            "udp-unconnected" => {
+                let (family, target) = arg.split_once('|').unwrap();
+                udp_unconnected(family == "6", target)
+            }
             // Median microseconds of 200 echo round trips on new
             // connections: through `HTTPS_PROXY` with `CONNECT`, then
             // resolved and connected directly (routed on Linux T1).
@@ -236,6 +252,37 @@ fn direct(target: &str) -> String {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn only_v6(target: &str) -> String {
+    let Some(addr) = resolved(target, true) else {
+        return "unresolved".into();
+    };
+    let std::net::IpAddr::V6(ip) = addr.ip() else {
+        unreachable!("an IPv6 address was asked for");
+    };
+    match procage::linux::testing::connect_only_v6(ip, addr.port()) {
+        Ok(mut s) => {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            echoed(&mut s)
+        }
+        Err(e) => errno::<()>(Err(e)),
+    }
+}
+
+fn resolved(target: &str, v6: bool) -> Option<std::net::SocketAddr> {
+    let mut all = target.to_socket_addrs().ok()?;
+    all.find(|a| a.is_ipv6() == v6)
+}
+
+fn udp_unconnected(v6: bool, target: &str) -> String {
+    let Some(to) = resolved(target, v6) else {
+        return "unresolved".into();
+    };
+    let own = if v6 { "[::]:0" } else { "0.0.0.0:0" };
+    let s = std::net::UdpSocket::bind(own).unwrap();
+    errno(s.send_to(b"x", to))
+}
+
 /// One `A` query for `name`, sent with `sendto` to `server:53` on an
 /// unconnected socket: `<source of the answer> <answer address>`.
 fn dns_unconnected(server: &str, name: &str) -> String {
@@ -245,7 +292,12 @@ fn dns_unconnected(server: &str, name: &str) -> String {
         q.extend_from_slice(label.as_bytes());
     }
     q.extend_from_slice(&[0, 0, 1, 0, 1]);
-    let s = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let own = if server.contains(':') {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
+    let s = std::net::UdpSocket::bind(own).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     if let Err(e) = s.send_to(&q, (server, 53)) {
         return errno::<()>(Err(e));
@@ -711,6 +763,27 @@ fn a_detached_survivor_reaches_no_later_listener() {
     assert_eq!(testing::proxy_slots(&cage), (1, 0, 1));
 }
 
+/// Whether the host has IPv6. A lane that names what it expects
+/// (`PROCAGE_EXPECT_IPV6`) fails on anything else.
+#[cfg(target_os = "linux")]
+fn has_v6() -> bool {
+    let has = TcpListener::bind("[::]:0").is_ok();
+    if let Ok(expected) = std::env::var("PROCAGE_EXPECT_IPV6") {
+        assert_eq!(has, expected == "1", "IPV6 MISMATCH");
+    }
+    has
+}
+
+/// The addresses the run's DNS gives its `n`th name.
+#[cfg(target_os = "linux")]
+fn run_addresses(n: u8) -> String {
+    if has_v6() {
+        format!("198.18.0.{n} 2001:2::c612:{n:x}")
+    } else {
+        format!("198.18.0.{n}")
+    }
+}
+
 /// Tier T1: a program that ignores the proxy variables resolves an allowed
 /// name with the system resolver and reaches it through the run's proxy
 /// (the run's own DNS and the supervisor's routing); other names do not
@@ -765,8 +838,8 @@ fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
         // Answered by the run's DNS, refused by the proxy: the resolver it
         // uses does not know the name.
         "no-echo",
-        "198.18.0.1",
-        "198.18.0.2",
+        &run_addresses(1),
+        &run_addresses(2),
         "unresolved",
         "1",
         "203.0.113.53 198.18.0.1",
@@ -774,7 +847,8 @@ fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
         "1",
         "1",
         "1",
-        "ok",
+        // `EAFNOSUPPORT`: no IPv6 socket to map an address on.
+        if has_v6() { "ok" } else { "97" },
     ];
     assert_eq!(got, want, "{steps:#?}");
     let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
@@ -784,6 +858,85 @@ fn programs_that_ignore_the_proxy_variables_reach_allowed_hosts_on_t1() {
         format!("127.0.0.2:{port}"),
         format!("192.0.2.1:{port}"),
         format!("api.allowed.test:{port} (does not resolve)"),
+    ] {
+        assert!(
+            targets.iter().any(|t| t.starts_with(&refused)),
+            "{refused}: {record:#?}"
+        );
+    }
+}
+
+/// Tier T1, IPv6: a program that uses only IPv6 resolves an allowed name
+/// and reaches it, by name and by address; a nameserver may have an IPv6
+/// address; a datagram to a named host fails at once from an unconnected
+/// socket, in either family; what is not allowed is refused and reported as
+/// over IPv4.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_uses_only_ipv6_reaches_allowed_hosts_on_t1() {
+    if procage::linux::probe().tier != Some(procage::policy::Tier::T1) {
+        let expect_t1 = std::env::var("PROCAGE_EXPECT_TIER").is_ok_and(|t| t == "T1");
+        assert!(!expect_t1, "a T1 lane without tier T1");
+        return;
+    }
+    if !has_v6() {
+        // `AAAA` answers are empty; the rest works over IPv4.
+        let cage = Cage::with_options(&policy_for(&["allowed.test"]), &options()).unwrap();
+        assert_eq!(run(&cage, "resolve:allowed.test").0, ["198.18.0.1"]);
+        return;
+    }
+    let port = echo();
+    let opts = options().with_violations();
+    let policy = policy_for(&[
+        "allowed.test",
+        "port.test:1",
+        "127.0.0.1",
+        "[2001:db8::]/32",
+    ]);
+    let cage = Cage::with_options(&policy, &opts).unwrap();
+    let start = "dns-unconnected:2001:4860:4860::8888|allowed.test";
+    let steps = [
+        start.to_string(),
+        "dns-unconnected:::1|allowed.test".into(),
+        format!("only-v6:allowed.test:{port}"),
+        format!("only-v6:port.test:{port}"),
+        format!("only-v6:other.test:{port}"),
+        format!("only-v6:[2001:2::c612:63]:{port}"),
+        "only-v6:[2606:4700::1111]:443".into(),
+        format!("only-v6:[::1]:{port}"),
+        // Allowed, and no host has it: connected to the proxy, which finds
+        // no route.
+        "only-v6:[2001:db8::1]:443".into(),
+        format!("direct:[2001:2::c612:1]:{port}"),
+        "udp-unconnected:4|allowed.test:443".into(),
+        "udp-unconnected:6|allowed.test:443".into(),
+        "udp-unconnected:6|[2001:2::c612:63]:443".into(),
+    ];
+    let (got, record) = run(&cage, &steps.join(";"));
+    let want = [
+        "2001:4860:4860::8888 198.18.0.1",
+        "::1 198.18.0.1",
+        "ok",
+        "1",
+        "unresolved",
+        "1",
+        "1",
+        "1",
+        "no-echo",
+        "ok",
+        "113",
+        "113",
+        "113",
+    ];
+    assert_eq!(got, want, "{steps:#?}");
+    let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
+    for refused in [
+        "other.test (not on the allowlist)".to_string(),
+        format!("port.test:{port}"),
+        format!("[2001:2::c612:63]:{port} (no name of this run)"),
+        "[2606:4700::1111]:443".into(),
+        format!("[::1]:{port}"),
+        "[2001:db8::1]:443".into(),
     ] {
         assert!(
             targets.iter().any(|t| t.starts_with(&refused)),
@@ -876,7 +1029,7 @@ fn transparent_runs_from_a_multithreaded_parent() {
         .collect();
     for t in threads {
         for got in t.join().unwrap() {
-            assert_eq!(got, ["198.18.0.1", "ok"]);
+            assert_eq!(got, [run_addresses(1), "ok".into()]);
         }
     }
 }
@@ -1105,11 +1258,11 @@ fn transparent_egress_decides_at_the_connect_with_its_port() {
     assert_eq!(
         got,
         [
-            "198.18.0.1",
+            &run_addresses(1),
             "ok",
             "ok",
             "no-echo",
-            "198.18.0.2",
+            &run_addresses(2),
             "no-echo",
             "no-echo",
             "1",
@@ -1150,4 +1303,13 @@ fn transparent_egress_offers_the_host_s_loopback_when_opted_in() {
     assert_eq!(run_full(&cage, &steps).0, ["ok", "no-echo", "1"]);
     let cage = Cage::with_options(&policy_for(&[]), &opts).unwrap();
     assert_eq!(run_full(&cage, &steps).0, ["1", "no-echo", "1"]);
+}
+
+/// What a run reaches over IPv6, and the one datagram that gets no error,
+/// are on the page a host reads.
+#[test]
+fn the_ipv6_coverage_is_documented() {
+    let page = include_str!("../../../site/content/docs/proxy.md");
+    assert!(page.contains("IPv6 works over TCP, by name and by address"));
+    assert!(page.contains("on an unconnected one the client waits for its own timeout"));
 }

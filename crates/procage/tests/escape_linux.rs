@@ -3339,6 +3339,11 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let udp = host_udp.local_addr().unwrap().port();
+    // The host may have no IPv6.
+    let host_udp6 = std::net::UdpSocket::bind("[::1]:0").ok();
+    let udp6 = host_udp6
+        .as_ref()
+        .map_or(udp, |s| s.local_addr().unwrap().port());
     // Loopback in a range is an allowed destination, so only the control
     // has one: its echo host listens there.
     let p = proxied::allowing(policy(), &["allowed.test"]);
@@ -3350,6 +3355,10 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         "udp:8.8.8.8:53".into(),
         "udp:127.0.0.53:53".into(),
         format!("udp:127.0.0.1:{udp}"),
+        format!("udp:[::ffff:127.0.0.1]:{udp}"),
+        format!("udp:[::1]:{udp6}"),
+        "udp:[2606:4700:4700::1111]:443".into(),
+        "tcp:[2606:4700:4700::1111]:443".into(),
     ];
     let kinds = [
         "tcp",
@@ -3386,7 +3395,7 @@ fn r36_a_proxy_only_child_has_no_other_route() {
         assert_eq!(results.len(), attempts.len(), "{tier}: {got}");
         for (attempt, result) in attempts.iter().zip(&results) {
             // On T1 what stays on loopback stays in the run's namespace,
-            // where every IPv4 address is local (transparent egress): a
+            // where every address is local (transparent egress): a
             // datagram reaches the run's own DNS answerer or nothing.
             let inside = tier == Tier::T1
                 && (attempt.starts_with("udp:")
@@ -3411,6 +3420,14 @@ fn r36_a_proxy_only_child_has_no_other_route() {
             host_udp.recv(&mut buf).is_err(),
             "{tier}: a datagram left the run"
         );
+        if let Some(host) = &host_udp6 {
+            host.set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            assert!(
+                host.recv(&mut buf).is_err(),
+                "{tier}: an IPv6 datagram left the run"
+            );
+        }
         // Controls: both listeners, blocking and not.
         let socks = proxied::hex(b"allowed.test");
         let control = run_in(

@@ -4,12 +4,13 @@
 //!
 //! The run's network namespace stays the boundary. Inside it:
 //!
-//! - every IPv4 address is local (one route the child sequence adds), and
-//!   the run's own DNS answerer listens on `0.0.0.0:53`, so a query to any
-//!   nameserver reaches it. It answers an allowed name with a **run
-//!   address** of its own from `198.18.0.0/15` (benchmarking: no real host
-//!   uses it, and the proxy refuses it), the same for the whole run;
-//!   any other name does not exist (`NXDOMAIN`; musl takes no other refusal
+//! - every address is local (routes the child sequence adds), and the run's
+//!   own DNS answerer listens on port 53, so a query to any nameserver
+//!   reaches it. It answers an allowed name with a **run address** of its
+//!   own, the same for the whole run: `198.18.0.0/15` for `A`, and for
+//!   `AAAA` the same address at the end of one in `2001:2::/48`
+//!   (benchmarking ranges: no real host uses them, and the proxy refuses
+//!   them); any other name does not exist (`NXDOMAIN`; musl takes no other refusal
 //!   and waits for its timeout). With a decider every name gets one: the
 //!   address grants nothing, and the connect to it is decided, at its port.
 //!   No query ever leaves the run;
@@ -19,11 +20,15 @@
 //!   SOCKS5 address form), and the proxy decides it as a `CONNECT`. A
 //!   connect to a proxy listener is performed as asked; any other connect
 //!   is refused;
-//! - a datagram to any other port meets no socket and fails at once, so
-//!   HTTP/3 clients fall back to TCP.
+//! - run addresses are unreachable to datagrams, so a send to one fails at
+//!   once and an HTTP/3 client falls back to TCP; elsewhere a datagram to
+//!   another port meets no socket.
+//!
+//! Without IPv6 in the kernel the run keeps to IPv4 and `AAAA` answers stay
+//! empty.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,9 +50,31 @@ pub(crate) const MAX_NAMES: usize = 16_384;
 /// The TTL of an answer, in seconds.
 const TTL: u32 = 300;
 
-/// Whether `ip` is in the range run addresses come from.
-pub(crate) fn is_run_address(ip: Ipv4Addr) -> bool {
-    u32::from(ip).wrapping_sub(RANGE) < RANGE_SIZE
+/// The IPv6 range, `2001:2::/48`: the last 32 bits are the name's IPv4 run
+/// address.
+const RANGE_V6: u128 = 0x2001_0002 << 96;
+const RANGE_V6_LEN: u8 = 48;
+
+/// Whether `ip` is in a range run addresses come from.
+pub(crate) fn is_run_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => u32::from(ip).wrapping_sub(RANGE) < RANGE_SIZE,
+        IpAddr::V6(ip) => (u128::from(ip) ^ RANGE_V6) >> (128 - RANGE_V6_LEN) == 0,
+    }
+}
+
+/// The IPv6 run address of the name with the run address `ip`.
+fn v6_of(ip: Ipv4Addr) -> Ipv6Addr {
+    Ipv6Addr::from(RANGE_V6 | u128::from(u32::from(ip)))
+}
+
+/// The routes of a run's network namespace.
+pub(crate) fn routes() -> sys::Routes {
+    let v4_len = RANGE_SIZE.leading_zeros() as u8 + 1;
+    sys::Routes::new(
+        (Ipv4Addr::from(RANGE), v4_len),
+        (Ipv6Addr::from(RANGE_V6), RANGE_V6_LEN),
+    )
 }
 
 /// A run's names and their run addresses: bounded, never reused within the
@@ -80,9 +107,13 @@ impl Names {
         Some(Ipv4Addr::from(RANGE + 1 + index))
     }
 
-    /// The name the run handed `ip` out for.
-    pub(crate) fn name_of(&self, ip: Ipv4Addr) -> Option<String> {
-        let index = u32::from(ip).checked_sub(RANGE + 1)?;
+    /// The name the run handed `ip` out for, in either family.
+    pub(crate) fn name_of(&self, ip: IpAddr) -> Option<String> {
+        let low = match ip {
+            IpAddr::V4(ip) => u32::from(ip),
+            IpAddr::V6(ip) => u32::try_from(u128::from(ip).checked_sub(RANGE_V6)?).ok()?,
+        };
+        let index = low.checked_sub(RANGE + 1)?;
         let t = self.0.lock().unwrap_or_else(|e| e.into_inner());
         t.by_index.get(usize::try_from(index).ok()?).cloned()
     }
@@ -120,12 +151,15 @@ impl Route {
             return Routed::AsAsked;
         }
         let (host, record) = match ip {
-            IpAddr::V4(v4) if is_run_address(v4) => match self.names.name_of(v4) {
+            _ if is_run_address(ip) => match self.names.name_of(ip) {
                 Some(name) => {
                     let record = record_name(&name, port);
                     (Host::Name(name), record)
                 }
-                None => return Routed::Refuse(format!("{v4}:{port} (no name of this run)")),
+                None => {
+                    let to = SocketAddr::new(ip, port);
+                    return Routed::Refuse(format!("{to} (no name of this run)"));
+                }
             },
             // To the kernel this is loopback, not the address a range holds.
             _ if ip.is_unspecified() => {
@@ -157,22 +191,31 @@ fn record_ip(ip: IpAddr, port: u16) -> Vec<u8> {
     r
 }
 
-/// The transparent listener's address for a socket of `family`, as the
-/// kernel reads it: `127.0.0.1`, or `::ffff:127.0.0.1` for an IPv6 socket.
-pub(crate) fn relay_address(family: i32) -> Vec<u8> {
+/// The transparent listener's address for a socket of `domain` whose
+/// connect asked for `asked`, as the kernel reads it, and one to try where
+/// the kernel has no `::1`. An IPv6 socket stays in the family it asked for:
+/// one limited to IPv6 reaches no IPv4-mapped address, and one bound to such
+/// an address no other.
+pub(crate) fn relay_addresses(domain: i32, asked: IpAddr) -> (Vec<u8>, Option<Vec<u8>>) {
     let port = RELAY_PORT.to_be_bytes();
-    if family == libc::AF_INET6 {
+    let v6 = |ip: Ipv6Addr| {
         let mut a = vec![0u8; 28];
         a[..2].copy_from_slice(&(libc::AF_INET6 as u16).to_ne_bytes());
         a[2..4].copy_from_slice(&port);
-        a[8..24].copy_from_slice(&Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets());
+        a[8..24].copy_from_slice(&ip.octets());
         a
-    } else {
-        let mut a = vec![0u8; 16];
-        a[..2].copy_from_slice(&(libc::AF_INET as u16).to_ne_bytes());
-        a[2..4].copy_from_slice(&port);
-        a[4..8].copy_from_slice(&Ipv4Addr::LOCALHOST.octets());
-        a
+    };
+    let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped();
+    match (domain, canonical(asked)) {
+        (libc::AF_INET6, IpAddr::V6(_)) => (v6(Ipv6Addr::LOCALHOST), Some(v6(mapped))),
+        (libc::AF_INET6, IpAddr::V4(_)) => (v6(mapped), None),
+        _ => {
+            let mut a = vec![0u8; 16];
+            a[..2].copy_from_slice(&(libc::AF_INET as u16).to_ne_bytes());
+            a[2..4].copy_from_slice(&port);
+            a[4..8].copy_from_slice(&Ipv4Addr::LOCALHOST.octets());
+            (a, None)
+        }
     }
 }
 
@@ -193,6 +236,7 @@ const NXDOMAIN: u16 = 3;
 const NOTIMP: u16 = 4;
 const REFUSED: u16 = 5;
 const TYPE_A: u16 = 1;
+const TYPE_AAAA: u16 = 28;
 const CLASS_IN: u16 = 1;
 
 /// The resolver settings of the host the run shares: a program's resolver
@@ -259,13 +303,15 @@ fn answers(proxy: &Proxy, search: &Search, name: &str) -> Result<(), String> {
 }
 
 /// The run's answer to the datagram `query`: names `judge` lets pass get
-/// their run address for `A` and an empty answer for every other type;
+/// their run address for `A` and, with `v6`, for `AAAA`, and an empty
+/// answer for every other type;
 /// other names get `NXDOMAIN`, with the reason returned. `judge` is called
 /// only for a well-formed name. Never panics, whatever the bytes.
 pub(crate) fn reply(
     query: &[u8],
     judge: impl FnOnce(&str) -> Result<(), String>,
     names: &Names,
+    v6: bool,
 ) -> Reply {
     let Some(head) = query.get(..12) else {
         return Reply::Nothing;
@@ -321,16 +367,16 @@ pub(crate) fn reply(
         u16::from_be_bytes([tail[2], tail[3]]),
     );
     let question = &query[12..at + 4];
-    let with_question = |rcode: u16, answer: Option<Ipv4Addr>| -> Vec<u8> {
+    let with_question = |rcode: u16, answer: Option<&[u8]>| -> Vec<u8> {
         let mut r = header(rcode, 1, u16::from(answer.is_some()));
         r.extend_from_slice(question);
-        if let Some(ip) = answer {
+        if let Some(address) = answer {
             r.extend_from_slice(&[0xc0, 0x0c]);
-            r.extend_from_slice(&TYPE_A.to_be_bytes());
+            r.extend_from_slice(&kind.to_be_bytes());
             r.extend_from_slice(&CLASS_IN.to_be_bytes());
             r.extend_from_slice(&TTL.to_be_bytes());
-            r.extend_from_slice(&[0, 4]);
-            r.extend_from_slice(&ip.octets());
+            r.extend_from_slice(&(address.len() as u16).to_be_bytes());
+            r.extend_from_slice(address);
         }
         r
     };
@@ -354,11 +400,14 @@ pub(crate) fn reply(
     if let Err(why) = judge(&host) {
         return Reply::Refused(with_question(NXDOMAIN, None), shown(), why);
     }
-    if kind != TYPE_A {
+    if kind != TYPE_A && !(kind == TYPE_AAAA && v6) {
         return Reply::Answer(with_question(NOERROR, None));
     }
     match names.address_of(&host) {
-        Some(ip) => Reply::Answer(with_question(NOERROR, Some(ip))),
+        Some(ip) if kind == TYPE_AAAA => {
+            Reply::Answer(with_question(NOERROR, Some(&v6_of(ip).octets())))
+        }
+        Some(ip) => Reply::Answer(with_question(NOERROR, Some(&ip.octets()))),
         None => Reply::Refused(
             with_question(NXDOMAIN, None),
             shown(),
@@ -374,7 +423,8 @@ pub(crate) struct Answerer {
 }
 
 impl Answerer {
-    /// Serves `socket` (bound to `0.0.0.0:53` in the run's namespace) with
+    /// Serves `socket` (bound to port 53 in the run's namespace, for IPv6
+    /// too unless the kernel has none) with
     /// what `proxy` may reach and the run's `names`; `refused` gets each
     /// refused name and why. Nothing here waits for a decider.
     pub(crate) fn start(
@@ -384,7 +434,10 @@ impl Answerer {
         names: Arc<Names>,
         refused: impl Fn(String, String) + Send + 'static,
     ) -> std::io::Result<Answerer> {
-        sys::prepare_dns(&socket).map_err(std::io::Error::from_raw_os_error)?;
+        let socket = std::net::UdpSocket::from(socket);
+        let v6 = socket.local_addr()?.is_ipv6();
+        let socket = OwnedFd::from(socket);
+        sys::prepare_dns(&socket, v6).map_err(std::io::Error::from_raw_os_error)?;
         let socket = Arc::new(socket);
         let stop = Arc::new(AtomicBool::new(false));
         let (serving, halt) = (socket.clone(), stop.clone());
@@ -399,7 +452,7 @@ impl Answerer {
                         continue;
                     };
                     let judge = |name: &str| answers(&proxy, &search, name);
-                    let answer = match reply(&buf[..len], judge, &names) {
+                    let answer = match reply(&buf[..len], judge, &names, v6) {
                         Reply::Answer(a) => a,
                         Reply::Refused(a, name, why) => {
                             refused(name, why);
@@ -471,6 +524,10 @@ mod tests {
         .unwrap()
     }
 
+    fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+        Ipv4Addr::new(a, b, c, d).into()
+    }
+
     fn answer(r: Reply) -> Vec<u8> {
         match r {
             Reply::Answer(a) => a,
@@ -481,24 +538,29 @@ mod tests {
     #[test]
     fn allowed_names_get_their_own_stable_run_address() {
         let (ok, names) = (listed, Names::default());
-        let first = answer(reply(&query(7, "Crates.IO", TYPE_A), ok, &names));
+        let first = answer(reply(&query(7, "Crates.IO", TYPE_A), ok, &names, true));
         assert_eq!(&first[..2], &7u16.to_be_bytes());
         assert_eq!(first[3] & 0xf, 0, "NOERROR");
         assert_eq!(&first[6..8], &[0, 1], "one answer");
         assert_eq!(&first[first.len() - 4..], &[198, 18, 0, 1]);
-        let other = answer(reply(&query(8, "registry.npmjs.org", TYPE_A), ok, &names));
+        let other = answer(reply(
+            &query(8, "registry.npmjs.org", TYPE_A),
+            ok,
+            &names,
+            true,
+        ));
         assert_eq!(&other[other.len() - 4..], &[198, 18, 0, 2]);
-        let again = answer(reply(&query(9, "crates.io.", TYPE_A), ok, &names));
+        let again = answer(reply(&query(9, "crates.io.", TYPE_A), ok, &names, true));
         assert_eq!(&again[again.len() - 4..], &[198, 18, 0, 1]);
         assert_eq!(
-            names.name_of(Ipv4Addr::new(198, 18, 0, 2)).as_deref(),
+            names.name_of(v4(198, 18, 0, 2)).as_deref(),
             Some("registry.npmjs.org")
         );
-        assert_eq!(names.name_of(Ipv4Addr::new(198, 18, 0, 3)), None);
-        assert_eq!(names.name_of(Ipv4Addr::new(198, 18, 0, 0)), None);
+        assert_eq!(names.name_of(v4(198, 18, 0, 3)), None);
+        assert_eq!(names.name_of(v4(198, 18, 0, 0)), None);
         // Every other type of an allowed name: an empty answer.
-        for kind in [28, 65, 64, 16] {
-            let empty = answer(reply(&query(1, "crates.io", kind), ok, &names));
+        for kind in [65, 64, 16] {
+            let empty = answer(reply(&query(1, "crates.io", kind), ok, &names, true));
             assert_eq!((empty[3] & 0xf, &empty[6..8]), (0, &[0u8, 0][..]), "{kind}");
         }
     }
@@ -512,7 +574,7 @@ mod tests {
             "crates.io.corp.example",
             "10.1.2.3",
         ] {
-            match reply(&query(1, name, TYPE_A), ok, &names) {
+            match reply(&query(1, name, TYPE_A), ok, &names, true) {
                 Reply::Refused(r, shown, _) => {
                     assert_eq!(r[3] & 0xf, 3, "{name}");
                     assert_eq!(shown, name);
@@ -520,11 +582,11 @@ mod tests {
                 other => panic!("{name}: {other:?}"),
             }
         }
-        assert_eq!(names.name_of(Ipv4Addr::new(198, 18, 0, 1)), None);
+        assert_eq!(names.name_of(v4(198, 18, 0, 1)), None);
         // A label with a control byte is shown escaped.
         let mut q = query(1, "x", TYPE_A);
         q[13] = 0x1b;
-        let Reply::Refused(_, shown, _) = reply(&q, ok, &names) else {
+        let Reply::Refused(_, shown, _) = reply(&q, ok, &names, true) else {
             panic!();
         };
         assert_eq!(shown, "\\u{1b}");
@@ -534,27 +596,27 @@ mod tests {
     fn malformed_queries_are_answered_without_a_name() {
         let names = Names::default();
         let ok = |_: &str| Ok(());
-        assert_eq!(reply(&[0; 5], ok, &names), Reply::Nothing);
+        assert_eq!(reply(&[0; 5], ok, &names, true), Reply::Nothing);
         let mut response = query(1, "crates.io", TYPE_A);
         response[2] |= 0x80;
-        assert_eq!(reply(&response, ok, &names), Reply::Nothing);
+        assert_eq!(reply(&response, ok, &names, true), Reply::Nothing);
         let mut two = query(1, "crates.io", TYPE_A);
         two[5] = 2;
-        assert_eq!(answer(reply(&two, ok, &names))[3] & 0xf, 1);
+        assert_eq!(answer(reply(&two, ok, &names, true))[3] & 0xf, 1);
         let mut pointer = query(1, "crates.io", TYPE_A);
         pointer[12] = 0xc0;
-        assert_eq!(answer(reply(&pointer, ok, &names))[3] & 0xf, 1);
+        assert_eq!(answer(reply(&pointer, ok, &names, true))[3] & 0xf, 1);
         let truncated = &query(1, "crates.io", TYPE_A)[..20];
-        assert_eq!(answer(reply(truncated, ok, &names))[3] & 0xf, 1);
+        assert_eq!(answer(reply(truncated, ok, &names, true))[3] & 0xf, 1);
         let mut status = query(1, "crates.io", TYPE_A);
         status[2] |= 2 << 3;
-        assert_eq!(answer(reply(&status, ok, &names))[3] & 0xf, 4);
+        assert_eq!(answer(reply(&status, ok, &names, true))[3] & 0xf, 4);
         // Any bytes: no panic.
         for n in 0..2000u32 {
             let bytes: Vec<u8> = (0..(n % 70))
                 .map(|i| (n.wrapping_mul(31) ^ (i * 7)) as u8)
                 .collect();
-            let _ = reply(&bytes, ok, &names);
+            let _ = reply(&bytes, ok, &names, true);
         }
     }
 
@@ -572,9 +634,9 @@ mod tests {
         let last = names
             .address_of(&format!("n{}.test", MAX_NAMES - 1))
             .unwrap();
-        assert!(is_run_address(last));
-        assert!(!is_run_address(Ipv4Addr::new(198, 20, 0, 0)));
-        assert!(!is_run_address(Ipv4Addr::new(198, 17, 255, 255)));
+        assert!(is_run_address(last.into()));
+        assert!(!is_run_address(v4(198, 20, 0, 0)));
+        assert!(!is_run_address(v4(198, 17, 255, 255)));
     }
 
     #[test]
@@ -630,7 +692,7 @@ mod tests {
             judged.push(n.to_string());
             Err("why".to_string())
         };
-        match reply(&query(1, "Other.Test.", TYPE_A), judge, &names) {
+        match reply(&query(1, "Other.Test.", TYPE_A), judge, &names, true) {
             Reply::Refused(r, shown, why) => {
                 assert_eq!(r[3] & 0xf, 3);
                 assert_eq!((shown.as_str(), why.as_str()), ("Other.Test", "why"));
@@ -639,7 +701,12 @@ mod tests {
         }
         assert_eq!(judged, ["other.test"], "judged as the canonical name");
         for name in ["10.1.2.3", "a%b"] {
-            let r = reply(&query(3, name, TYPE_A), |_| panic!("judged {name}"), &names);
+            let r = reply(
+                &query(3, name, TYPE_A),
+                |_| panic!("judged {name}"),
+                &names,
+                true,
+            );
             assert!(
                 !matches!(r, Reply::Answer(ref a) if a[3] & 0xf == 0),
                 "{name}"
@@ -770,14 +837,94 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_address_reads_back_as_the_listener() {
+    fn a_name_has_one_address_in_each_family() {
+        let names = Names::default();
+        let a = answer(reply(&query(1, "crates.io", TYPE_A), listed, &names, true));
+        let aaaa = answer(reply(
+            &query(1, "crates.io", TYPE_AAAA),
+            listed,
+            &names,
+            true,
+        ));
+        assert_eq!(&a[a.len() - 4..], &aaaa[aaaa.len() - 4..]);
+        // Type AAAA, and 16 bytes of address.
+        assert_eq!(&aaaa[aaaa.len() - 26..aaaa.len() - 24], &[0, 28]);
+        assert_eq!(&aaaa[aaaa.len() - 18..aaaa.len() - 16], &[0, 16]);
+        let v6: [u8; 16] = aaaa[aaaa.len() - 16..].try_into().unwrap();
+        let v6 = IpAddr::from(v6);
+        assert_eq!(v6.to_string(), "2001:2::c612:1");
+        assert_eq!(names.name_of(v6).as_deref(), Some("crates.io"));
+        // Without IPv6: empty, like any other type.
+        let none = answer(reply(
+            &query(1, "crates.io", TYPE_AAAA),
+            listed,
+            &names,
+            false,
+        ));
+        assert_eq!((none[3] & 0xf, &none[6..8]), (0, &[0u8, 0][..]));
+        // A refused name does not exist for AAAA either.
+        assert!(matches!(
+            reply(&query(1, "evil.test", TYPE_AAAA), listed, &names, true),
+            Reply::Refused(..)
+        ));
+    }
+
+    /// An address of either range is decided as its name, or refused: never
+    /// as itself, whatever its other bits.
+    #[test]
+    fn a_run_address_is_never_an_address() {
+        let local = Proxy::new(Allowlist::new(["crates.io", "[2001:2::]/32"]).unwrap())
+            .with_decider(|_: &Flow| true)
+            .with_local_decisions();
+        let (names, route) = route(local);
+        let name = names.address_of("crates.io").unwrap();
+        assert_eq!(
+            route.decide(SocketAddr::new(v6_of(name).into(), 443)),
+            route.decide(SocketAddr::new(name.into(), 443))
+        );
+        for unknown in [
+            "2001:2::",
+            "2001:2::1",
+            "2001:2::c612:0",
+            "2001:2::c612:2",
+            "2001:2::1:c612:1",
+            "2001:2:0:1::c612:1",
+            "2001:2::ffff:ffff:ffff:ffff",
+        ] {
+            let to = at(unknown, 443);
+            assert!(is_run_address(to.ip()), "{unknown}");
+            assert!(matches!(route.decide(to), Routed::Refuse(_)), "{unknown}");
+        }
+        assert!(!is_run_address("2001:2:1::c612:1".parse().unwrap()));
+        assert!(!is_run_address("2001:3::c612:1".parse().unwrap()));
+        assert!(!procage_policy::net::is_public(v6_of(name).into()));
+    }
+
+    #[test]
+    fn a_relayed_socket_stays_in_its_family() {
         use procage_policy::linux::endpoint::{Addr, parse};
-        for family in [libc::AF_INET, libc::AF_INET6] {
-            let Ok(Addr::Ip(a)) = parse(&relay_address(family)) else {
-                panic!();
-            };
-            assert_eq!(canonical(a.ip()), IpAddr::from(Ipv4Addr::LOCALHOST));
-            assert_eq!(a.port(), RELAY_PORT);
+        let read = |bytes: &[u8]| match parse(bytes) {
+            Ok(Addr::Ip(a)) => a.to_string(),
+            other => panic!("{other:?}"),
+        };
+        for (domain, asked, first, second) in [
+            (libc::AF_INET, "1.1.1.1", "127.0.0.1:3129", None),
+            (
+                libc::AF_INET6,
+                "2606:4700::1111",
+                "[::1]:3129",
+                Some("[::ffff:127.0.0.1]:3129"),
+            ),
+            (
+                libc::AF_INET6,
+                "::ffff:1.1.1.1",
+                "[::ffff:127.0.0.1]:3129",
+                None,
+            ),
+        ] {
+            let (a, b) = relay_addresses(domain, asked.parse().unwrap());
+            assert_eq!(read(&a), first, "{asked}");
+            assert_eq!(b.as_deref().map(read).as_deref(), second, "{asked}");
         }
     }
 }

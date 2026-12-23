@@ -19,7 +19,7 @@ default:
 ci: fmt-check lint test doc package-docs deny msrv no-std features semver api planning-paths workflows formula versions readme examples
 
 # `ci` plus the Linux facts and tests in containers.
-ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-cgroup linux-t1 linux-no-pidfd
+ci-all: ci kf-linux kf-linux-t1 linux linux-egress linux-cgroup linux-t1 linux-no-pidfd linux-no-ipv6
 
 fmt:
     cargo fmt --all
@@ -439,6 +439,17 @@ linux-egress tier="T2":
         -e PROCAGE_EXPECT_TIER={{tier}} -e PROCAGE_EXPECT_NET_SUPERVISOR=1 \
         -v "$PWD":/src:ro -w /src {{rust_image}} \
         sh -c 'cargo test --locked -p procage --lib --test spawn_linux --test runtime_base --test syscall_allowlist --test escape_linux --test receipts && PROCAGE_ESCAPE_VIOLATIONS=1 cargo test --locked -p procage --test escape_linux && PROCAGE_ASYNC=1 cargo test --locked -p procage --features tokio,proxy --test escape_linux --test proxy'
+
+# Transparent egress on tier T1 where the kernel offers no IPv6: the run
+# keeps to IPv4.
+linux-no-ipv6:
+    @echo "==> gate: linux-no-ipv6"
+    docker run --rm --user 65534:65534 --pid=host \
+        --security-opt seccomp="$PWD/crates/procage/tests/seccomp/no-ipv6.json" --security-opt apparmor=unconfined \
+        -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target \
+        -e PROCAGE_EXPECT_TIER=T1 -e PROCAGE_EXPECT_IPV6=0 \
+        -v "$PWD":/src:ro -w /src {{rust_image}} \
+        sh -c 'cargo test --locked -p procage --features tokio,proxy --test proxy'
 
 # Run ending where the seccomp profile refuses process file descriptors:
 # the probe says so and runs end by pid.

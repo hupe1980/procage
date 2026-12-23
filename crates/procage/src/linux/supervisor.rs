@@ -563,6 +563,7 @@ fn decide(listener: &OwnedFd, n: &sys::Notification, call: Call, served: &Served
                 id: n.id,
                 fd: dup,
                 addr: bytes.to_vec(),
+                or: None,
                 record: None,
             });
             Verdict::Queued
@@ -590,7 +591,7 @@ fn routed(
     route: &super::transparent::Route,
     served: &Served,
 ) -> Verdict {
-    use super::transparent::{Routed, relay_address};
+    use super::transparent::{Routed, relay_addresses};
     if domain == libc::AF_UNIX {
         return if sys::notification_valid(listener, n.id) {
             Verdict::Continue
@@ -607,9 +608,9 @@ fn routed(
     let (Addr::Ip(to), true) = (addr, tcp) else {
         return performed(listener, n, &dup, &sys::NetCall::Connect(bytes));
     };
-    let (addr, record) = match route.decide(to) {
-        Routed::AsAsked => (bytes.to_vec(), None),
-        Routed::Relay(record) => (relay_address(domain), Some(record)),
+    let ((addr, or), record) = match route.decide(to) {
+        Routed::AsAsked => ((bytes.to_vec(), None), None),
+        Routed::Relay(record) => (relay_addresses(domain, to.ip()), Some(record)),
         Routed::Refuse(target) => return Verdict::NotAllowed(target),
     };
     if !sys::notification_valid(listener, n.id) {
@@ -619,6 +620,7 @@ fn routed(
         id: n.id,
         fd: dup,
         addr,
+        or,
         record,
     });
     Verdict::Queued
@@ -706,11 +708,13 @@ fn performed(
 const MAX_WORKERS: usize = 512;
 
 /// A connect, decided and confirmed pending, to perform: a blocking one,
-/// or a routed one (either kind), which writes `record` once connected.
+/// or a routed one (either kind), which writes `record` once connected and
+/// tries the address `or` where the kernel has no `addr`.
 struct Job {
     id: u64,
     fd: OwnedFd,
     addr: Vec<u8>,
+    or: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
 }
 
@@ -795,7 +799,11 @@ fn work(listener: &OwnedFd, state: &(Mutex<Queue>, Condvar)) {
 }
 
 fn run(listener: &OwnedFd, job: Job) {
-    let connected = sys::perform(&job.fd, &sys::NetCall::Connect(&job.addr));
+    let connect = |addr: &[u8]| sys::perform(&job.fd, &sys::NetCall::Connect(addr));
+    let connected = match (connect(&job.addr), &job.or) {
+        (Err(libc::EADDRNOTAVAIL | libc::ENETUNREACH), Some(or)) => connect(or),
+        (result, _) => result,
+    };
     let result = match &job.record {
         None => connected,
         // Routed: the connection to the transparent listener (on loopback,
