@@ -12,7 +12,7 @@ nav = "Async (tokio)"
 Enable the `tokio` feature:
 
 ```toml
-procage = { version = "0.14", features = ["tokio"] }
+procage = { version = "0.15", features = ["tokio"] }
 ```
 
 `Cage::spawn_async` takes a `tokio::process::Command` and returns an `AsyncChild`, the async `Child`: `wait`, `wait_timeout`, `kill` and `output` are awaited, and `take_stdin`, `take_stdout` and `take_stderr` hand out the tokio pipes. `Cage::spawn_async_with` takes `SpawnArgs` (grants, descriptors), as `Cage::spawn_with` does.

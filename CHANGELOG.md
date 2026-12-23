@@ -6,6 +6,8 @@ All notable changes to procage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 **Security fixes for macOS and Linux: update.** On macOS, one compile per
 policy, kept on disk if you like. Breaking: see Changed and Removed.
 
@@ -876,7 +878,8 @@ shims). Every replacement is listed under Changed and Removed.
 
 Name reservation; no code.
 
-[Unreleased]: https://github.com/hupe1980/procage/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/hupe1980/procage/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/hupe1980/procage/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hupe1980/procage/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hupe1980/procage/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/procage/compare/v0.11.0...v0.12.0
