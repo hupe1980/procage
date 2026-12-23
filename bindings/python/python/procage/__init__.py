@@ -670,6 +670,40 @@ def suggest(policy: Policy, violation: Mapping[str, Any]) -> Suggestion | None:
     return None if native is None else Suggestion(native)
 
 
+async def _spawned(spawn: Callable[[], "Run"]) -> "Run":
+    """Spawns on a worker thread. A task cancelled meanwhile waits for the
+    spawn and ends its run before it raises; if it is cancelled again, the
+    worker still ends the run."""
+    lock = threading.Lock()
+    cancelled = False
+    started: "Run | None" = None
+
+    def work() -> "Run | None":
+        nonlocal started
+        r = spawn()
+        with lock:
+            if not cancelled:
+                started = r
+                return r
+        r.close()
+        return None
+
+    task = asyncio.ensure_future(asyncio.to_thread(work))
+    try:
+        r = await asyncio.shield(task)
+        assert r is not None  # only a cancelled spawn has no run
+        return r
+    except asyncio.CancelledError:
+        with lock:
+            cancelled = True
+        if started is not None:
+            started.close()
+        # A spawn that fails has no run to end; its error gives way to the
+        # cancellation.
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
 async def _ending_on_cancel(r: "Run", work: Any) -> Any:
     """Awaits `work`; a cancelled task ends the run, so the worker thread
     returns and no caged process outlives the cancelled call."""
@@ -787,7 +821,7 @@ async def run_async(
     run on worker threads with the interpreter lock released; cancelling
     the awaiting task ends the run."""
     cage, data = _prepare(policy, input, spawn)
-    r = await asyncio.to_thread(cage.spawn, args, shell=shell, **spawn)
+    r = await _spawned(lambda: cage.spawn(args, shell=shell, **spawn))
     with r:
         try:
             out, err = await r.communicate_async(data, timeout)

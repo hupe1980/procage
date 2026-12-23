@@ -26,6 +26,9 @@ All notable changes to procage are listed here. The format follows
 
 - On tier T1 a socket limited to IPv6 (`IPV6_V6ONLY`) could not connect to an
   allowed IPv6 address ("Network is unreachable").
+- Python: a `run_async` cancelled while its process starts returned before
+  the run had ended, leaving the end to garbage collection. The run now ends
+  first.
 
 ## [0.15.0] - 2026-12-23
 
