@@ -911,7 +911,16 @@ fn a_program_that_uses_only_ipv6_reaches_allowed_hosts_on_t1() {
         "udp-unconnected:4|allowed.test:443".into(),
         "udp-unconnected:6|allowed.test:443".into(),
         "udp-unconnected:6|[2001:2::c612:63]:443".into(),
+        "udp-unconnected:4|192.0.2.1:443".into(),
+        "udp-unconnected:6|[2606:4700::1111]:443".into(),
     ];
+    // Landlock limits datagrams to port 53 where it can (ABI 10); before
+    // that the run's routes refuse those to run addresses.
+    let (run_address, literal) = if procage::linux::probe().landlock_abi >= 10 {
+        ("13", "13")
+    } else {
+        ("113", "ok")
+    };
     let (got, record) = run(&cage, &steps.join(";"));
     let want = [
         "2001:4860:4860::8888 198.18.0.1",
@@ -924,9 +933,11 @@ fn a_program_that_uses_only_ipv6_reaches_allowed_hosts_on_t1() {
         "1",
         "no-echo",
         "ok",
-        "113",
-        "113",
-        "113",
+        run_address,
+        run_address,
+        run_address,
+        literal,
+        literal,
     ];
     assert_eq!(got, want, "{steps:#?}");
     let targets: Vec<String> = record.iter().filter_map(|v| v.target.clone()).collect();
@@ -1311,5 +1322,5 @@ fn transparent_egress_offers_the_host_s_loopback_when_opted_in() {
 fn the_ipv6_coverage_is_documented() {
     let page = include_str!("../../../site/content/docs/proxy.md");
     assert!(page.contains("IPv6 works over TCP, by name and by address"));
-    assert!(page.contains("on an unconnected one the client waits for its own timeout"));
+    assert!(page.contains("except from an unconnected socket before Linux 7.2"));
 }
