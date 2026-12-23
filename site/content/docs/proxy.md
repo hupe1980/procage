@@ -108,7 +108,9 @@ Many programs never read `HTTPS_PROXY`: Node.js's `fetch`, `git` over SSH, tools
 
 The receipt's `backend.network` says `transparent`. Where the run's supervisor cannot run (an enclosing seccomp listener, Yama `ptrace_scope` 3, `pidfd_getfd` refused) the cage is built without the routing and says `namespace`: the namespace is the boundary either way.
 
-IPv6 works over TCP, by name and by address, also for programs that use only IPv6: the proxy connects from outside the namespace, over whichever family reaches the host. Where the kernel has no IPv6, `AAAA` answers are empty. What it does not do:
+IPv6 works over TCP, by name and by address, also for programs that use only IPv6: the proxy connects from outside the namespace, over whichever family reaches the host. Where the kernel has no IPv6, `AAAA` answers are empty.
+
+Transparent egress does not cover:
 
 - **UDP other than DNS**, QUIC included.
 - **DNS elsewhere.** DNS over TCP or encrypted DNS to a resolver of the program's own choosing is an ordinary connect: refused, or the decider's. If allowed, the program gets real addresses, and each connect to one is decided as that address, without its name.
